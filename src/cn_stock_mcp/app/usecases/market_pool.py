@@ -83,6 +83,14 @@ class MarketPoolUseCase:
             result["count"] = len(items)
         return result
 
+    @staticmethod
+    def _with_calendar_evidence(cached: dict, calendar: dict) -> dict:
+        return {
+            **cached,
+            "requested_trade_date": calendar["requested_trade_date"],
+            "meta": {**cached.get("meta", {}), "calendar": calendar},
+        }
+
     def execute(self, request):
         requested_trade_date = getattr(request, "trade_date", None)
 
@@ -90,9 +98,11 @@ class MarketPoolUseCase:
         # calendar first. This keeps a valid cache hit offline and avoids an
         # unnecessary upstream call for every repeated historical request.
         if requested_trade_date:
-            requested_cache_key = f"pool:{request.pool_type}:{requested_trade_date}"
+            requested_cache_key = f"pool_request:{request.pool_type}:{requested_trade_date}"
             cached = self.pool_cache.get(requested_cache_key)
-            if cached is not None:
+            if cached is None:
+                cached = self.pool_cache.get(f"pool:{request.pool_type}:{requested_trade_date}")
+            if cached is not None and cached.get("requested_trade_date") == requested_trade_date:
                 return self._limit_cached_result(cached, request.limit)
 
         effective_trade_date, calendar_meta = self._resolve_effective_trade_date(getattr(request, "trade_date", None))
@@ -100,7 +110,10 @@ class MarketPoolUseCase:
         cache_key = f"pool:{request.pool_type}:{effective_trade_date}"
         cached = self.pool_cache.get(cache_key)
         if cached is not None:
-            return self._limit_cached_result(cached, request.limit)
+            result = self._with_calendar_evidence(cached, calendar_meta)
+            if requested_trade_date:
+                self.pool_cache.set(requested_cache_key, result)
+            return self._limit_cached_result(result, request.limit)
 
         selection = self.router.choose_provider(
             tool_name="market_pool",
@@ -142,8 +155,5 @@ class MarketPoolUseCase:
         }
         self.pool_cache.set(cache_key, cached_result)
         if requested_trade_date and requested_trade_date != effective_trade_date:
-            self.pool_cache.set(
-                f"pool:{request.pool_type}:{requested_trade_date}",
-                cached_result,
-            )
+            self.pool_cache.set(requested_cache_key, cached_result)
         return self._limit_cached_result(cached_result, request.limit)

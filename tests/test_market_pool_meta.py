@@ -152,3 +152,24 @@ def test_hot_theme_pool_totals_do_not_depend_on_preview_size(monkeypatch):
             assert pool["count"] == 2
             assert len(pool["top_items"]) == limit
     assert len(tracker.market_pool.router.providers["akshare"].pool_calls) == 2
+
+
+def test_market_pool_reuses_rows_without_reusing_other_requests_calendar(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    uc = MarketPoolUseCase()
+    uc.router = _Router()
+
+    for day, adjusted in [
+        ("2026-05-03", True), ("2026-04-30", False), ("2026-05-03", True),
+    ]:
+        result = uc.execute(SimpleNamespace(pool_type="limit_up", trade_date=day, limit=1, provider="zhitu"))
+        assert result["requested_trade_date"] == day
+        assert result["trade_date"] == "2026-04-30"
+        assert result["meta"]["calendar"]["requested_trade_date"] == day
+        assert result["meta"]["calendar"]["adjusted_to_previous_trading_day"] is adjusted
+        assert result["total_count"] == 2
+
+    assert len(uc.router.providers["akshare"].pool_calls) == 1
+    assert len(uc.router.providers["akshare"].calendar_calls) == 2
