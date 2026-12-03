@@ -79,7 +79,7 @@
 
 `status=realtime` 表示源数据带有时间级字段，不承诺数据一定处于交易时段；调用方仍应结合 `as_of`、交易日历和业务字段判断是否适合当前决策。
 
-`stock_quote` 附带 `per_item`、`counts`、`coverage` 以及 `oldest_as_of`/`latest_as_of`。每条返回行情使用自身的源时间戳：超过本次 `max_quote_age_seconds` 为 `stale`，无有效时间戳为 `unknown`，其余为 `fresh`。`coverage=mixed` 表示有效时间与未知时间混合，或同时存在新旧数据。为了不让新行掩盖旧行，该工具顶层 `as_of` 和 `age_seconds` 对应最旧有效时间；全部未知时为 `null`。日期级值不是可验证的行情时间戳。`observed_at` 只表示服务端观察时间。
+`stock_quote` 附带 `per_item`、`counts`、`coverage` 以及 `oldest_as_of`/`latest_as_of`。每条返回行情使用自身的源时间戳：超过本次 `max_quote_age_seconds` 为 `stale`，无有效时间戳为 `unknown`，其余为 `fresh`。`coverage=mixed` 表示有效时间与未知时间混合，或同时存在新旧数据。为了不让新行掩盖旧行，该工具顶层 `as_of` 和 `age_seconds` 对应最旧有效时间；全部未知时为 `null`。日期级值不是可验证的行情时间戳。 行情时间如果晚于服务端观测时间，不作为时效证据：逐条标为 `unknown` 并附 `source_time_in_future`；原时间戳仍保留在行情数据中。单独查询和快照都不会把这种时间选为有效 `as_of`；快照其他分区仍按原有规则选取时间。`observed_at` 只表示服务端观察时间。
 
 `stock_quote` 和 `stock_snapshot` 都接受可选整数参数 `max_quote_age_seconds`（1–604800，默认 60），并在上述行情 freshness 对象中回传实际值。恰好等于上限时，按整数秒仍归为 `fresh`。放宽阈值只改变本次如何归类行情，不会清除缓存、触发额外上游查询、使未知时间变为已知，或保证数据实时。`stock_snapshot` 未请求行情时忽略该参数；包含非行情分区时，整体数据时间仍独立于行情判定。
 

@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field, ValidationError
 
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness
+from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness, build_snapshot_freshness
 from cn_stock_mcp.app.services.data_quality import build_data_quality
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.tool_profiles import select_tool_names
@@ -230,6 +230,8 @@ class MCPServerStub(BaseModel):
                     data, max_quote_age_seconds=request.max_quote_age_seconds,
                     requested_symbols=request.symbols,
                 )
+            elif name == "stock_snapshot":
+                freshness = build_snapshot_freshness(data)
             else:
                 freshness = build_data_freshness(data)
             return ok_response(

@@ -163,3 +163,19 @@ def test_all_missing_is_not_confused_with_unknown_timestamps():
     quality = build_data_quality(payload, freshness)
     assert "missing_quotes" in quality["flags"]
     assert "freshness_unknown" not in quality["flags"]
+
+
+def test_future_quote_is_unknown_even_within_generic_clock_skew():
+    payload = {"items": [
+        {"symbol": "600519.SH", "timestamp": "2026-09-08T14:46:30+08:00"},
+        {"symbol": "000001.SZ", "timestamp": "2026-09-08T14:45:00+08:00"},
+    ]}
+    freshness = build_quote_freshness(payload, NOW, max_quote_age_seconds=1)
+    assert freshness["coverage"] == "mixed"
+    assert freshness["counts"] == {"fresh": 1, "stale": 0, "unknown": 1}
+    assert freshness["latest_as_of"] == "2026-09-08T06:45:00Z"
+    future, boundary = freshness["per_item"]
+    assert future["present"] is True
+    assert future["as_of"] is None and future["age_seconds"] is None
+    assert future["warnings"] == ["source_time_in_future"]
+    assert boundary["state"] == "fresh" and boundary["age_seconds"] == 0

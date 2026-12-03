@@ -149,7 +149,10 @@ def _iso_utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
+def build_data_freshness(
+    data: Any, observed_at: datetime | None = None, *,
+    future_timestamp_skew_seconds: int = _MAX_FUTURE_SKEW_SECONDS,
+) -> dict[str, Any]:
     """Build non-invasive freshness metadata for a successful tool response.
 
     ``observed_at`` records when this server finished obtaining the response.
@@ -165,7 +168,7 @@ def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict
     future_count = 0
     valid_candidates: list[_FreshnessCandidate] = []
     for candidate in candidates:
-        max_skew = _MAX_FUTURE_DATE_SKEW_SECONDS if candidate.kind == "date" else _MAX_FUTURE_SKEW_SECONDS
+        max_skew = _MAX_FUTURE_DATE_SKEW_SECONDS if candidate.kind == "date" else future_timestamp_skew_seconds
         if (candidate.parsed - observed).total_seconds() > max_skew:
             future_count += 1
             continue
@@ -254,7 +257,11 @@ def build_quote_freshness(
     per_item = []
     for row in rows:
         present = row.get("present", True) is not False
-        observation = build_data_freshness({"timestamp": row.get("timestamp") if present else None}, observed)
+        observation = build_data_freshness(
+            {"timestamp": row.get("timestamp") if present else None},
+            observed,
+            future_timestamp_skew_seconds=0,
+        )
         if observation["status"] != "realtime":
             freshness_state = "unknown"
         elif observation["age_seconds"] > max_quote_age_seconds:
@@ -292,3 +299,27 @@ def build_quote_freshness(
         "latest_as_of": latest["as_of"] if latest else None,
         "per_item": per_item,
     }
+
+
+def build_snapshot_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
+    """Keep disqualified quote times out of the aggregate; other sections keep their policy."""
+    mapping = _as_mapping(data) or {}
+    meta = _as_mapping(mapping.get("meta")) or {}
+    quote_freshness = _as_mapping(meta.get("quote_freshness")) or {}
+    rejected = {
+        row["symbol"] for row in (quote_freshness.get("per_item") or [])
+        if isinstance(row, Mapping) and isinstance(row.get("symbol"), str)
+        and "source_time_in_future" in (row.get("warnings") or [])
+    }
+    if not rejected:
+        return build_data_freshness(data, observed_at)
+
+    # Use a shallow copy solely for time selection. Keep the original quote
+    # and its source timestamp in the returned data as diagnostic evidence.
+    items = [
+        {**item, "quote": None} if isinstance(item, Mapping) and item.get("symbol") in rejected else item
+        for item in (mapping.get("items") or [])
+    ]
+    freshness = build_data_freshness({**mapping, "items": items}, observed_at)
+    freshness["warnings"] = sorted({*freshness["warnings"], "source_time_in_future"})
+    return freshness

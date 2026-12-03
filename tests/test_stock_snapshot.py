@@ -190,3 +190,49 @@ def test_snapshot_applies_own_quote_age_window_in_envelope():
     assert "aged_data" not in wider["meta"]["data_quality"]["flags"]
     invalid = server.call_tool("stock_snapshot", {**payload, "max_quote_age_seconds": 0})
     assert invalid["error"]["error_code"] == "INVALID_ARGUMENT"
+
+
+def test_snapshot_never_uses_a_future_quote_as_its_current_observation():
+    from datetime import datetime, timedelta, timezone
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    class _FutureQuote:
+        def execute(self, request):
+            return {"items": [{
+                "symbol": request.symbols[0], "price": 100.0, "source": "fake",
+                "timestamp": (datetime.now(timezone.utc) + timedelta(seconds=90)).isoformat(),
+            }]}
+
+    uc = StockSnapshotUseCase()
+    uc.resolver = _Resolver()
+    uc.quote = _FutureQuote()
+    server = create_server()
+    server.tools["stock_snapshot"].handler = uc.execute
+    result = server.call_tool("stock_snapshot", {"symbols": ["600519.SH"], "include": ["quote"]})
+    assert result["success"] is True
+    quote_freshness = result["data"]["meta"]["quote_freshness"]
+    assert quote_freshness["availability"]["returned"] == 1
+    assert quote_freshness["coverage"] == "unknown"
+    assert quote_freshness["warnings"] == ["source_time_in_future"]
+    assert result["meta"]["freshness"]["as_of"] is None
+    assert result["meta"]["freshness"]["warnings"] == ["source_time_in_future"]
+
+
+def test_snapshot_keeps_valid_history_but_never_reuses_rejected_quote_time():
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.app.services.data_freshness import build_snapshot_freshness
+
+    # A quote deemed future at composition time must not become trusted just
+    # because the envelope is assembled slightly later.
+    raw_quote = {"timestamp": "2026-09-08T06:44:59Z"}
+    data = {"items": [{"symbol": "600519.SH", "quote": raw_quote, "history": {
+        "items": [{"timestamp": "2026-09-08T06:44:50Z"}],
+    }}], "meta": {"quote_freshness": {"per_item": [
+        {"symbol": "600519.SH", "warnings": ["source_time_in_future"]},
+    ]}}}
+    freshness = build_snapshot_freshness(data, datetime(2026, 9, 8, 6, 45, tzinfo=timezone.utc))
+    assert freshness["as_of"] == "2026-09-08T06:44:50Z"
+    assert freshness["warnings"] == ["source_time_in_future"]
+    assert data["items"][0]["quote"] == {"timestamp": "2026-09-08T06:44:59Z"}
