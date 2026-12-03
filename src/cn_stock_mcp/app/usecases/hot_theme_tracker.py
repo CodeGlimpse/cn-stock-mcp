@@ -204,7 +204,7 @@ class HotThemeTrackerUseCase:
                 continue
             if isinstance(pool_result, dict):
                 items = list(pool_result.get("items", []))
-                count = int(pool_result.get("count", len(items)) or 0)
+                count = int(pool_result.get("total_count", pool_result.get("count", len(items))))
             else:
                 items = list(pool_result or [])
                 count = len(items)

@@ -85,6 +85,7 @@ def test_market_pool_response_contains_meta():
     result = uc.execute(req)
 
     assert result["count"] == 1
+    assert result["total_count"] == 2
     assert result["trade_date"] == "2026-05-02"
     assert result["source"] == "akshare"
     assert result["meta"]["used_fallback"] is True
@@ -132,3 +133,22 @@ def test_market_pool_supports_sub_new_and_broken_limit_types():
     assert result_sub_new["count"] == 1
     assert result_broken_limit["pool_type"] == "broken_limit"
     assert result_broken_limit["count"] == 1
+
+
+def test_hot_theme_pool_totals_do_not_depend_on_preview_size(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.hot_theme_tracker import HotThemeTrackerUseCase
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    tracker = HotThemeTrackerUseCase()
+    tracker.market_pool.router = _Router()
+
+    for limit in (1, 2):
+        pools, errors = tracker._build_pool_snapshot(SimpleNamespace(
+            include_pool_snapshot=True, trade_date="2026-05-08", pool_top_n=limit,
+        ))
+        assert not errors
+        for pool in pools.values():
+            assert pool["count"] == 2
+            assert len(pool["top_items"]) == limit
+    assert len(tracker.market_pool.router.providers["akshare"].pool_calls) == 2

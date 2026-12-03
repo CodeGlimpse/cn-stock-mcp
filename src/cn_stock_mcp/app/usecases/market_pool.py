@@ -77,6 +77,7 @@ class MarketPoolUseCase:
         result = {
             **cached,
             "items": items,
+            "total_count": len(cached["items"]),
         }
         if "count" in result:
             result["count"] = len(items)
