@@ -184,15 +184,23 @@ class HotThemeTrackerUseCase:
         if not request.include_pool_snapshot:
             return None, []
 
+        # A historical range has no point date. Its pool snapshot should
+        # represent the range endpoint, not the day this request is run.
+        target_date = request.trade_date or request.end_date
         result: dict[str, dict] = {}
         errors: list[dict] = []
         for pool_type in ("limit_up", "strong"):
-            req = SimpleNamespace(pool_type=pool_type, trade_date=request.trade_date, limit=request.pool_top_n, provider="zhitu")
+            req = SimpleNamespace(
+                pool_type=pool_type, trade_date=target_date, limit=request.pool_top_n, provider="zhitu"
+            )
             try:
                 pool_result = self.market_pool.execute(req)
             except Exception as exc:
                 errors.append({"scope": "market_pool", "pool_type": pool_type, **serialize_exception(exc)})
-                result[pool_type] = {"count": None, "top_items": [], "available": False}
+                result[pool_type] = {
+                    "count": None, "top_items": [], "available": False,
+                    "requested_trade_date": target_date, "trade_date": None,
+                }
                 continue
             if isinstance(pool_result, dict):
                 items = list(pool_result.get("items", []))
@@ -204,6 +212,8 @@ class HotThemeTrackerUseCase:
                 "count": count,
                 "top_items": items[: request.pool_top_n],
                 "available": True,
+                "requested_trade_date": target_date,
+                "trade_date": pool_result.get("trade_date") if isinstance(pool_result, dict) else None,
             }
         return result, errors
 

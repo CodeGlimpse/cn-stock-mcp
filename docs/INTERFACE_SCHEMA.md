@@ -259,7 +259,7 @@ Last Updated: 2026-09-05
 - `stock_candidate_scan`：候选评分（candidate_score/candidate_label/reason_tags/risk_flags）
 - `watchlist_review`：观察池评分（watchlist_score/status_label/reason_tags/risk_flags）
 - `multi_timeframe_review`：多周期一致性（trend_score/trend_label/signal_tags/conflict_notes；指标获取失败时记录 `partial_failure` + errors 含 interval/indicator）
-- `hot_theme_tracker`：热点主线跟踪（themes/theme_score/theme_label/pool_snapshot）
+- `hot_theme_tracker`：热点主线跟踪（themes/theme_score/theme_label/pool_snapshot）。池快照查询单日请求的 `trade_date` 或区间请求的 `end_date`；每个池的 `requested_trade_date` 为查询目标，`trade_date` 为实际快照交易日（如周末调整到上一交易日），未取得日期时为 `null`。
 
 详细字段以实现返回为准，新增字段遵循向后兼容（尽量只增不删）。
 

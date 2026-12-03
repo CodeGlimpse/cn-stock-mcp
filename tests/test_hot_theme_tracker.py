@@ -217,3 +217,37 @@ def test_hot_theme_tracker_pool_failure_is_partial_not_total_failure():
     assert result["partial_failure"] is True
     assert result["pool_snapshot"]["limit_up"]["count"] is None
     assert len(result["errors"]) == 2
+
+
+def test_historical_theme_range_pins_pool_to_range_end():
+    class RangeRotation(_SectorRotation):
+        def execute(self, request):
+            return {
+                **super().execute(request),
+                "mode": "range_review",
+                "trade_date": None,
+                "start_date": request.start_date,
+                "end_date": request.end_date,
+            }
+
+    requested_dates = []
+
+    class DatedPool:
+        def execute(self, request):
+            requested_dates.append(request.trade_date)
+            # As in MarketPool, an omitted date would mean the current day,
+            # while a weekend end date may resolve to the preceding session.
+            date = "2026-05-08" if request.trade_date == "2026-05-09" else "2026-12-03"
+            return {"items": [], "count": 0, "trade_date": date}
+
+    uc = HotThemeTrackerUseCase()
+    uc.sector_rotation = RangeRotation()
+    uc.market_pool = DatedPool()
+    result = uc.execute(HotThemeTrackerRequest(
+        sector_names=["1000信息", "1000工业", "1000医药"],
+        start_date="2026-05-04", end_date="2026-05-09",
+    ))
+
+    assert requested_dates == ["2026-05-09", "2026-05-09"]
+    assert result["pool_snapshot"]["strong"]["trade_date"] == "2026-05-08"
+    assert result["pool_snapshot"]["strong"]["requested_trade_date"] == "2026-05-09"
