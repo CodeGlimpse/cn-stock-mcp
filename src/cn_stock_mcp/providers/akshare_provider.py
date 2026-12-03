@@ -813,6 +813,16 @@ class AKShareProvider:
             "source": self.name,
         }
 
+    @staticmethod
+    def _fund_flow_api(lib, current_name: str, legacy_name: str):
+        endpoint = getattr(lib, current_name, None)
+        return (current_name, endpoint) if endpoint is not None else (legacy_name, getattr(lib, legacy_name, None))
+
+    def _individual_fund_flow_api(self, lib, stock: str, market: str):
+        name, endpoint = self._fund_flow_api(lib, "stock_fund_flow_individual_hist_em", "stock_individual_fund_flow")
+        stock_arg = "symbol" if name == "stock_fund_flow_individual_hist_em" else "stock"
+        return name, endpoint, {stock_arg: stock, "market": market}
+
     def _resolve_market_code(self, normalized: str) -> tuple[str, str]:
         """Resolve (code, market) for ak.stock_individual_fund_flow()."""
         code = normalized.split(".", 1)[0]
@@ -823,10 +833,10 @@ class AKShareProvider:
 
     def get_market_capital_flow(self, limit: int | None = None) -> tuple[list[CapitalFlowRecord], MarketFundFlowSummary]:
         lib = self._require_ak()
-        endpoint = "stock_market_fund_flow"
+        endpoint, fn = self._fund_flow_api(lib, "stock_fund_flow_market_em", "stock_market_fund_flow")
         self.last_capital_flow_meta = {"endpoint_used": endpoint, "used_fallback_endpoint": False}
         try:
-            df = self._call_capital_flow_endpoint(endpoint, getattr(lib, endpoint, None))
+            df = self._call_capital_flow_endpoint(endpoint, fn)
             if getattr(df, "empty", False):
                 raise ProviderError("PROVIDER_EMPTY", f"AKShare endpoint returned no rows: {endpoint}", retryable=True)
         except ProviderError:
@@ -845,14 +855,13 @@ class AKShareProvider:
         lib = self._require_ak()
         normalized = normalize_symbol(symbol)
         code, market = self._resolve_market_code(normalized)
-        endpoint = "stock_individual_fund_flow"
+        endpoint, fn, endpoint_kwargs = self._individual_fund_flow_api(lib, code, market)
         self.last_capital_flow_meta = {"endpoint_used": endpoint, "used_fallback_endpoint": False}
         try:
             df = self._call_capital_flow_endpoint(
                 endpoint,
-                getattr(lib, endpoint, None),
-                stock=code,
-                market=market,
+                fn,
+                **endpoint_kwargs,
             )
             if getattr(df, "empty", False):
                 raise ProviderError("PROVIDER_EMPTY", f"AKShare endpoint returned no rows: {endpoint}", retryable=True)
@@ -869,14 +878,20 @@ class AKShareProvider:
 
     def get_sector_capital_flow(self, flow_type: str = "industry") -> list[SectorFundFlowItem]:
         lib = self._require_ak()
-        primary_endpoint = "stock_fund_flow_concept" if flow_type == "concept" else "stock_fund_flow_industry"
+        if flow_type == "concept":
+            primary_endpoint = "stock_fund_flow_concept"
+            primary_fn = getattr(lib, primary_endpoint, None)
+        else:
+            primary_endpoint, primary_fn = self._fund_flow_api(
+                lib, "stock_fund_flow_industry_ths", "stock_fund_flow_industry"
+            )
         fallback_endpoint = "stock_sector_fund_flow_rank"
         self.last_capital_flow_meta = {
             "endpoint_used": primary_endpoint,
             "used_fallback_endpoint": False,
         }
         endpoint_candidates = [
-            (primary_endpoint, getattr(lib, primary_endpoint, None), {}, False),
+            (primary_endpoint, primary_fn, {}, False),
             (
                 fallback_endpoint,
                 getattr(lib, fallback_endpoint, None),
@@ -1667,7 +1682,8 @@ class AKShareProvider:
         """Fetch market-level fund flow from ak.stock_market_fund_flow()."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_market_fund_flow)
+            _, fn = self._fund_flow_api(lib, "stock_fund_flow_market_em", "stock_market_fund_flow")
+            df = self._call_ak_quietly(fn)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare market_fund_flow failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
@@ -1679,7 +1695,9 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_fund_flow_industry, symbol=symbol)
+            _, fn = self._fund_flow_api(lib, "stock_fund_flow_industry_ths", "stock_fund_flow_industry")
+            period = f"{symbol}排行" if symbol in {"3日", "5日", "10日"} else symbol
+            df = self._call_ak_quietly(fn, symbol=period)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare industry_fund_flow failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
@@ -1692,7 +1710,8 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_individual_fund_flow, stock=stock, market=market)
+            _, fn, endpoint_kwargs = self._individual_fund_flow_api(lib, stock, market)
+            df = self._call_ak_quietly(fn, **endpoint_kwargs)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare stock_fund_flow failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
