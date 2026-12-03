@@ -383,3 +383,6 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 适用工具：`stock_candidate_scan`、`watchlist_review`、`sector_leaders`
 - 输入：`sort_by/descending/top_n/return_mode`（三个工具都支持 `return_mode=full|ranked_only`）
 - 输出 meta：`filtered_from/filtered_count/ranked_count`
+
+
+`watchlist_review` 的 `structure.coverage_ratio` = 成功生成复盘卡片的数量 / 请求成员数，不受筛选或 `top_n` 影响；`structure.returned_ratio` = 实际返回的卡片数量 / 请求成员数。部分失败仍读 `partial_failure` / `errors`；宽度、统计与其他结构比率仍基于实际返回的卡片。

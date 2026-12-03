@@ -46,7 +46,9 @@ class WatchlistReviewUseCase:
         sentiment = self._build_sentiment(stats, breadth)
         benchmark_summary = self._build_benchmark_summary(output_items)
         continuity = self._build_continuity(output_items)
-        structure = self._build_structure(output_items, len(request.symbols), breadth, stats, sentiment)
+        structure = self._build_structure(
+            output_items, len(request.symbols), len(scored_items), breadth, stats, sentiment
+        )
         rankings = self._build_rankings(output_items, request.top_n)
         buckets = self._build_buckets(output_items, request.top_n)
         summary = self._build_summary(
@@ -410,11 +412,11 @@ class WatchlistReviewUseCase:
             "sustained_weakness_count": sum(1 for v in down_streaks if v >= 2),
         }
 
-    def _build_structure(self, items: list[dict], member_count: int, breadth: dict, stats: dict, sentiment: dict) -> dict:
-        reviewed_count = len(items)
-        focus_ratio = (breadth.get("focus_count", 0) / reviewed_count) if reviewed_count else 0.0
-        risk_ratio = (breadth.get("risk_alert_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+    def _build_structure(self, items: list[dict], member_count: int, reviewed_count: int, breadth: dict, stats: dict, sentiment: dict) -> dict:
+        returned_count = len(items)
+        focus_ratio = (breadth.get("focus_count", 0) / returned_count) if returned_count else 0.0
+        risk_ratio = (breadth.get("risk_alert_count", 0) / returned_count) if returned_count else 0.0
+        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / returned_count) if returned_count else 0.0
         tags: list[str] = []
 
         if focus_ratio >= 0.3:
@@ -429,6 +431,7 @@ class WatchlistReviewUseCase:
 
         return {
             "coverage_ratio": (reviewed_count / member_count) if member_count else 0.0,
+            "returned_ratio": (returned_count / member_count) if member_count else 0.0,
             "focus_ratio": focus_ratio,
             "risk_ratio": risk_ratio,
             "stronger_ratio": stronger_ratio,

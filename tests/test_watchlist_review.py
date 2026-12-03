@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.watchlist_review import WatchlistReviewUseCase
 
 
@@ -155,13 +157,15 @@ def test_watchlist_review_applies_filters():
 
     result = uc.execute(req)
 
+    assert result["structure"]["coverage_ratio"] == 1.0
+    assert result["structure"]["returned_ratio"] == 0.5
     assert len(result["items"]) == 2
     assert result["items"][0]["symbol"] == "300750.SZ"
     assert result["items"][1]["symbol"] == "002594.SZ"
 
 
-def test_watchlist_return_mode_ranked_only():
-    from cn_stock_mcp.app.usecases.watchlist_review import WatchlistReviewUseCase
+@pytest.mark.parametrize("partial", [False, True])
+def test_watchlist_return_mode_ranked_only(partial):
 
     class _Batch:
         def execute(self, req):
@@ -174,13 +178,19 @@ def test_watchlist_return_mode_ranked_only():
                     {"symbol": "A", "relative_strength": 2, "return": 3, "max_drawdown": 1, "volume_ratio": 1.1, "tags": [], "stats": {}},
                     {"symbol": "B", "relative_strength": 1, "return": 2, "max_drawdown": 2, "volume_ratio": 1.0, "tags": [], "stats": {}},
                 ],
-                "partial_failure": False,
-                "errors": [],
+                "partial_failure": partial,
+                "errors": [{"symbol": "C", "error_code": "PROVIDER_TIMEOUT"}] if partial else [],
             }
 
     uc = WatchlistReviewUseCase()
     uc.batch_review = _Batch()
-    req = type("Req", (), {"symbols":["A","B"],"watchlist_name":None,"trade_date":"2026-05-08","start_date":None,"end_date":None,"adjust":"none","provider":"akshare","sort_by":"watchlist_score","descending":True,"top_n":1,"min_watchlist_score":None,"min_relative_strength":None,"min_return":None,"max_drawdown_limit":None,"min_volume_ratio":None,"return_mode":"ranked_only"})()
+    req = type("Req", (), {"symbols":["A","B","C"] if partial else ["A","B"],"watchlist_name":None,"trade_date":"2026-05-08","start_date":None,"end_date":None,"adjust":"none","provider":"akshare","sort_by":"watchlist_score","descending":True,"top_n":1,"min_watchlist_score":None,"min_relative_strength":None,"min_return":None,"max_drawdown_limit":None,"min_volume_ratio":None,"return_mode":"ranked_only"})()
     result = uc.execute(req)
+    member_count = 3 if partial else 2
+    assert result["reviewed_count"] == 2
+    assert result["partial_failure"] is partial
+    assert result["structure"]["coverage_ratio"] == 2 / member_count
+    assert result["structure"]["returned_ratio"] == 1 / member_count
+    assert result["stats"]["avg_return"] == 3
     assert len(result["items"]) == 1
     assert result["meta"]["filters"]["return_mode"] == "ranked_only"
