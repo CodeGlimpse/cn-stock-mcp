@@ -62,9 +62,19 @@ class StockReviewUseCase:
             adjust=request.adjust,
         )
 
+        # A missing target-session bar does not mean the last known bar
+        # belongs to that session. Also discard any later rows before metrics.
+        daily = sorted(
+            (bar for bar in daily if str(bar.time)[:10] <= effective_trade_date),
+            key=lambda bar: str(bar.time),
+        )
         latest = daily[-1] if daily else None
-        if latest is None:
-            raise ProviderError("PROVIDER_UNAVAILABLE", f"No daily history returned for {resolved.symbol}", retryable=True)
+        if latest is None or str(latest.time)[:10] != effective_trade_date:
+            raise ProviderError(
+                "PROVIDER_EMPTY",
+                f"No daily history for {resolved.symbol} on {effective_trade_date}",
+                retryable=True,
+            )
 
         primary_daily = self._tail(daily, self.TRADE_DATE_PRIMARY_WINDOW)
         weekly = self._tail(self._aggregate_bars(daily, "1w"), self.TRADE_DATE_WEEKLY_LIMIT)

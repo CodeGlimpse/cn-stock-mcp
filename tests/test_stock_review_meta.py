@@ -188,3 +188,22 @@ def test_stock_review_range_uses_single_stock_history_fetch_and_derives_week_mon
     assert len(index_calls) == 1
     assert result["meta"]["history"]["weekly"]["derived_from"] == "1d"
     assert result["meta"]["history"]["monthly"]["derived_from"] == "1d"
+
+
+def test_single_day_review_rejects_previous_session_when_target_bar_is_missing(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    uc = StockReviewUseCase()
+    uc.router = _Router()
+    monkeypatch.setattr(uc, "_get_trading_calendar", lambda **kw: {"is_trading_day": True})
+    monkeypatch.setattr(uc, "_fetch_history", lambda *a, **kw: ([
+        _Bar("2026-05-07", 10, 11, 9, 10, 9, 123, 456),
+    ], {"final_provider": "akshare"}))
+    monkeypatch.setattr(uc, "_build_benchmark_context", lambda *a, **kw: {"return_pct": None})
+
+    with pytest.raises(ProviderError, match="2026-05-08") as exc:
+        uc.execute(StockReviewRequest(symbol="600519.SH", trade_date="2026-05-08"))
+    assert exc.value.code == "PROVIDER_EMPTY"
