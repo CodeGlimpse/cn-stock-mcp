@@ -162,7 +162,10 @@ class AKShareProvider:
                 return list(self._trade_dates_cache)
             lib = self._require_ak()
             try:
-                df = self._call_ak_quietly(lib.tool_trade_date_hist_sina)
+                endpoint = getattr(lib, "calendar_trade_date_hist_sina", None)
+                if endpoint is None:
+                    endpoint = lib.tool_trade_date_hist_sina
+                df = self._call_ak_quietly(endpoint)
             except Exception as exc:
                 raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare trading calendar failed: {exc}", retryable=True) from exc
             self._trade_dates_cache = [str(v) for v in df["trade_date"].tolist()]
