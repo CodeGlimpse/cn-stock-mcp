@@ -87,7 +87,7 @@
 
 `stock_quote` 和包含行情的 `stock_snapshot` 都会按请求标的统计 `availability.requested`、`returned` 和 `missing`。单只未返回时，逐条 `present=false`；实际返回但无有效时间戳时，`present=true` 且 `state=unknown`。为兼容旧版状态词，两种情况都计入 `counts.unknown`，但有可用时间且有缺失项时，整批 `coverage=mixed`。`stock_quote` 会用 `requested_symbol` 标明原请求（可为别名），`symbol` 保留返回记录的代码。质量 `missing_quotes` 与 `freshness_unknown` 分别表示缺少行情和已有行情时间不可核验。
 
-对于包含行情的 `stock_snapshot`，`data.meta.quote_freshness` 独立统计所有请求标的的行情时间覆盖（缺失行情计入 `unknown`），与其他分区的时间不混用。`section_freshness[标的].quote.state` 提供各标的行情状态，`data.meta.quote_provenance[标的]` 保留返回行的原始来源、实际数据提供方、缓存命中、降级和批量缺失字段。未请求行情时不附加这些字段；整份快照的质量标记仍会反映其行情陈旧或时间未知。
+对于包含行情的 `stock_snapshot`，`data.meta.quote_freshness` 独立统计所有请求标的的行情时间覆盖（缺失行情计入 `unknown`），与其他分区的时间不混用。`section_freshness[标的].quote.state` 提供各标的行情状态，`data.meta.quote_provenance[标的]` 保留返回行的原始来源、实际数据提供方、缓存命中、降级和批量缺失字段。 如果不同代码写法解析到同一证券，快照仍分别记录每个原始请求；某个写法明确失败时，不会把另一写法成功返回的行情填给它。未请求行情时不附加这些字段；整份快照的质量标记仍会反映其行情陈旧或时间未知。
 
 ### data_quality 字段
 

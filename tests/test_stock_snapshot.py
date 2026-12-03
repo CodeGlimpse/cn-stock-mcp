@@ -270,3 +270,42 @@ def test_snapshot_preserves_prompt_history_when_quote_consumes_entire_budget():
     assert [(error["section"], error["error_code"]) for error in data["errors"]] == [
         ("quote", "PROVIDER_TIMEOUT"),
     ]
+
+
+def test_snapshot_does_not_turn_an_explicitly_failed_alias_into_a_success(monkeypatch):
+    from cn_stock_mcp.app.models.quote import Quote
+    from cn_stock_mcp.app.usecases.stock_quote import StockQuoteUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    calls = []
+    def local_quote(self, symbol, sec_type):
+        assert self.name == "akshare"
+        calls.append(symbol)
+        if len(calls) == 1:
+            raise ProviderError("PROVIDER_UNAVAILABLE", "synthetic temporary failure", retryable=True)
+        return Quote(symbol=symbol, sec_type=sec_type, source=self.name, price=99.0)
+
+    monkeypatch.setenv("ENABLE_PROVIDER_FALLBACK", "false")
+    monkeypatch.setattr(StockQuoteUseCase, "_shared_quote_cache", None)
+    monkeypatch.setattr(AKShareProvider, "get_quote", local_quote)
+    monkeypatch.setattr(ZhituProvider, "get_quote", local_quote)
+    server = create_server()
+    aliases = ["600519", "600519.SH"]
+    result = server.call_tool("stock_snapshot", {
+        "symbols": aliases, "include": ["quote"], "provider": "akshare",
+    })
+    assert calls == ["600519.SH", "600519.SH"]
+    assert result["success"] is True
+    data = result["data"]
+    missing, returned = data["items"]
+    assert missing["resolved_symbol"] == returned["resolved_symbol"] == "600519.SH"
+    assert missing["quote"] is None
+    assert returned["quote"]["price"] == 99.0
+    assert data["partial_failure"] is True and data["reviewed_count"] == 1
+    assert [error["symbol"] for error in data["errors"]] == ["600519"]
+    assert data["errors"][0]["error_code"] == "PROVIDER_UNAVAILABLE"
+    assert data["meta"]["quote_freshness"]["availability"] == {"requested": 2, "returned": 1, "missing": 1}
+    assert set(data["meta"]["quote_provenance"]) == {"600519.SH"}

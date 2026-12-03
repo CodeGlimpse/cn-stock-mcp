@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
@@ -265,10 +266,11 @@ class StockSnapshotUseCase:
             if quote_future is not None:
                 try:
                     quote_result = quote_future.result(timeout=max(0, deadline - time.monotonic()))
-                    quote_by_symbol = {
-                        self._to_dict(quote).get("symbol"): self._to_dict(quote)
-                        for quote in quote_result.get("items", [])
-                    }
+                    quotes_by_symbol: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
+                    for item in quote_result.get("items", []):
+                        quote = self._to_dict(item)
+                        if isinstance(quote, dict) and isinstance(symbol := quote.get("symbol"), str):
+                            quotes_by_symbol[symbol.upper()].append(quote)
                     quote_meta = quote_result.get("meta") or {}
                     quote_errors = {
                         error.get("symbol"): error
@@ -276,7 +278,10 @@ class StockSnapshotUseCase:
                         if isinstance(error, dict)
                     }
                     for index, raw_symbol, resolved_symbol in resolved_items:
-                        quote = quote_by_symbol.get(resolved_symbol)
+                        # Quote errors are keyed by the original request. Do not
+                        # overwrite a failed alias with another alias's result.
+                        candidates = quotes_by_symbol.get(resolved_symbol.upper())
+                        quote = candidates.popleft() if candidates and raw_symbol not in quote_errors else None
                         if quote is not None:
                             items[index]["quote"] = quote
                             quote_provenance[raw_symbol] = self._quote_provenance(raw_symbol, quote, quote_meta)
