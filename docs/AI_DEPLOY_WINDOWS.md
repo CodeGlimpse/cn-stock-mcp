@@ -81,6 +81,27 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 & $mcpExe --docs-path
 ```
 
+### 可选：用打包的脚本做离线验收
+
+仅当**已安装的固定版本**包含 `verify_offline_setup.py` 时使用。首发旧版找不到时跳过本小节，不改装开发分支或其他版本，也不要据此判定安装失败。脚本不会安装软件、修改配置或请求行情。如果交付要求检查 10 个工具，先在约定用户环境中完成原有工具档配置，再指定 `--expected-tools 10`。
+
+```powershell
+$runtime = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts"
+$python = Join-Path $runtime "python.exe"
+$mcpExe = Join-Path $runtime "cn-stock-mcp.exe"
+$docs = & $mcpExe --docs-path
+if ($LASTEXITCODE -ne 0 -or -not $docs) { throw "找不到已安装的 cn-stock-mcp 文档目录" }
+$docs = $docs.Trim()
+$toolsDir = Join-Path (Split-Path -Parent $docs) "tools"
+$verify = Join-Path $toolsDir "verify_offline_setup.py"
+if (Test-Path -LiteralPath $verify -PathType Leaf) {
+    & $python $verify --command $mcpExe
+    if ($LASTEXITCODE -ne 0) { throw "本机 MCP 离线验收失败，请查看 JSON" }
+}
+```
+
+需要核对约定版本时可追加 `--expected-version <已核准版本>`。报告区分 stdio 握手、标准输入有效样例和无效样例，失败后后续步骤标为 `NOT_RUN`，不记录配置内容、凭据、路径或供应商响应。它仅证明本机包和输入契约，不等同于 Windows 实机或真实 AI Host 的运行验收。
+
 ### 3. 创建配置并交给用户填 token
 
 ```powershell

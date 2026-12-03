@@ -14,6 +14,7 @@ include scripts/verify_mcp_stdio.py
 include scripts/verify_runtime_constraints.py
 include scripts/verify_license_bundle.py
 include scripts/verify_retail_acceptance.py
+include scripts/verify_offline_setup.py
 prune tests
 prune .github
 prune .venv
