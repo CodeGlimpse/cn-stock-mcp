@@ -154,6 +154,51 @@ class MCPServerStub(BaseModel):
     def register_tool(self, tool: MCPTool) -> None:
         self.tools[tool.name] = tool
 
+    @staticmethod
+    def _check_tool_payload(tool: MCPTool, payload: Any) -> tuple[BaseModel | None, dict[str, Any] | None]:
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, Mapping):
+            return None, {
+                "error_code": "INVALID_ARGUMENT",
+                "message": "Invalid request payload: expected a JSON object",
+                "retryable": False,
+                "provider": None,
+                "details": [{"type": "dict_type", "loc": [], "msg": "Input should be a JSON object"}],
+            }
+        try:
+            return tool.input_model(**dict(payload)), None
+        except (ValidationError, TypeError) as exc:
+            return None, {
+                "error_code": "INVALID_ARGUMENT",
+                "message": "Invalid request payload",
+                "retryable": False,
+                "provider": None,
+                "details": _validation_error_details(exc),
+            }
+
+    def validate_tool(self, name: str, payload: Any) -> dict[str, Any]:
+        """Offline preflight; use the active registry without running any handler."""
+        tool = self.tools.get(name)
+        if tool is None:
+            return {"valid": False, "error": {"error_code": "TOOL_NOT_FOUND", "message": "Tool is not available in the active profile"}}
+        _, error = self._check_tool_payload(tool, payload)
+        if error is None:
+            return {"valid": True, "tool": tool.name}
+
+        # Preserve schema field and error type without echoing submitted values,
+        # including custom validators that build messages from user-supplied text.
+        fields = tool.input_model.model_fields
+        details = []
+        for detail in error["details"]:
+            location = detail.get("loc") or []
+            safe_location = [location[0]] if location and location[0] in fields else []
+            safe_location.extend(part for part in location[1:] if isinstance(part, int))
+            details.append({"type": detail.get("type", "value_error"), "loc": safe_location})
+        return {"valid": False, "tool": tool.name, "error": {
+            "error_code": error["error_code"], "message": error["message"], "details": details,
+        }}
+
     def call_tool(self, name: str, payload: Mapping[str, Any] | None) -> Any:
         request_id = new_request_id()
         tool = self.tools.get(name)
@@ -170,37 +215,11 @@ class MCPServerStub(BaseModel):
                 request_id=request_id,
             )
 
-        if payload is None:
-            payload = {}
-        if not isinstance(payload, Mapping):
-            return error_response(
-                {
-                    "error_code": "INVALID_ARGUMENT",
-                    "message": "Invalid request payload: expected a JSON object",
-                    "retryable": False,
-                    "provider": None,
-                    "details": [{"type": "dict_type", "loc": [], "msg": "Input should be a JSON object"}],
-                },
-                meta={"tool": name},
-                request_id=request_id,
-            )
-
-        try:
-            request = tool.input_model(**dict(payload))
-        except (ValidationError, TypeError) as exc:
-            details = _validation_error_details(exc)
-            log_event(logger, "tool_validation_error", request_id=request_id, tool=name, errors=details)
-            return error_response(
-                {
-                    "error_code": "INVALID_ARGUMENT",
-                    "message": "Invalid request payload",
-                    "retryable": False,
-                    "provider": None,
-                    "details": details,
-                },
-                meta={"tool": name},
-                request_id=request_id,
-            )
+        request, input_error = self._check_tool_payload(tool, payload)
+        if input_error is not None:
+            log_event(logger, "tool_validation_error", request_id=request_id, tool=name, errors=input_error["details"])
+            return error_response(input_error, meta={"tool": name}, request_id=request_id)
+        assert request is not None
 
         try:
             log_event(logger, "tool_call_start", request_id=request_id, tool=name)

@@ -84,6 +84,14 @@ cn-stock-mcp --doctor
 cn-stock-mcp --doctor-network
 ```
 
+只检查参数、不调用数据商的离线预检（使用当前工具档）：
+
+```bash
+cn-stock-mcp --validate-tool stock_quote --payload '{"symbols":["600519.SH"],"max_quote_age_seconds":180}'
+```
+
+预检返回 JSON：通过退出码为 0，参数不符或工具不在当前档位退出码为 2。它不执行工具，也不检查行情、令牌或联网状态；参数详情可用 `--describe-tool NAME` 查看。不要把令牌或凭据放入命令行参数。
+
 ### 最小 MCP 配置
 
 ```json

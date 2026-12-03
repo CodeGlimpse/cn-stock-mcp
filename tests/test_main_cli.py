@@ -137,3 +137,67 @@ def test_main_rejects_invalid_tool_payload_without_echoing_input(capsys):
 
     assert exc.value.code == 2
     assert "SECRET_TOKEN" not in capsys.readouterr().err
+
+
+def test_offline_preflight_uses_registry_without_calling_tool(monkeypatch, capsys):
+    import json
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    registry = create_server(profile_override="retail_v1_preview")
+    tool = registry.tools["stock_quote"]
+    def never_run(_request):
+        pytest.fail("validation must never call the tool handler")
+    tool.handler = never_run
+    monkeypatch.setattr(cli, "TransportApp", lambda: type("App", (), {"server": registry})())
+
+    cli.main(["--validate-tool", "stock_quote", "--payload",
+              '{"symbols":["600519.SH"],"max_quote_age_seconds":180}'])
+    assert json.loads(capsys.readouterr().out) == {"valid": True, "tool": "stock_quote"}
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--validate-tool", "provider_health"])
+    assert exc.value.code == 2
+    assert json.loads(capsys.readouterr().out)["error"]["error_code"] == "TOOL_NOT_FOUND"
+
+
+def test_offline_preflight_returns_schema_errors_without_echoing_input(capsys):
+    import json
+
+    args = ["--validate-tool", "stock_quote", "--payload"]
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*args, '{"symbols":["600519.SH"],"fields":["UNTRUSTED_VALUE"]}'])
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert "UNTRUSTED_VALUE" not in result.out + result.err
+    assert json.loads(result.out)["error"]["details"] == [{"type": "value_error", "loc": []}]
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*args, '{"symbols":["600519.SH"],"max_quote_age_seconds":0}'])
+    assert exc.value.code == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"]["error_code"] == "INVALID_ARGUMENT"
+    assert result["error"]["details"][0]["loc"] == ["max_quote_age_seconds"]
+
+
+@pytest.mark.parametrize("payload", ('[1,2]', 'null', '{"count":NaN}', 'not-json-UNTRUSTED_VALUE'))
+def test_offline_preflight_rejects_malformed_json_object(payload, capsys):
+    import json
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--validate-tool", "stock_quote", "--payload", payload])
+    assert exc.value.code == 2
+    response = capsys.readouterr()
+    assert "UNTRUSTED_VALUE" not in response.out + response.err
+    assert json.loads(response.out)["error"]["error_code"] == "INVALID_ARGUMENT"
+
+
+def test_offline_preflight_cannot_be_combined_with_network_action(monkeypatch, capsys):
+    def never_run(**_kwargs):
+        pytest.fail("validation must never call the network doctor")
+
+    monkeypatch.setattr(cli, "_doctor", never_run)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--validate-tool", "stock_quote", "--doctor-network"])
+    assert exc.value.code == 2
+    assert "cannot be combined" in capsys.readouterr().err

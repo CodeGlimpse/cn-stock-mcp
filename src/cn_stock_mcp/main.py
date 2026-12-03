@@ -40,6 +40,10 @@ def _doctor(include_network: bool = False, json_output: bool = False) -> int:
     return report.exit_code
 
 
+def _reject_json_constant(_value: str) -> None:
+    raise ValueError("Non-finite numbers are not JSON")
+
+
 def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
     setup_logging(settings.log_level)
@@ -52,11 +56,32 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--list-tools", action="store_true", help="List registered tools")
     parser.add_argument("--describe-tool", type=str, help="Describe one registered tool and its input schema")
     parser.add_argument("--tool", type=str, help="Tool name to invoke")
+    parser.add_argument("--validate-tool", metavar="NAME", help="Validate a tool payload offline without invoking it")
     parser.add_argument("--payload", type=str, help="Inline JSON payload for tool invocation")
     parser.add_argument("--stdio", action="store_true", help="Run MCP stdio transport")
     parser.add_argument("--init-config", action="store_true", help="Create the user token configuration template")
     parser.add_argument("--docs-path", action="store_true", help="Print the installed customer documentation directory")
     args = parser.parse_args(argv)
+
+    if args.validate_tool is not None:
+        if any((args.tool is not None, args.stdio, args.doctor_network, args.doctor, args.version,
+                args.list_tools, args.describe_tool is not None, args.init_config, args.docs_path)):
+            parser.error("--validate-tool cannot be combined with another command")
+        try:
+            payload = json.loads(args.payload if args.payload is not None else "{}", parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError):
+            payload = None
+        if not isinstance(payload, dict):
+            result = {"valid": False, "error": {
+                "error_code": "INVALID_ARGUMENT",
+                "message": "Invalid --payload JSON; provide a JSON object",
+            }}
+        else:
+            result = TransportApp().server.validate_tool(args.validate_tool, payload)
+        print(dumps_json(result, indent=2))
+        if not result["valid"]:
+            raise SystemExit(2)
+        return
 
     if args.version:
         print(settings.mcp_server_version)
