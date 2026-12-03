@@ -115,3 +115,26 @@ def test_index_enhance_get_industries_uses_cache():
 
     assert industries == {"600519.SH": "白酒", "300750.SZ": "电池"}
     provider.get_profile.assert_called_once_with("300750.SZ", include=["profile"])
+
+
+def test_index_enhance_does_not_compare_historical_index_with_live_member_quotes():
+    class History:
+        def execute(self, req):
+            assert req.start_date == "2026-05-06" and req.end_date == "2026-05-08"
+            return {"items": [SimpleNamespace(close=100.0), SimpleNamespace(close=110.0)]}
+
+    usecase = IndexEnhanceUseCase()
+    usecase.index_compose = _Compose()
+    usecase.stock_history = History()
+    usecase._get_quotes = MagicMock(return_value=_quotes())
+    usecase._get_industries = MagicMock(return_value={})
+    result = usecase.execute(IndexEnhanceRequest(index_code="000300", top_n=3,
+        start_date="2026-05-06", end_date="2026-05-08"))
+
+    assert result["summary"]["benchmark_return"] == 10.0
+    assert result["summary"]["excess_return"] is None
+    assert result["summary"]["enhanced_return"] is None
+    assert result["weight_exposure"]["total_weight"] == 12.0
+    assert all(item["change_percent"] is None and item["excess_vs_index"] is None for item in result["members"])
+    assert result["meta"]["constituent_basis"] == "current_provider_snapshot"
+    usecase._get_quotes.assert_not_called()

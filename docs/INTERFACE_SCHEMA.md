@@ -388,3 +388,5 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 `watchlist_review` 的 `structure.coverage_ratio` = 成功生成复盘卡片的数量 / 请求成员数，不受筛选或 `top_n` 影响；`structure.returned_ratio` = 实际返回的卡片数量 / 请求成员数。部分失败仍读 `partial_failure` / `errors`；宽度、统计与其他结构比率仍基于实际返回的卡片。
 
 同一证券的不同代码写法只参与一次 `watchlist_review`。成员数及覆盖率按唯一证券计算；`meta.watchlist.requested_symbols` 保留输入写法，`resolved_symbols` 给出实际复盘的去重标准代码。
+
+`index_enhance` 指定任意日期边界时，历史查询仅提供基准指数收益，并将组合成分与暴露标注为当前数据源快照。当前快照不是历史成分记录；同期成分收益及超额收益不可用（`summary.method=historical_benchmark_only`）。不传日期的快照模式不变。

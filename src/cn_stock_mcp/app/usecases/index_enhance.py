@@ -55,6 +55,7 @@ class IndexEnhanceUseCase:
         index_code = normalize_index_code(request.index_code)
         limit = request.top_n
         weighting = request.weighting
+        historical = bool(request.start_date or request.end_date)
 
         compose = self.index_compose.execute(_ComposeRequest(
             index_code=index_code,
@@ -74,13 +75,14 @@ class IndexEnhanceUseCase:
             end_date=request.end_date,
             # Keep enough bars to calculate the requested interval return;
             # limit=1 silently reduced range requests to a one-day snapshot.
-            limit=1000 if (request.start_date or request.end_date) else 2,
+            limit=1000 if historical else 2,
             adjust=None,
         ))
         benchmark_return = calc_index_return(history.get("items", []))
 
         symbols = [normalize_stock_symbol(self._field(c, "symbol"), self._field(c, "exchange")) for c in constituents]
-        quotes = self._get_quotes(symbols)
+        # Latest member quotes are not historical constituent returns.
+        quotes = {} if historical else self._get_quotes(symbols)
         industries = self._get_industries(symbols)
         members = build_enhance_members(constituents, quotes, benchmark_return, industries=industries)
         enhanced_return, total_weight = calc_enhanced_return(members, weighting)
@@ -100,7 +102,11 @@ class IndexEnhanceUseCase:
         )
         weight_exposure = build_weight_exposure(members)
         industry_exposure, industry_coverage = build_industry_exposure(members)
-        summary_text = build_index_enhance_summary_text(summary)
+        if historical:
+            summary.method = "historical_benchmark_only"
+            summary_text = f"{index_code} 历史基准与当前成分暴露；缺少同期成分收益，不计算超额收益。"
+        else:
+            summary_text = build_index_enhance_summary_text(summary)
 
         result = IndexEnhanceResult(
             summary=summary,
@@ -112,6 +118,15 @@ class IndexEnhanceUseCase:
         )
         payload = result.model_dump()
         payload["compose_used_fallback_endpoint"] = compose.get("used_fallback_endpoint", False)
+        if historical:
+            payload["meta"] = {
+                "comparison_mode": "historical_benchmark_only",
+                "constituent_basis": "current_provider_snapshot",
+                "member_performance_available": False,
+                "comparison_unavailable_reason": "no_time_aligned_historical_constituent_returns",
+                "benchmark_start_date": request.start_date,
+                "benchmark_end_date": request.end_date,
+            }
         return payload
 
     def _get_quotes(self, symbols: list[str]) -> dict[str, object]:
