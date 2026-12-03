@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from cn_stock_mcp.app.models.etf_snapshot import ETFSnapshotResult
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
 from cn_stock_mcp.providers.adapters.akshare_etf_snapshot_adapters import (
     adapt_etf_nav_row,
     adapt_etf_scale_row,
@@ -32,6 +33,16 @@ class ETFSnapshotUseCase:
         if "spot" in include:
             rows = provider.get_etf_spot_em()
             spot = [adapt_etf_spot_row(r) for r in rows]
+
+            # Honor the requested instrument before ranking or truncating.
+            # Bare codes may match by code; explicit exchanges must match too.
+            if request.symbol is not None:
+                qualified = normalize_qualified_search_symbol(request.symbol)
+                if qualified is not None:
+                    spot = [s for s in spot if s.symbol == qualified]
+                else:
+                    code = request.symbol.strip()
+                    spot = [s for s in spot if code and s.symbol.split(".", 1)[0] == code]
 
             # Filter by discount rate
             if min_discount is not None:

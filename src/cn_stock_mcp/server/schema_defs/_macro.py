@@ -51,7 +51,10 @@ class DragonTigerRequest(BaseModel):
 
 class ETFSnapshotRequest(BaseModel):
     include: list[Literal["spot", "scale", "nav"]] = Field(default=["spot"])
-    symbol: str | None = Field(default=None, min_length=1)
+    symbol: str | None = Field(
+        default=None, min_length=1,
+        description="ETF code such as 159919 or 159919.SZ; when supplied, spot returns only this ETF",
+    )
     sort_by: Literal["turnover", "change_percent", "discount_rate", "main_net_inflow", "volume", "total_market_cap"] = "turnover"
     descending: bool = True
     top_n: int = Field(default=20, ge=1, le=200)
