@@ -86,3 +86,24 @@ def test_search_by_exchange_prefix_with_overlapping_plain_codes():
         assert [(item.symbol, item.sec_type) for item in results] == [("000001.SZ", "stock")]
         results = provider.search_instruments("000001.sh", sec_types=["stock", "index"])
         assert [(item.symbol, item.sec_type) for item in results] == [("000001.SH", "index")]
+
+
+def test_stock_search_does_not_report_a_catalog_outage_as_no_match(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class PartialCatalog(_Lib):
+        def index_stock_info(self):
+            raise RuntimeError("offline fixture")
+
+    p = _Provider()
+    monkeypatch.setattr(p, "_require_ak", lambda: PartialCatalog())
+
+    with pytest.raises(ProviderError, match="index") as err:
+        p.search_instruments("创业板指", sec_types=["stock", "index"])
+    assert err.value.code == "PROVIDER_UNAVAILABLE" and err.value.retryable
+
+    found = p.search_instruments("宁德时代", sec_types=["stock", "index"])
+    assert [item.symbol for item in found] == ["300750.SZ"]
+    assert p.search_instruments("没有这个名称", sec_types=["stock"]) == []
