@@ -55,3 +55,49 @@ def test_real_stdio_success_preserves_data_and_metadata(tmp_path: Path):
         success_call=("stock_quote", {"symbols": ["000001.SZ"]}),
     ))
     assert result["successful_call"] == "stock_quote"
+
+
+def test_real_stdio_preserves_quote_number_types_and_sanitizes_nonfinite_values(tmp_path: Path):
+    import json
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    from cn_stock_mcp.app.models.quote import Quote
+
+    launcher = '''
+from decimal import Decimal
+from cn_stock_mcp.main import main
+from cn_stock_mcp.app.usecases.stock_quote import StockQuoteUseCase
+
+def fixture(self, request):
+    return {"items": [{"symbol": request.symbols[0], "source": "synthetic",
+        "price": 99.5, "change": -0.125, "turnover": float("inf"), "volume": float("nan"),
+        "formatted": "0.00100", "original_decimal": Decimal("1.234500")}]}
+
+StockQuoteUseCase.execute = fixture
+main(["--stdio"])
+'''
+    root = Path(__file__).resolve().parents[1]
+    params = StdioServerParameters(
+        command=sys.executable, args=["-c", launcher], cwd=str(tmp_path),
+        env={"PYTHONPATH": str(root / "src"), "CN_STOCK_MCP_CONFIG": str(tmp_path / "missing.json")},
+    )
+
+    async def verify():
+        async with stdio_client(params) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                result = await session.call_tool("stock_quote", {"symbols": ["000001.SZ"]})
+        assert not result.is_error
+        structured = result.structured_content
+        assert structured == json.loads(result.content[0].text)
+        quote = structured["data"]["items"][0]
+        assert isinstance(quote["price"], float) and quote["price"] == 99.5
+        assert isinstance(quote["change"], float) and quote["change"] == -0.125
+        assert quote["volume"] is None and quote["turnover"] is None
+        assert quote["formatted"] == "0.00100" and quote["original_decimal"] == "1.234500"
+        assert quote["symbol"] == "000001.SZ"
+
+    assert {"type": "number"} in Quote.model_json_schema()["properties"]["price"]["anyOf"]
+    anyio.run(verify)
