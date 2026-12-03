@@ -236,3 +236,37 @@ def test_snapshot_keeps_valid_history_but_never_reuses_rejected_quote_time():
     assert freshness["as_of"] == "2026-09-08T06:44:50Z"
     assert freshness["warnings"] == ["source_time_in_future"]
     assert data["items"][0]["quote"] == {"timestamp": "2026-09-08T06:44:59Z"}
+
+
+def test_snapshot_preserves_prompt_history_when_quote_consumes_entire_budget():
+    from threading import Event
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    release_quote = Event()
+
+    class SlowQuote:
+        def execute(self, request):
+            release_quote.wait(timeout=10)
+            return {"items": [{"symbol": request.symbols[0], "price": 100.0}]}
+
+    uc = StockSnapshotUseCase()
+    uc.resolver = _Resolver()
+    uc.quote = SlowQuote()
+    uc.history = _History()
+    server = create_server()
+    server.tools["stock_snapshot"].handler = uc.execute
+    try:
+        response = server.call_tool("stock_snapshot", {
+            "symbols": ["600519.SH"], "include": ["quote", "history"], "max_total_timeout_seconds": 5,
+        })
+    finally:
+        release_quote.set()
+    assert response["success"] is True
+    data = response["data"]
+    assert data["partial_failure"] is True and data["meta"]["timed_out"] is True
+    assert data["items"][0]["quote"] is None
+    assert data["items"][0]["history"]["count"] == 1
+    assert [(error["section"], error["error_code"]) for error in data["errors"]] == [
+        ("quote", "PROVIDER_TIMEOUT"),
+    ]

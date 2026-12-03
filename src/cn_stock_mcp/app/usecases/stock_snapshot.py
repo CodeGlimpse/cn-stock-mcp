@@ -88,7 +88,12 @@ class StockSnapshotUseCase:
             sections.add("risk")
         return sections
 
-    def _load_symbol_sections(self, raw_symbol: str, resolved_symbol: str, request, include: set[str]) -> dict[str, Any]:
+    def _load_symbol_sections(
+        self, raw_symbol: str, resolved_symbol: str, request, include: set[str], deadline: float,
+    ) -> dict[str, Any]:
+        # A queued worker may start just as the caller exhausts its budget.
+        if time.monotonic() >= deadline:
+            raise FuturesTimeoutError
         sections: dict[str, Any] = {}
         errors: list[dict[str, Any]] = []
 
@@ -206,13 +211,17 @@ class StockSnapshotUseCase:
                 items[index]["errors"].append(error)
                 top_errors.append(error)
 
+        quote_requested = "quote" in include and bool(resolved_items)
+        other_sections = include - {"quote"}
+        task_count = int(quote_requested) + (len(resolved_items) if other_sections else 0)
         executor = ThreadPoolExecutor(
-            max_workers=min(self.MAX_WORKERS, max(1, len(resolved_items))),
+            max_workers=min(self.MAX_WORKERS, max(1, task_count)),
             thread_name_prefix="stock-snapshot",
         )
         timed_out = False
         try:
-            if "quote" in include and resolved_items and time.monotonic() < deadline:
+            quote_future: Future | None = None
+            if quote_requested and time.monotonic() < deadline:
                 quote_future = executor.submit(
                     self.quote.execute,
                     StockQuoteRequest(
@@ -221,6 +230,39 @@ class StockSnapshotUseCase:
                         provider=request.provider,
                     ),
                 )
+            elif quote_requested:
+                timed_out = True
+                for index, raw_symbol, _ in resolved_items:
+                    error = self._timeout_error(raw_symbol, "quote")
+                    items[index]["errors"].append(error)
+                    top_errors.append(error)
+
+            # Admit independent work before waiting on the quote. A completed
+            # section can still be collected after a slow quote reaches deadline.
+            section_futures: list[tuple[int, Future]] = []
+            section_items = resolved_items if other_sections else []
+            for index, raw_symbol, resolved_symbol in section_items:
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    error = self._timeout_error(raw_symbol, "snapshot")
+                    items[index]["errors"].append(error)
+                    top_errors.append(error)
+                    continue
+                section_futures.append(
+                    (
+                        index,
+                        executor.submit(
+                            self._load_symbol_sections,
+                            raw_symbol,
+                            resolved_symbol,
+                            request,
+                            other_sections,
+                            deadline,
+                        ),
+                    )
+                )
+
+            if quote_future is not None:
                 try:
                     quote_result = quote_future.result(timeout=max(0, deadline - time.monotonic()))
                     quote_by_symbol = {
@@ -256,32 +298,6 @@ class StockSnapshotUseCase:
                         error = self._timeout_error(raw_symbol, "quote")
                         items[index]["errors"].append(error)
                         top_errors.append(error)
-            elif "quote" in include:
-                timed_out = True
-                for _, raw_symbol, _ in resolved_items:
-                    error = self._timeout_error(raw_symbol, "quote")
-                    top_errors.append(error)
-
-            section_futures: list[tuple[int, Future]] = []
-            for index, raw_symbol, resolved_symbol in resolved_items:
-                if time.monotonic() >= deadline:
-                    timed_out = True
-                    error = self._timeout_error(raw_symbol, "snapshot")
-                    items[index]["errors"].append(error)
-                    top_errors.append(error)
-                    continue
-                section_futures.append(
-                    (
-                        index,
-                        executor.submit(
-                            self._load_symbol_sections,
-                            raw_symbol,
-                            resolved_symbol,
-                            request,
-                            include,
-                        ),
-                    )
-                )
 
             for index, future in section_futures:
                 raw_symbol = items[index]["symbol"]
