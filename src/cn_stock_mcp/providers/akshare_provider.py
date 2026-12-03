@@ -1538,14 +1538,14 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         normalized_period = period
-        for suffix in ("一季", "半年", "三季"):
-            if normalized_period.endswith(suffix):
-                normalized_period = f"{normalized_period}报"
-                break
+        if period.endswith(("一季报", "三季报")):
+            normalized_period = period[:-1]
+        elif period.endswith("半年"):
+            normalized_period = f"{period}报"
         try:
             df = self._call_ak_quietly(
                 lib.stock_report_disclosure,
-                market=market,
+                market="北交所" if market == "京市" else market,
                 period=normalized_period,
             )
         except Exception as exc:

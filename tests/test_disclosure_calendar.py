@@ -98,3 +98,24 @@ def test_disclosure_summary():
         req = DisclosureCalendarRequest(period="2024年报")
         result = uc.execute(req)
     assert "披露日历" in result["summary"]
+
+
+def test_disclosure_calendar_translates_quarter_and_beijing_parameters(monkeypatch):
+    from types import SimpleNamespace
+
+    from pandas import DataFrame
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    calls = []
+    def calendar(*, market, period):
+        assert market == "北交所"
+        assert period in {"2026一季", "2026半年报", "2026三季", "2026年报"}
+        calls.append(period)
+        return DataFrame(_make_rows())
+
+    p = AKShareProvider()
+    monkeypatch.setattr(p, "_require_ak", lambda: SimpleNamespace(stock_report_disclosure=calendar))
+    for user_period in ("2026一季", "2026半年", "2026三季", "2026年报"):
+        assert len(p.get_disclosure_calendar(market="京市", period=user_period)) == 3
+    assert calls == ["2026一季", "2026半年报", "2026三季", "2026年报"]
