@@ -102,10 +102,12 @@ class StockScreenUseCase:
                 continue
             if market == "bj" and not raw_code.startswith("bj"):
                 continue
+            is_star = raw_code.startswith("sh688")
             if market == "main":
-                if not (raw_code.startswith("sh6") or raw_code.startswith("sz00") or raw_code.startswith("sz001")):
+                # The Shanghai exchange includes STAR, but its main board does not.
+                if is_star or not raw_code.startswith(("sh6", "sz00")):
                     continue
-            if market == "star" and not raw_code.startswith("sh688"):
+            if market == "star" and not is_star:
                 continue
             if market == "gem" and not (raw_code.startswith("sz30") or raw_code.startswith("sz301")):
                 continue
