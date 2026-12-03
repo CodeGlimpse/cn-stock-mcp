@@ -132,14 +132,26 @@ def test_market_overview_uses_cache_on_second_call():
 
 # --- technical_indicator cache ---
 
-def test_technical_indicator_uses_cache_on_second_call():
-    uc = TechnicalIndicatorUseCase()
-    fake_payload = {"symbol": "000001.SH", "interval": "1d", "indicator": "macd", "meta": {}}
-    uc.indicator_cache.set("indicator:000001.SH:index:1d:macd:200", fake_payload)
+def test_technical_indicator_uses_cache_on_second_call(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases import technical_indicator
 
+    monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", None)
+    calls = []
+    fake_payload = {"items": [{"time": "2026-05-01"}]}
+
+    def load(*args, **kwargs):
+        calls.append(True)
+        return fake_payload.copy(), SimpleNamespace(
+            selected_primary="fixture", selected_fallback=[], attempted=["fixture"],
+            final_provider="fixture", used_fallback=False,
+        )
+
+    monkeypatch.setattr(technical_indicator, "run_with_fallback_meta", load)
+    uc = TechnicalIndicatorUseCase()
     req = _make_indicator_request()
-    result = uc.execute(req)
-    assert result == fake_payload
+    assert uc.execute(req) == uc.execute(req)
+    assert len(calls) == 1
 
 
 # --- orderbook cache ---

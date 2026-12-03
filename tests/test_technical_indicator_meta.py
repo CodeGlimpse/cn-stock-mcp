@@ -100,3 +100,43 @@ def test_technical_indicator_falls_back_when_primary_returns_empty():
     assert result["items"]
     assert result["meta"]["used_fallback"] is True
     assert result["meta"]["final_provider"] == "akshare"
+
+
+def test_indicator_cache_isolates_historical_window_and_provider(monkeypatch):
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.server.schemas import TechnicalIndicatorRequest
+
+    calls = []
+
+    class FixtureProvider:
+        def __init__(self, name):
+            self.name = name
+
+        def get_indicator(self, **kwargs):
+            calls.append((self.name, kwargs["start"], kwargs["end"]))
+            return {"items": [{"time": kwargs["end"], "values": {"macd": 1.0}}]}
+
+    router = _Router()
+    router.providers = {name: FixtureProvider(name) for name in ("zhitu", "akshare")}
+    router.choose_provider = lambda preferred, **kw: ProviderSelection(primary=preferred)
+    monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", None)
+    uc = TechnicalIndicatorUseCase()
+    uc.router = router
+
+    for provider, start, end in (
+        ("akshare", "2026-03-01", "2026-03-31"),
+        ("akshare", "2026-04-01", "2026-04-30"),
+        ("zhitu", "2026-04-01", "2026-04-30"),
+        ("akshare", "2026-03-01", "2026-03-31"),
+    ):
+        req = TechnicalIndicatorRequest(symbol="000001.SH", interval="1d", indicator="macd",
+            start_date=start, end_date=end, provider=provider)
+        result = uc.execute(req)
+        assert result["items"][0]["time"] == end
+        assert result["meta"]["final_provider"] == provider
+
+    assert calls == [
+        ("akshare", "2026-03-01", "2026-03-31"),
+        ("akshare", "2026-04-01", "2026-04-30"),
+        ("zhitu", "2026-04-01", "2026-04-30"),
+    ]

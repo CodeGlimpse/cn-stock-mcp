@@ -1,3 +1,5 @@
+from json import dumps
+
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -20,17 +22,22 @@ class TechnicalIndicatorUseCase:
 
     def execute(self, request):
         resolved = self.resolver.resolve(request.symbol, request.sec_type)
-        cache_key = f"indicator:{resolved.symbol}:{resolved.sec_type}:{request.interval}:{request.indicator}:{request.limit}"
-        cached = self.indicator_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
         selection = self.router.choose_provider(
             tool_name="technical_indicator",
             symbol=resolved.symbol,
             sec_type=resolved.sec_type,
             preferred=getattr(request, "provider", None),
         )
+        # Every upstream argument and the effective provider chain affect
+        # the result; date windows or provider switches must not share it.
+        cache_key = dumps((
+            resolved.symbol, resolved.sec_type, request.interval, request.indicator,
+            request.start_date, request.end_date, request.limit,
+            selection.primary, selection.fallback,
+        ))
+        cached = self.indicator_cache.get(cache_key)
+        if cached is not None:
+            return cached
         result, fallback_meta = run_with_fallback_meta(
             self.router,
             selection,
