@@ -84,6 +84,8 @@ cn-stock-mcp --doctor
 cn-stock-mcp --doctor-network
 ```
 
+如果客户端无法启动 MCP 进程，可运行 `cn-stock-mcp --doctor-stdio --json` 做本机离线诊断。它启动实际 stdio 子进程，核对版本、当前工具档的工具名以及故意无效请求的错误响应，协议检查限时 15 秒（随后清理子进程）。通过退出码为 0，失败为 1。它不查询行情，不验证供应商或真实 Codex 客户端。
+
 只检查参数、不调用数据商的离线预检（使用当前工具档）：
 
 ```bash

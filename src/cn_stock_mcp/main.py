@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from functools import partial
 from pathlib import Path
+
+import anyio
 
 from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_json, render_doctor_report
 from cn_stock_mcp.infra.config import get_settings, initialize_user_config
 from cn_stock_mcp.infra.logging import setup_logging
 from cn_stock_mcp.server.transport import TransportApp
+from cn_stock_mcp.server.stdio_check import verify_stdio
 from cn_stock_mcp.infra.json_utils import dumps_json
 
 
@@ -38,6 +43,40 @@ def _doctor(include_network: bool = False, json_output: bool = False) -> int:
     )
     print(render_doctor_json(report) if json_output else render_doctor_report(report))
     return report.exit_code
+
+
+def _doctor_stdio(*, json_output: bool = False) -> int:
+    """Verify the local MCP transport without a valid provider request."""
+    try:
+        registry = TransportApp().server
+        with open(os.devnull, "w", encoding="utf-8") as errlog:
+            details = anyio.run(partial(
+                verify_stdio,
+                command=sys.executable,
+                args=["-m", "cn_stock_mcp.main", "--stdio"],
+                expected_server=registry.name,
+                expected_version=registry.version,
+                expected_tools=len(registry.tools),
+                expected_tool_names=frozenset(registry.tools),
+                timeout_seconds=15,
+                errlog=errlog,
+            ))
+    except TimeoutError:
+        details = {"error_code": "MCP_STDIO_TIMEOUT", "message": "Local MCP stdio check timed out"}
+    except AssertionError as exc:
+        # Verifier assertion messages are controlled or come only from the local package.
+        details = {"error_code": "MCP_STDIO_CONTRACT", "message": str(exc)}
+    except Exception:
+        details = {"error_code": "MCP_STDIO_SUBPROCESS", "message": "Could not confirm the local MCP subprocess handshake"}
+    success = "error_code" not in details
+    if json_output:
+        print(dumps_json({"success": success, "checks": details}, indent=2))
+    elif success:
+        print(f'MCP stdio OK: {details["server"]} {details["version"]}, '
+              f'{details["tool_count"]} tools, protocol {details["protocol_version"]}')
+    else:
+        print(f'{details["error_code"]}: {details["message"]}', file=sys.stderr)
+    return 0 if success else 1
 
 
 def _reject_json_constant(_value: str) -> None:
@@ -86,6 +125,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--version", action="store_true", help="Print version and exit")
     parser.add_argument("--doctor", action="store_true", help="Run local self-check and exit")
     parser.add_argument("--doctor-network", action="store_true", help="Run local self-check plus upstream network/provider verification")
+    parser.add_argument("--doctor-stdio", action="store_true", help="Verify local MCP stdio handshake, tool registry and error response")
     parser.add_argument("--json", action="store_true", help="Render doctor output as JSON")
     parser.add_argument("--list-tools", action="store_true", help="List registered tools")
     parser.add_argument("--describe-tool", type=str, help="Describe one registered tool and its input schema")
@@ -97,6 +137,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--init-config", action="store_true", help="Create the user token configuration template")
     parser.add_argument("--docs-path", action="store_true", help="Print the installed customer documentation directory")
     args = parser.parse_args(argv)
+
+    if args.doctor_stdio:
+        if any((args.tool is not None, args.stdio, args.doctor_network, args.doctor, args.version,
+                args.list_tools, args.describe_tool is not None, args.init_config, args.docs_path,
+                args.validate_tool is not None, args.payload_file is not None, args.payload is not None)):
+            parser.error("--doctor-stdio cannot be combined with another command or payload")
+        raise SystemExit(_doctor_stdio(json_output=args.json))
 
     if args.payload_file is not None:
         if args.validate_tool is None:

@@ -264,3 +264,57 @@ def test_offline_preflight_stdin_size_limit(monkeypatch, capsys):
         cli.main(["--validate-tool", "stock_quote", "--payload-file", "-"])
     assert exc.value.code == 2
     assert "1 MiB" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_doctor_stdio_uses_real_subprocess_and_retail_profile(monkeypatch, capsys, tmp_path):
+    import json
+
+    config = tmp_path / "retail-config.json"
+    config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(config))
+    monkeypatch.delenv("TOOL_PROFILE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--doctor-stdio", "--json"])
+    assert exc.value.code == 0
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    assert result["success"] is True
+    assert result["checks"]["tool_count"] == 10
+    assert result["checks"]["invalid_call_error"] == "INVALID_ARGUMENT"
+    assert result["checks"]["successful_call"] is None
+    assert "retail-config.json" not in output.out + output.err
+
+
+@pytest.mark.parametrize("exception,error_code", [
+    (TimeoutError(), "MCP_STDIO_TIMEOUT"),
+    (AssertionError("MCP tool names do not match"), "MCP_STDIO_CONTRACT"),
+    (OSError("private subprocess detail"), "MCP_STDIO_SUBPROCESS"),
+])
+def test_doctor_stdio_reports_failure_without_subprocess_inputs(monkeypatch, exception, error_code, capsys):
+    import json
+
+    async def fail(**kwargs):
+        assert kwargs["timeout_seconds"] == 15
+        assert kwargs["expected_tool_names"]
+        raise exception
+    monkeypatch.setattr(cli, "verify_stdio", fail)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--doctor-stdio", "--json"])
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    payload = json.loads(output.out)
+    assert payload["success"] is False
+    assert payload["checks"]["error_code"] == error_code
+    assert "private subprocess detail" not in output.out + output.err
+
+
+def test_doctor_stdio_cannot_be_combined_with_network_action(monkeypatch, capsys):
+    def forbidden(**_kwargs):
+        pytest.fail("no doctor should run for conflicting actions")
+    monkeypatch.setattr(cli, "_doctor", forbidden)
+    monkeypatch.setattr(cli, "_doctor_stdio", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--doctor-stdio", "--doctor-network"])
+    assert exc.value.code == 2
+    assert "cannot be combined" in capsys.readouterr().err
