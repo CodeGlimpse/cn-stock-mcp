@@ -201,3 +201,66 @@ def test_offline_preflight_cannot_be_combined_with_network_action(monkeypatch, c
         cli.main(["--validate-tool", "stock_quote", "--doctor-network"])
     assert exc.value.code == 2
     assert "cannot be combined" in capsys.readouterr().err
+
+
+def test_offline_preflight_validates_utf8_bom_file(tmp_path, capsys):
+    import json
+
+    payload = tmp_path / "查询 参数.json"
+    payload.write_text('{"symbols":["600519.SH"],"max_quote_age_seconds":180}', encoding="utf-8-sig")
+    cli.main(["--validate-tool", "stock_quote", "--payload-file", str(payload)])
+    assert json.loads(capsys.readouterr().out) == {"valid": True, "tool": "stock_quote"}
+
+
+def test_offline_preflight_accepts_stdin(monkeypatch, capsys):
+    import io
+    import json
+    import sys
+
+    stream = io.TextIOWrapper(io.BytesIO(b'{"symbols":["600519.SH"],"max_quote_age_seconds":180}'))
+    monkeypatch.setattr(sys, "stdin", stream)
+    cli.main(["--validate-tool", "stock_quote", "--payload-file", "-"])
+    assert json.loads(capsys.readouterr().out)["valid"] is True
+    assert not stream.closed
+
+
+@pytest.mark.parametrize("sample", (None, b"\xff\xff", b'{"symbol":UNTRUSTED_VALUE}', b" " * (1024 * 1024 + 1)))
+def test_offline_preflight_reports_file_errors_without_echo(tmp_path, sample, capsys):
+    import json
+
+    payload = tmp_path / "PRIVATE_PATH.json"
+    if sample is not None:
+        payload.write_bytes(sample)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--validate-tool", "stock_quote", "--payload-file", str(payload)])
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert "PRIVATE_PATH" not in result.out + result.err
+    assert "UNTRUSTED_VALUE" not in result.out + result.err
+    assert json.loads(result.out)["error"]["error_code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("args", (
+    ["--tool", "stock_quote", "--payload-file", "-"],
+    ["--validate-tool", "stock_quote", "--payload-file", "-", "--payload", "{}"],
+))
+def test_offline_preflight_refuses_ambiguous_file_input(monkeypatch, args):
+    def forbidden():
+        pytest.fail("file mode must not instantiate transport on invalid command")
+    monkeypatch.setattr(cli, "TransportApp", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(args)
+    assert exc.value.code == 2
+
+
+def test_offline_preflight_stdin_size_limit(monkeypatch, capsys):
+    import io
+    import json
+    import sys
+
+    stream = io.TextIOWrapper(io.BytesIO(b" " * (1024 * 1024 + 1)))
+    monkeypatch.setattr(sys, "stdin", stream)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--validate-tool", "stock_quote", "--payload-file", "-"])
+    assert exc.value.code == 2
+    assert "1 MiB" in json.loads(capsys.readouterr().out)["error"]["message"]

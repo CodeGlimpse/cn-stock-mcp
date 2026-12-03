@@ -44,6 +44,40 @@ def _reject_json_constant(_value: str) -> None:
     raise ValueError("Non-finite numbers are not JSON")
 
 
+_MAX_PREFLIGHT_FILE_BYTES = 1024 * 1024
+
+
+def _read_preflight_payload(inline: str | None, path: str | None) -> dict:
+    """Read a bounded UTF-8 JSON object with errors safe to print."""
+    if path is None:
+        text = inline if inline is not None else "{}"
+    else:
+        try:
+            if path == "-":
+                data = sys.stdin.buffer.read(_MAX_PREFLIGHT_FILE_BYTES + 1)
+            else:
+                source = Path(path)
+                if not source.is_file():
+                    raise OSError
+                with source.open("rb") as stream:
+                    data = stream.read(_MAX_PREFLIGHT_FILE_BYTES + 1)
+        except (OSError, ValueError):
+            raise ValueError("Cannot read validation payload file or standard input") from None
+        if len(data) > _MAX_PREFLIGHT_FILE_BYTES:
+            raise ValueError("Validation payload file or standard input exceeds 1 MiB")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeError:
+            raise ValueError("Validation payload must use UTF-8 encoding") from None
+    try:
+        payload = json.loads(text, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid validation payload JSON; provide a JSON object")
+    return payload
+
+
 def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
     setup_logging(settings.log_level)
@@ -57,24 +91,29 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--describe-tool", type=str, help="Describe one registered tool and its input schema")
     parser.add_argument("--tool", type=str, help="Tool name to invoke")
     parser.add_argument("--validate-tool", metavar="NAME", help="Validate a tool payload offline without invoking it")
-    parser.add_argument("--payload", type=str, help="Inline JSON payload for tool invocation")
+    parser.add_argument("--payload", type=str, help="Inline JSON payload for tool invocation or validation")
+    parser.add_argument("--payload-file", metavar="PATH", help="For --validate-tool only: UTF-8 JSON file, or - for stdin")
     parser.add_argument("--stdio", action="store_true", help="Run MCP stdio transport")
     parser.add_argument("--init-config", action="store_true", help="Create the user token configuration template")
     parser.add_argument("--docs-path", action="store_true", help="Print the installed customer documentation directory")
     args = parser.parse_args(argv)
+
+    if args.payload_file is not None:
+        if args.validate_tool is None:
+            parser.error("--payload-file requires --validate-tool")
+        if args.payload is not None:
+            parser.error("--payload-file cannot be combined with --payload")
 
     if args.validate_tool is not None:
         if any((args.tool is not None, args.stdio, args.doctor_network, args.doctor, args.version,
                 args.list_tools, args.describe_tool is not None, args.init_config, args.docs_path)):
             parser.error("--validate-tool cannot be combined with another command")
         try:
-            payload = json.loads(args.payload if args.payload is not None else "{}", parse_constant=_reject_json_constant)
-        except (ValueError, RecursionError):
-            payload = None
-        if not isinstance(payload, dict):
+            payload = _read_preflight_payload(args.payload, args.payload_file)
+        except ValueError as exc:
             result = {"valid": False, "error": {
                 "error_code": "INVALID_ARGUMENT",
-                "message": "Invalid --payload JSON; provide a JSON object",
+                "message": str(exc),
             }}
         else:
             result = TransportApp().server.validate_tool(args.validate_tool, payload)

@@ -90,6 +90,15 @@ cn-stock-mcp --doctor-network
 cn-stock-mcp --validate-tool stock_quote --payload '{"symbols":["600519.SH"],"max_quote_age_seconds":180}'
 ```
 
+如果 shell 引号转义不方便，把同一个 JSON 对象放进文件，或由另一个程序通过标准输入传入：
+
+```bash
+cn-stock-mcp --validate-tool stock_quote --payload-file quote.json
+cn-stock-mcp --validate-tool stock_quote --payload-file - < quote.json
+```
+
+PowerShell 建议直接使用文件示例，避免终端对管道编码重新转换。文件和标准输入支持 UTF-8（可带 BOM），上限 1 MiB；不能同时使用 `--payload` 和 `--payload-file`。文件参数仅用于离线预检。
+
 预检返回 JSON：通过退出码为 0，参数不符或工具不在当前档位退出码为 2。它不执行工具，也不检查行情、令牌或联网状态；参数详情可用 `--describe-tool NAME` 查看。不要把令牌或凭据放入命令行参数。
 
 ### 最小 MCP 配置
