@@ -562,12 +562,17 @@ class AKShareProvider:
         bars = [adapt_akshare_tx_bar_row(row) for row in tx_rows]
 
         try:
+            daily_endpoint = getattr(lib, "stock_zh_a_hist_sina", None)
+            daily_options = {"period": "daily"} if daily_endpoint is not None else {}
+            if daily_endpoint is None:
+                daily_endpoint = lib.stock_zh_a_daily
             daily_df = self._call_ak_quietly(
-                lib.stock_zh_a_daily,
+                daily_endpoint,
                 symbol=tx_symbol,
                 start_date=tx_start,
                 end_date=(end or "20500101").replace("-", ""),
                 adjust=adjust_map.get(adjust or "none", ""),
+                **daily_options,
             )
             daily_map = {}
             for row in daily_df.to_dict(orient="records"):
