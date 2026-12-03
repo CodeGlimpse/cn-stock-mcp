@@ -157,3 +157,17 @@ def test_token_source_status_reports_environment_conflict_without_values(tmp_pat
     assert status["environment_token_present"] is True
     assert status["environment_conflict"] is True
     assert "TOKEN" not in str(status)
+
+
+def test_utf8_bom_preserves_profile_and_tokens(tmp_path: Path):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        '# comment line\n{"tool_profile":"full","zhitu":{"token":"SYNTHETIC_TEST_TOKEN"}}',
+        encoding="utf-8-sig",
+    )
+    config_path.chmod(0o600)
+    settings = Settings(zhitu_token_config_path=str(config_path), zhitu_token="")
+
+    assert settings.zhitu_token_config_status()["status"] == "ok"
+    assert settings.resolve_tool_profile() == "full"
+    assert settings.resolve_zhitu_tokens() == ["SYNTHETIC_TEST_TOKEN"]

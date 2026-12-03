@@ -81,7 +81,7 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 
 ### 手动写入 token
 
-用记事本打开配置文件：
+用记事本打开配置文件。保存时请选择 UTF-8；带或不带 UTF-8 BOM 均可读取：
 
 ```powershell
 notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"

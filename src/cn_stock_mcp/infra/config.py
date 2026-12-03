@@ -86,7 +86,7 @@ class Settings(BaseSettings):
             return {}, "missing", "token config file not found"
 
         try:
-            raw_text = path.read_text(encoding="utf-8")
+            raw_text = path.read_text(encoding="utf-8-sig")
             text = "\n".join(line for line in raw_text.splitlines() if not line.strip().startswith("#"))
         except UnicodeDecodeError:
             return {}, "unreadable", "token config is not valid UTF-8"
