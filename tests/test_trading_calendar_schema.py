@@ -1,10 +1,10 @@
 from cn_stock_mcp.server.schemas import TradingCalendarRequest
 
 
-def test_trading_calendar_request_defaults_date_when_empty():
+def test_trading_calendar_request_leaves_default_date_for_market_clock():
     req = TradingCalendarRequest()
     assert req.market == "CN"
-    assert req.date is not None
+    assert req.date is None
     assert req.start_date is None
     assert req.end_date is None
 

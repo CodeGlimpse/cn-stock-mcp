@@ -13,7 +13,7 @@ _OPEN_AFTERNOON = time(13, 0)
 _CLOSE_AFTERNOON = time(15, 0)
 
 
-def _to_shanghai(value: datetime | None) -> datetime:
+def as_shanghai_time(value: datetime | None = None) -> datetime:
     current = value or datetime.now(SHANGHAI)
     if current.tzinfo is None:
         current = current.replace(tzinfo=SHANGHAI)
@@ -52,7 +52,7 @@ def build_trading_session_context(
     target_date: str | None = None,
 ) -> dict[str, Any]:
     """Build explicit market-session context without claiming live data freshness."""
-    current = _to_shanghai(now)
+    current = as_shanghai_time(now)
     current_date = current.date().isoformat()
     query_date = str(target_date or calendar.get("date") or current_date)
     raw_trading_day = calendar.get("is_trading_day")

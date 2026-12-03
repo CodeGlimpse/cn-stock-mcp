@@ -4,7 +4,10 @@ from datetime import date as dt_date
 from typing import Literal
 
 
-def validate_date_range(trade_date: str | None, start_date: str | None, end_date: str | None) -> tuple[str | None, str | None, str | None]:
+def validate_date_range(
+    trade_date: str | None, start_date: str | None, end_date: str | None, *,
+    default_to_today: bool = True,
+) -> tuple[str | None, str | None, str | None]:
     """Validate trade_date vs start_date/end_date mutual exclusivity and date order.
     Returns (trade_date, start_date, end_date) — may fill trade_date with today if all None.
     Raises ValueError on invalid combinations.
@@ -25,8 +28,7 @@ def validate_date_range(trade_date: str | None, start_date: str | None, end_date
         dt_date.fromisoformat(trade_date)
         return trade_date, start_date, end_date
 
-    # Default to today
-    return dt_date.today().isoformat(), start_date, end_date
+    return dt_date.today().isoformat() if default_to_today else None, start_date, end_date
 
 
 def validate_date_order(start_date: str | None, end_date: str | None) -> None:

@@ -119,3 +119,66 @@ def test_calendar_before_first_date_and_empty_evidence_are_unknown(monkeypatch):
         assert data["session_context"]["session_status"] == "unknown"
         assert data["previous_trading_day"] is None
         assert result["meta"]["freshness"]["as_of"] is None
+
+
+def test_point_query_defaults_to_shanghai_date_just_after_local_midnight(monkeypatch):
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.providers import akshare_provider
+    from cn_stock_mcp.server.mcp_server import create_server
+    from cn_stock_mcp.server.schema_defs import _helpers
+
+    utc_now = datetime.fromisoformat("2026-12-02T16:01:00+00:00")
+
+    class UtcHostDate(_helpers.dt_date):
+        @classmethod
+        def today(cls):
+            return utc_now.date()
+
+    monkeypatch.setattr(_helpers, "dt_date", UtcHostDate)
+
+    class UtcHostClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return utc_now.astimezone(tz or timezone.utc) if tz else utc_now.replace(tzinfo=None)
+
+    monkeypatch.setattr(akshare_provider, "datetime", UtcHostClock)
+    monkeypatch.setattr(
+        akshare_provider.AKShareProvider, "_load_trade_dates",
+        lambda _self: ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
+    )
+    ticks = []
+    def clock():
+        ticks.append(utc_now)
+        return utc_now
+
+    server = create_server()
+    server.tools["trading_calendar"].handler = TradingCalendarUseCase(now_provider=clock).execute
+    data = server.call_tool("trading_calendar", {"provider": "akshare"})["data"]
+    assert data["date"] == "2026-12-03"
+    assert data["session_context"]["current_date"] == "2026-12-03"
+    assert data["session_context"]["session_status"] == "pre_open"
+    assert data["session_context"]["last_completed_trading_date"] == "2026-12-02"
+    assert ticks == [utc_now]
+
+    explicit = server.call_tool("trading_calendar", {"date": "2026-12-02", "provider": "akshare"})["data"]
+    assert explicit["date"] == "2026-12-02"
+    assert explicit["session_context"]["session_status"] == "historical"
+
+
+def test_calendar_range_does_not_use_point_query_clock(monkeypatch):
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def unused_clock():
+        raise AssertionError("range query should not consult the market session clock")
+
+    monkeypatch.setattr(AKShareProvider, "_load_trade_dates", lambda _self: ["2026-12-02", "2026-12-03"])
+    server = create_server()
+    server.tools["trading_calendar"].handler = TradingCalendarUseCase(now_provider=unused_clock).execute
+    result = server.call_tool("trading_calendar", {
+        "start_date": "2026-12-02", "end_date": "2026-12-03", "provider": "akshare",
+    })
+    assert result["success"] is True
+    assert result["data"]["items"] == ["2026-12-02", "2026-12-03"]
+    assert "session_context" not in result["data"]

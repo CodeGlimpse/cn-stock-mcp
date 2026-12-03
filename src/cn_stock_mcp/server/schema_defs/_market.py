@@ -10,7 +10,7 @@ from ._types import AdjustType, ProviderName
 
 class TradingCalendarRequest(BaseModel):
     market: Literal["CN"] = "CN"
-    date: str | None = None
+    date: str | None = Field(default=None, description="Point query date; omitted uses today in Asia/Shanghai.")
     start_date: str | None = None
     end_date: str | None = None
     recent_limit: int = Field(default=5, ge=1, le=60)
@@ -19,7 +19,7 @@ class TradingCalendarRequest(BaseModel):
     @model_validator(mode="after")
     def validate_request(self):
         self.date, self.start_date, self.end_date = validate_date_range(
-            self.date, self.start_date, self.end_date
+            self.date, self.start_date, self.end_date, default_to_today=False
         )
         return self
 
