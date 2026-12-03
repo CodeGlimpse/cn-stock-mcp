@@ -4,6 +4,7 @@ from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.provider_types import ProviderSelection
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class StockHistoryUseCase:
@@ -42,6 +43,11 @@ class StockHistoryUseCase:
             should_fallback_result=lambda value: not value,
         )
         if not items:
+            # An empty result from one provider does not establish that
+            # history is absent when another attempted provider failed.
+            if fallback_meta.last_error is not None:
+                error = fallback_meta.last_error
+                raise ProviderError(error["error_code"], error["message"], retryable=error["retryable"])
             raise ProviderError(
                 "PROVIDER_EMPTY",
                 f"No history returned for {resolved.symbol} from enabled providers",

@@ -43,7 +43,7 @@ ERRORS = {
     "INVALID_ARGUMENT", "TOOL_NOT_FOUND", "EMPTY_RESULT", "INTERNAL_ERROR",
     "PROVIDER_AUTH_FAILED", "PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE",
     "PROVIDER_RATE_LIMITED", "PROVIDER_QUOTA_EXCEEDED", "PROVIDER_CIRCUIT_OPEN",
-    "PROVIDER_BAD_RESPONSE", "NOT_SUPPORTED",
+    "PROVIDER_BAD_RESPONSE", "PROVIDER_EMPTY", "NOT_SUPPORTED",
 }
 BLOCKING_ERRORS = {code for code in ERRORS if code.startswith("PROVIDER_")}
 QUALITY_FLAGS = {
@@ -123,7 +123,10 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
     if payload["success"] is False:
         error = payload.get("error")
         code = _error_code(error.get("error_code")) if isinstance(error, dict) else "UNKNOWN_ERROR"
-        result.update(status="BLOCKED" if code in BLOCKING_ERRORS else "FAIL", reason=code)
+        if code == "PROVIDER_EMPTY":
+            result.update(status="PARTIAL", reason=code)
+        else:
+            result.update(status="BLOCKED" if code in BLOCKING_ERRORS else "FAIL", reason=code)
         return result
     data, meta = payload.get("data"), payload.get("meta")
     if mcp_error or not isinstance(data, dict) or not isinstance(meta, dict):

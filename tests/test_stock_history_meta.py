@@ -91,3 +91,45 @@ def test_stock_history_honors_explicit_provider_preference_order():
 
     assert result["source"] == "akshare"
     assert result["meta"]["selected_primary"] == "akshare"
+
+
+def test_public_history_distinguishes_empty_bars_from_unavailable_fallback(monkeypatch):
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+    from scripts.verify_retail_acceptance import assess
+
+    monkeypatch.setenv("ENABLE_PROVIDER_FALLBACK", "true")
+    monkeypatch.setenv("AKSHARE_ENABLED", "true")
+    monkeypatch.setenv("ZHITU_ENABLED", "true")
+    calls = []
+    fallback = {"result": "empty"}
+
+    def synthetic_fetch(self, **_request):
+        calls.append(self.name)
+        if self.name == "akshare" and fallback["result"] == "timeout":
+            raise ProviderError("PROVIDER_TIMEOUT", "synthetic timeout", retryable=True)
+        if self.name == "akshare" and fallback["result"] == "bars":
+            return [{"time": "2026-05-05", "close": 10.5}]
+        return []
+
+    monkeypatch.setattr(AKShareProvider, "get_history", synthetic_fetch)
+    monkeypatch.setattr(ZhituProvider, "get_history", synthetic_fetch)
+    server = create_server(profile_override="retail_v1_preview")
+    args = {"symbol": "600519.SH", "interval": "1d", "provider_preference": ["zhitu", "akshare"]}
+    empty = server.call_tool("stock_history", args)
+    assert calls == ["zhitu", "akshare"]
+    assert empty["success"] is False and empty["error"]["error_code"] == "PROVIDER_EMPTY"
+    assert assess("stock_history", empty, elapsed_ms=1)["status"] == "PARTIAL"
+
+    fallback["result"] = "timeout"
+    outage = server.call_tool("stock_history", args)
+    assert outage["success"] is False and outage["error"]["error_code"] == "PROVIDER_TIMEOUT"
+    assert assess("stock_history", outage, elapsed_ms=1)["status"] == "BLOCKED"
+
+    fallback["result"] = "bars"
+    recovered = server.call_tool("stock_history", args)
+    assert recovered["success"] is True and recovered["data"]["items"][0]["close"] == 10.5
+    assert recovered["meta"]["provider_used"] == "akshare"
+    assert recovered["data"]["meta"]["used_fallback"] is True
