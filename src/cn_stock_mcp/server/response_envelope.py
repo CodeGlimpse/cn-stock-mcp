@@ -17,6 +17,7 @@ _OBSERVABILITY_KEYS = (
     "used_fallback",
     "final_provider",
     "attempted",
+    "cache_hit",
 )
 
 

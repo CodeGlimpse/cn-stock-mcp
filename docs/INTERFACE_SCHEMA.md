@@ -215,7 +215,7 @@ Last Updated: 2026-09-05
     - `pe`：Zhitu 股票实时行情口径为 **动态市盈率**。
     - `market_cap` / `float_market_cap`：Zhitu 股票实时行情口径为 **百元**（即 `元口径市值 / 100`）；例如返回 `16692135830.84` 表示约 `1,669,213,583,084` 元，即约 `1.67` 万亿元。
 - `stock_snapshot`：受控综合快照；默认最多 5 个股票标的、历史最多 60 根日线、总超时预算 30 秒。可组合行情、最近历史、财务摘要、估值、事件和风险标签；逐标的/逐 section 失败写入 `errors`，不执行交易。超时取消是 best-effort；已经进入第三方同步调用的线程可能继续运行到 Provider 自身超时，响应会在 `meta.background_requests_may_continue` 标明这一点。
-- `trading_calendar`：除交易日与最近交易日外，点查询返回 `session_context`，包括 `session_status`、`is_market_open`、`latest_valid_market_date` 和 `data_may_be_close_data`。上下文按 `Asia/Shanghai` 和 A 股 09:30–11:30、13:00–15:00 计算；显式历史日期标记为 `historical`。
+- `trading_calendar`：除交易日与最近交易日外，点查询返回 `session_context`，包括 `session_status`、`is_market_open`、`latest_valid_market_date`、`last_completed_trading_date` 和 `data_may_be_close_data`。上下文按 `Asia/Shanghai` 和 A 股 09:30–11:30、13:00–15:00 计算；显式过去日期标记为 `historical`，未来日期标记为 `future`。`query_date` 是此次查的日历日期；`latest_valid_market_date` 不超过最近已开市的交易日，`last_completed_trading_date` 不超过最近已收市的交易日。两者根据返回日历证据推算，缺少证据时可为 `null`，均不是实际行情时间。
 - hot_theme_tracker：当前通过上层聚合复用 `sector_rotation_review + market_pool`
 
 > `stock_orderbook` 当前已支持：
@@ -287,7 +287,7 @@ Last Updated: 2026-09-05
 |---|---|---|---|
 | `used_fallback_endpoint` | bool | 降级到了备用接口；对 `capital_flow` 表示板块资金流是否使用备用 endpoint | index_compose, capital_flow |
 | `endpoint_note` | str | 降级原因说明 | index_compose |
-| `cache_hit` | bool | 是否直接使用新鲜缓存 | capital_flow |
+| `cache_hit` | bool | 是否使用缓存；不替代数据源，也不保证行情本身新鲜 | capital_flow、stock_quote |
 | `stale` | bool | 是否在显式允许下返回旧缓存 | capital_flow |
 | `stale_age_seconds` | int | 旧缓存距当前的秒数；仅 stale 结果提供 | capital_flow |
 | `endpoint_used` | str | 本次资金流实际使用的上游 endpoint | capital_flow |

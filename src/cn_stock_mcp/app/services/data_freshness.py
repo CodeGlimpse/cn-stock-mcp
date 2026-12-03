@@ -29,6 +29,7 @@ _EXPLICIT_SOURCE_FIELDS = ("source_as_of", "source_timestamp", "source_date")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MAX_FUTURE_SKEW_SECONDS = 300
 _MAX_FUTURE_DATE_SKEW_SECONDS = 86400
+_QUOTE_STALE_AFTER_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -101,11 +102,11 @@ def _collect_candidates(value: Any, path: tuple[str, ...] = ()) -> list[_Freshne
             if kind is not None:
                 parsed = _parse_datetime(child)
                 if parsed is not None:
-                    parsed_value, _ = parsed
+                    parsed_value, is_date = parsed
                     candidates.append(
                         _FreshnessCandidate(
                             parsed=parsed_value,
-                            kind=kind[1],
+                            kind="date" if is_date else kind[1],
                         )
                     )
             candidates.extend(_collect_candidates(child, (*path, key_text.lower())))
@@ -194,4 +195,47 @@ def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict
         "status": "realtime" if selected.kind == "timestamp" else "dated",
         "age_seconds": age_seconds,
         "warnings": warnings,
+    }
+
+
+def build_quote_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
+    """Report each returned quote independently; don't use request/calendar timestamps."""
+    observed = observed_at or datetime.now(timezone.utc)
+    mapping = _as_mapping(data) or {}
+    rows = mapping.get("items")
+    per_item = []
+    if isinstance(rows, Sequence) and not isinstance(rows, (str, bytes, bytearray)):
+        for item in rows:
+            row = _as_mapping(item) or {}
+            observation = build_data_freshness({"timestamp": row.get("timestamp")}, observed)
+            if observation["status"] != "realtime":
+                freshness_state = "unknown"
+            elif observation["age_seconds"] > _QUOTE_STALE_AFTER_SECONDS:
+                freshness_state = "stale"
+            else:
+                freshness_state = "fresh"
+            per_item.append({"symbol": row.get("symbol"), **observation, "state": freshness_state})
+
+    counts = {state: sum(item["state"] == state for item in per_item) for state in ("fresh", "stale", "unknown")}
+    timed = [item for item in per_item if item["state"] != "unknown"]
+    oldest = min(timed, key=lambda item: item["as_of"], default=None)
+    latest = max(timed, key=lambda item: item["as_of"], default=None)
+    if not timed:
+        coverage = "unknown"
+    elif counts["unknown"] or (counts["fresh"] and counts["stale"]):
+        coverage = "mixed"
+    else:
+        coverage = "stale" if counts["stale"] else "fresh"
+
+    # Preserve the existing status vocabulary. The age and as_of describe
+    # the oldest reliable timestamp so a newer row cannot hide stale quotes.
+    representative = oldest or build_data_freshness({}, observed)
+    return {
+        **{field: representative[field] for field in ("observed_at", "as_of", "basis", "status", "age_seconds")},
+        "warnings": sorted({warning for item in per_item for warning in item["warnings"]}),
+        "coverage": coverage,
+        "counts": counts,
+        "oldest_as_of": oldest["as_of"] if oldest else None,
+        "latest_as_of": latest["as_of"] if latest else None,
+        "per_item": per_item,
     }

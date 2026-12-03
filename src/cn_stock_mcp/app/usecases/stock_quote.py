@@ -1,5 +1,7 @@
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
@@ -9,6 +11,13 @@ from cn_stock_mcp.app.services.provider_types import ProviderSelection
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.errors import ProviderError
+
+
+@dataclass(frozen=True)
+class _CachedQuote:
+    quote: Any
+    provider: str
+    used_fallback: bool
 
 
 class StockQuoteUseCase:
@@ -53,7 +62,7 @@ class StockQuoteUseCase:
         if len(symbols) < 2:
             return False
         for sym in symbols:
-            resolved = self.resolver.resolve(sym, sec_type or "stock")
+            resolved = self.resolver.resolve(sym, sec_type)
             normalized = resolved.symbol.upper()
             code = normalized.split(".", 1)[0]
             exchange = normalized.split(".", 1)[1] if "." in normalized else None
@@ -66,6 +75,19 @@ class StockQuoteUseCase:
             if exchange not in {"SH", "SZ"}:
                 return False
         return True
+
+    @staticmethod
+    def _cache_key(symbol: str, sec_type: str, selection: ProviderSelection) -> str:
+        route = ",".join((selection.primary, *selection.fallback))
+        return f"quote:{symbol}:{sec_type}:{route}"
+
+    @staticmethod
+    def _batch_missing_fields(quote: object) -> list[str]:
+        # Zhitu's batch endpoint does not guarantee these single-quote fields.
+        fields = ("timestamp", "prev_close", "change")
+        def value(field: str):
+            return quote.get(field) if isinstance(quote, Mapping) else getattr(quote, field, None)
+        return [field for field in fields if value(field) in (None, "")]
 
     @staticmethod
     def _quote_map(quotes) -> dict[str, object]:
@@ -191,6 +213,7 @@ class StockQuoteUseCase:
                     symbol_batch_meta = (batch_meta.get("per_symbol") or {}).get(raw_symbol, {}) if isinstance(batch_meta, dict) else {}
                     if quote is not None:
                         items.append(quote)
+                        missing_fields = self._batch_missing_fields(quote) if not symbol_batch_meta.get("batch_fallback_used") else []
                         meta_items.append(
                             {
                                 "symbol": raw_symbol,
@@ -209,6 +232,7 @@ class StockQuoteUseCase:
                                 "batch_fallback_used": bool(symbol_batch_meta.get("batch_fallback_used")) if isinstance(batch_meta, dict) else False,
                                 "batch_fallback_mode": symbol_batch_meta.get("batch_fallback_mode"),
                                 "batch_error": symbol_batch_meta.get("batch_error"),
+                                "missing_fields": missing_fields,
                             }
                         )
                     else:
@@ -301,10 +325,10 @@ class StockQuoteUseCase:
                     preferred=getattr(request, "provider", None),
                 )
                 # Check cache for individual quote
-                cache_key = f"quote:{resolved.symbol}:{resolved.sec_type}"
+                cache_key = self._cache_key(resolved.symbol, resolved.sec_type, sym_selection)
                 cached = self.quote_cache.get(cache_key)
-                if cached is not None:
-                    items.append(cached)
+                if isinstance(cached, _CachedQuote):
+                    items.append(cached.quote)
                     meta_items.append(
                         {
                             "symbol": raw_symbol,
@@ -313,9 +337,10 @@ class StockQuoteUseCase:
                             "selected_primary": sym_selection.primary,
                             "selected_fallback": sym_selection.fallback,
                             "attempted": [],
-                            "final_provider": "cache",
-                            "used_fallback": False,
-                            "provider_used": "cache",
+                            "final_provider": cached.provider,
+                            "used_fallback": cached.used_fallback,
+                            "provider_used": cached.provider,
+                            "cache_hit": True,
                             "fallback_chain": [sym_selection.primary, *sym_selection.fallback],
                             "latency_ms": 0,
                         }
@@ -329,7 +354,8 @@ class StockQuoteUseCase:
                         lambda provider: provider.get_quote(resolved.symbol, resolved.sec_type),
                     )
                     items.append(quote)
-                    self.quote_cache.set(cache_key, quote)
+                    final_provider = fallback_meta.final_provider or sym_selection.primary
+                    self.quote_cache.set(cache_key, _CachedQuote(quote, final_provider, fallback_meta.used_fallback))
                     meta_items.append(
                         {
                             "symbol": raw_symbol,
@@ -340,7 +366,8 @@ class StockQuoteUseCase:
                             "attempted": fallback_meta.attempted,
                             "final_provider": fallback_meta.final_provider,
                             "used_fallback": fallback_meta.used_fallback,
-                            "provider_used": fallback_meta.final_provider or sym_selection.primary,
+                            "provider_used": final_provider,
+                            "cache_hit": False,
                             "fallback_chain": [sym_selection.primary, *sym_selection.fallback],
                             "latency_ms": 0,
                         }
@@ -383,12 +410,15 @@ class StockQuoteUseCase:
                 selected_items.append({key: data.get(key) for key in visible if key in data})
             items = selected_items
 
+        missing_fields = sorted({field for entry in meta_items for field in entry.get("missing_fields", [])})
         return {
             "items": items,
             "partial_failure": len(errors) > 0,
             "errors": errors,
             "meta": {
                 "per_symbol": meta_items,
+                "cache_hit": any(entry.get("cache_hit", False) for entry in meta_items),
+                "missing_fields": missing_fields,
                 "provider_used": sorted({m.get("provider_used") for m in meta_items if m.get("provider_used")}),
                 "fallback_chain": sorted({tuple(m.get("fallback_chain", [])) for m in meta_items if m.get("fallback_chain")}),
                 "batch": {

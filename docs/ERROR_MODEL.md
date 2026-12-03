@@ -64,20 +64,24 @@
 - `tool`: 被调用的 tool 名称
 - `freshness`: 成功响应的数据新鲜度元数据；失败响应不保证存在
 - `data_quality`: 成功响应的数据质量启发式评分；包含 `schema`、`score`、`label`、`flags`、`factors`，不表示投资信心
-- `provider_used` / `fallback_chain` / `latency_ms`: 成功响应中的稳定可观测字段；若业务 payload 的 `data.meta` 提供这些字段，统一响应层会同步提升到顶层 `meta`
+- `provider_used` / `fallback_chain` / `latency_ms` / `cache_hit`: 成功响应中的稳定可观测字段；若业务 payload 的 `data.meta` 提供这些字段，统一响应层会同步提升到顶层 `meta`
 - `used_fallback` / `final_provider` / `attempted`: provider fallback 过程的可观测字段，存在时同步提升到顶层 `meta`
 
 为保持兼容，业务 `data.meta` 中的原字段不会被删除；调用方可优先读取顶层 `meta`，并对旧响应保留 `data.meta` 回退读取。
 
 ### freshness 字段
 - `observed_at`: server 完成获取/组装响应的 UTC 时间
-- `as_of`: 从业务 payload 识别出的最新源时间/日期，无法识别时为 `null`
+- `as_of`: 通常为从业务 payload 识别出的最新源时间/日期；`stock_quote` 例外，见下文。无法识别时为 `null`
 - `basis`: `provider_timestamp`、`source_date` 或 `unknown`
 - `status`: `realtime`（源提供时间级字段）、`dated`（仅有日期级字段）或 `unknown`
 - `age_seconds`: 观察时间与 `as_of` 的非负秒差；`as_of` 不可识别时为 `null`
 - `warnings`: 时间字段异常时的提示，例如源时间明显晚于服务端观察时间的 `source_time_in_future`
 
 `status=realtime` 表示源数据带有时间级字段，不承诺数据一定处于交易时段；调用方仍应结合 `as_of`、交易日历和业务字段判断是否适合当前决策。
+
+`stock_quote` 附带 `per_item`、`counts`、`coverage` 以及 `oldest_as_of`/`latest_as_of`。每条返回行情使用自身的源时间戳：超过 60 秒为 `stale`，无有效时间戳为 `unknown`，其余为 `fresh`。`coverage=mixed` 表示有效时间与未知时间混合，或同时存在新旧数据。为了不让新行掩盖旧行，该工具顶层 `as_of` 和 `age_seconds` 对应最旧有效时间；全部未知时为 `null`。日期级值不是可验证的行情时间戳。`observed_at` 只表示服务端观察时间。
+
+`stock_quote` 的 `cache_hit` 和 `provider_used` 分别回答“本次是否命中了缓存”和“原始行情由谁提供”。缓存命中不再用 `cache` 代替数据源；`data.meta.per_symbol` 中还保留原始 fallback 状态，`attempted=[]` 表示本次未重新请求供应商。智兔批量端点缺少 `timestamp`、`prev_close` 或 `change` 时，`data.meta.missing_fields` 及逐标的元数据显示缺失，不补造数据。
 
 ### data_quality 字段
 

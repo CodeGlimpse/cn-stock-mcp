@@ -117,6 +117,12 @@ def test_stock_quote_meta_reports_clean_batch_success():
     assert result["meta"]["batch"]["failed"] is False
     assert result["meta"]["batch"]["fallback_used"] is False
     assert result["meta"]["batch"]["failed_symbols"] == []
+    assert result["meta"]["missing_fields"] == ["change", "prev_close", "timestamp"]
+    assert all(
+        item["missing_fields"] == ["timestamp", "prev_close", "change"]
+        for item in result["meta"]["per_symbol"]
+    )
+    assert all(item.timestamp is None for item in result["items"])
 
 
 def test_stock_quote_batch_exception_tries_akshare_fallback_per_symbol():

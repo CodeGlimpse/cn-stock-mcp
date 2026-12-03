@@ -220,7 +220,12 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
                 age_penalty, aged_data = 20, True
             elif age_seconds > 172800:
                 age_penalty, aged_data = 10, True
-    freshness_unknown = status == "unknown"
+    quote_counts = freshness.get("counts")
+    quote_counts = quote_counts if isinstance(quote_counts, Mapping) else {}
+    quote_stale = bool(quote_counts.get("stale"))
+    quote_unknown = bool(quote_counts.get("unknown"))
+    stale = stale or quote_stale
+    freshness_unknown = status == "unknown" or quote_unknown
 
     penalties = {
         "fallback": 15 if used_fallback else 0,
@@ -235,7 +240,7 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
         "anomalies": min(20, len(anomalies) * 10),
         "semantic_anomalies": min(30, len(semantic_anomalies) * 15),
         "age": age_penalty,
-        "freshness_unknown": 5 if freshness_unknown else 0,
+        "freshness_unknown": 25 if quote_unknown else 5 if freshness_unknown else 0,
     }
     score = max(0, min(100, 100 - sum(penalties.values())))
     label = "high" if score >= 80 else "medium" if score >= 60 else "low"
@@ -245,8 +250,10 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
         flags.append("provider_fallback")
     if partial_failure:
         flags.append("partial_failure")
-    if stale:
+    if meta.get("stale"):
         flags.append("stale_cache")
+    if quote_stale:
+        flags.append("stale_quotes")
     if empty_result:
         flags.append("empty_result")
     if empty_record_count:

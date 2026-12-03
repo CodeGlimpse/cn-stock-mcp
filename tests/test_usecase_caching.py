@@ -45,16 +45,77 @@ def _make_pool_request(**overrides):
 
 # --- stock_quote cache ---
 
-def test_stock_quote_uses_cache_on_second_call():
-    uc = StockQuoteUseCase()
-    # Pre-fill cache
-    fake_quote = {"symbol": "600519.SH", "price": 1800.0}
-    uc.quote_cache.set("quote:600519.SH:stock", fake_quote)
+def _isolated_quote_usecase(monkeypatch):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
 
-    req = _make_quote_request()
-    result = uc.execute(req)
-    assert result["items"][0] == fake_quote
-    assert result["meta"]["per_symbol"][0]["provider_used"] == "cache"
+    monkeypatch.setattr(StockQuoteUseCase, "_shared_quote_cache", CacheService())
+    uc = StockQuoteUseCase()
+    providers = {"zhitu": MagicMock(), "akshare": MagicMock()}
+    for name, provider in providers.items():
+        provider.get_quote.return_value = {"symbol": "600519.SH", "price": 1800.0, "source": name}
+    uc.router = MagicMock()
+    uc.router.get_provider.side_effect = providers.__getitem__
+    uc.router.choose_provider.side_effect = lambda **kwargs: ProviderSelection(
+        primary=kwargs.get("preferred") or "zhitu",
+        fallback=["akshare"] if not kwargs.get("preferred") else [],
+    )
+    uc.router.filter_selection.side_effect = lambda selection: selection
+    return uc, providers
+
+
+def test_stock_quote_uses_cache_on_second_call(monkeypatch):
+    uc, providers = _isolated_quote_usecase(monkeypatch)
+    request = _make_quote_request()
+
+    first = uc.execute(request)
+    second = uc.execute(request)
+    assert first["meta"]["per_symbol"][0]["cache_hit"] is False
+    assert second["items"] == first["items"]
+    assert second["meta"]["cache_hit"] is True
+    assert second["meta"]["per_symbol"][0]["provider_used"] == "zhitu"
+    assert second["meta"]["per_symbol"][0]["attempted"] == []
+    providers["zhitu"].get_quote.assert_called_once()
+
+
+def test_stock_quote_cache_isolated_by_explicit_provider(monkeypatch):
+    uc, providers = _isolated_quote_usecase(monkeypatch)
+    uc.execute(_make_quote_request(provider="zhitu"))
+    second = uc.execute(_make_quote_request(provider="akshare"))
+    assert second["items"][0]["source"] == "akshare"
+    assert second["meta"]["per_symbol"][0]["provider_used"] == "akshare"
+    assert second["meta"]["cache_hit"] is False
+    providers["akshare"].get_quote.assert_called_once()
+
+
+def test_stock_quote_fields_projection_keeps_source_and_timestamp(monkeypatch):
+    uc, providers = _isolated_quote_usecase(monkeypatch)
+    providers["zhitu"].get_quote.return_value.update(
+        timestamp="2026-09-03T14:42:00+08:00", high=2000.0
+    )
+    item = uc.execute(_make_quote_request(fields=["price"]))["items"][0]
+    assert item == {
+        "symbol": "600519.SH",
+        "source": "zhitu",
+        "timestamp": "2026-09-03T14:42:00+08:00",
+        "price": 1800.0,
+    }
+
+
+def test_stock_quote_does_not_reuse_fallback_cache_for_primary_only_request(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    uc, providers = _isolated_quote_usecase(monkeypatch)
+    providers["zhitu"].get_quote.side_effect = ProviderError("PROVIDER_TIMEOUT", "sample", retryable=True)
+    first = uc.execute(_make_quote_request())
+    cached = uc.execute(_make_quote_request(provider_preference=["zhitu", "akshare"]))
+    strict = uc.execute(_make_quote_request(provider_preference=["zhitu"]))
+    assert first["items"][0]["source"] == "akshare"
+    assert cached["meta"]["cache_hit"] is True
+    assert cached["meta"]["per_symbol"][0]["used_fallback"] is True
+    assert cached["meta"]["per_symbol"][0]["final_provider"] == "akshare"
+    assert strict["items"] == []
+    assert strict["meta"]["cache_hit"] is False
 
 
 # --- market_overview cache ---

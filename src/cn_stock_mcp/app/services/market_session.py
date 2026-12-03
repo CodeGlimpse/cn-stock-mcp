@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -36,6 +36,15 @@ def _session_status(current: datetime, is_trading_day: bool) -> tuple[str, bool]
     return "post_close", False
 
 
+def _calendar_date(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
 def build_trading_session_context(
     calendar: Mapping[str, Any],
     *,
@@ -53,12 +62,24 @@ def build_trading_session_context(
         status, is_market_open = _session_status(current, target_is_trading_day)
         is_trading_day: bool | None = target_is_trading_day
     else:
-        status = "historical"
+        status = "future" if query_date > current_date else "historical"
         is_market_open = False
         is_trading_day = None
 
-    latest_valid_market_date = (
-        query_date if target_is_trading_day else calendar.get("previous_trading_day")
+    recent = calendar.get("recent_trading_days")
+    recent = recent if isinstance(recent, list) else []
+    candidates = [*recent, calendar.get("previous_trading_day")]
+    if target_is_trading_day:
+        candidates.append(query_date)
+    known_dates = [day for value in candidates if (day := _calendar_date(value))]
+    time_now = current.timetz().replace(tzinfo=None)
+    latest_valid_market_date = max(
+        (day for day in known_dates if day < current_date or (day == current_date and time_now >= _OPEN_MORNING)),
+        default=None,
+    )
+    last_completed_trading_date = max(
+        (day for day in known_dates if day < current_date or (day == current_date and time_now >= _CLOSE_AFTERNOON)),
+        default=None,
     )
 
     return {
@@ -73,6 +94,7 @@ def build_trading_session_context(
         "session_status": status,
         "is_market_open": is_market_open,
         "latest_valid_market_date": latest_valid_market_date,
+        "last_completed_trading_date": last_completed_trading_date,
         "data_may_be_close_data": status in {"pre_open", "post_close", "non_trading_day", "historical"},
         "session_windows": {
             "morning": {"open": "09:30", "close": "11:30"},

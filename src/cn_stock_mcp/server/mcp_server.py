@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field, ValidationError
 
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness
 from cn_stock_mcp.app.services.data_quality import build_data_quality
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.tool_profiles import select_tool_names
@@ -206,7 +206,7 @@ class MCPServerStub(BaseModel):
             log_event(logger, "tool_call_start", request_id=request_id, tool=name)
             data = tool.handler(request)
             log_event(logger, "tool_call_success", request_id=request_id, tool=name)
-            freshness = build_data_freshness(data)
+            freshness = build_quote_freshness(data) if name == "stock_quote" else build_data_freshness(data)
             return ok_response(
                 data,
                 meta={"tool": name, "freshness": freshness, "data_quality": build_data_quality(data, freshness)},
@@ -277,7 +277,7 @@ def create_server(profile_override: str | None = None) -> MCPServerStub:
     sec_reveal = SecRevealUseCase()
 
     server.register_tool(MCPTool(name="stock_search", description="Search stocks, indices, funds, or sectors by keyword or code.", input_model=StockSearchRequest, handler=stock_search.execute))
-    server.register_tool(MCPTool(name="stock_quote", description="Get real-time quotes for one or more instruments.", input_model=StockQuoteRequest, handler=stock_quote.execute))
+    server.register_tool(MCPTool(name="stock_quote", description="Get quotes for one or more instruments with per-item freshness and source metadata.", input_model=StockQuoteRequest, handler=stock_quote.execute))
     server.register_tool(MCPTool(name="stock_snapshot", description="Get a bounded multi-source stock snapshot combining quote, recent history, financial summary, valuation, events, and risk tags; no trading actions.", input_model=StockSnapshotRequest, handler=stock_snapshot.execute))
     server.register_tool(MCPTool(name="stock_history", description="Get historical price bars for an instrument.", input_model=StockHistoryRequest, handler=stock_history.execute))
     server.register_tool(MCPTool(name="stock_review", description="Generate a review summary for a stock on a trade date or over a date range.", input_model=StockReviewRequest, handler=stock_review.execute))
