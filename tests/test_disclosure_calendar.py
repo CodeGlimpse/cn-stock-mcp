@@ -119,3 +119,29 @@ def test_disclosure_calendar_translates_quarter_and_beijing_parameters(monkeypat
     for user_period in ("2026一季", "2026半年", "2026三季", "2026年报"):
         assert len(p.get_disclosure_calendar(market="京市", period=user_period)) == 3
     assert calls == ["2026一季", "2026半年报", "2026三季", "2026年报"]
+
+
+def test_disclosure_top_n_prioritizes_known_dates_in_both_directions(monkeypatch):
+    rows = _make_rows()
+    rows.append({"股票代码": "600000", "股票简称": "unknown"})
+
+    monkeypatch.setattr(DisclosureCalendarUseCase, "_shared_cache", None)
+    uc = DisclosureCalendarUseCase()
+    mock_provider = MagicMock()
+    mock_provider.get_disclosure_calendar.return_value = rows
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: mock_provider)
+
+    for field, descending, expected in (
+        ("actual_date", False, "000001.SZ"),
+        ("actual_date", True, "000002.SZ"),
+        ("first_schedule", False, "000001.SZ"),
+        ("first_schedule", True, "600519.SH"),
+    ):
+        req = DisclosureCalendarRequest(period="2024年报", sort_by=field,
+            descending=descending, top_n=1)
+        assert [item["symbol"] for item in uc.execute(req)["items"]] == [expected]
+
+        full = uc.execute(DisclosureCalendarRequest(period="2024年报",
+            sort_by=field, descending=descending))["items"]
+        assert len(full) == 4
+        assert full[-1][field] is None

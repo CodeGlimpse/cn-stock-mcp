@@ -73,18 +73,11 @@ class DisclosureCalendarUseCase:
 
     @staticmethod
     def _sort_items(items: list, key: str, descending: bool = True) -> list:
-        if key == "first_schedule":
-            def _get_val(item):
-                v = item.first_schedule
-                if v is None:
-                    return "9999-99-99" if descending else "0000-00-00"
-                return v
-            return sorted(items, key=_get_val, reverse=descending)
-        elif key == "actual_date":
-            def _get_val(item):
-                v = item.actual_date
-                if v is None:
-                    return "9999-99-99" if descending else "0000-00-00"
-                return v
-            return sorted(items, key=_get_val, reverse=descending)
-        return items
+        if key not in {"first_schedule", "actual_date"}:
+            return items
+
+        # Missing dates have no chronological position and must not displace
+        # known disclosures or schedules when the caller requests Top N.
+        dated = [item for item in items if getattr(item, key) is not None]
+        undated = [item for item in items if getattr(item, key) is None]
+        return sorted(dated, key=lambda item: getattr(item, key), reverse=descending) + undated
