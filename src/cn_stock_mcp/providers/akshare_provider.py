@@ -1140,10 +1140,13 @@ class AKShareProvider:
         return df.to_dict(orient="records")
 
     def get_etf_nav(self, fund: str, start_date: str = "20000101", end_date: str = "20500101") -> list[dict]:
-        """Fetch ETF NAV series from ak.fund_etf_fund_info_em()."""
+        """Fetch ETF NAV history across supported AKShare releases."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.fund_etf_fund_info_em, fund=fund, start_date=start_date, end_date=end_date)
+            endpoint = getattr(lib, "fund_exchange_nav_hist_em", None)
+            if endpoint is None:
+                endpoint = lib.fund_etf_fund_info_em
+            df = self._call_ak_quietly(endpoint, fund=fund, start_date=start_date, end_date=end_date)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare etf_nav failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
