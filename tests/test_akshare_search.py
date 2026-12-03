@@ -70,3 +70,19 @@ def test_search_instruments_normalizes_fund_symbol_exchange():
     items = p.search_instruments("159001", sec_types=["fund"], limit=5)
 
     assert items[0].symbol == "159001.SZ"
+
+
+def test_search_by_exchange_prefix_with_overlapping_plain_codes():
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    class ZhituFixture(ZhituProvider):
+        def _get_json(self, path, *args, **kwargs):
+            return [{"dm": "000001", "jys": "SZ", "mc": "深圳标的"}] if path == "/hs/list/all" else [
+                {"dm": "000001", "jys": "SH", "mc": "上海标的"},
+            ]
+
+    for provider in (_Provider(), ZhituFixture()):
+        results = provider.search_instruments(" sz000001 ", sec_types=["stock", "index"])
+        assert [(item.symbol, item.sec_type) for item in results] == [("000001.SZ", "stock")]
+        results = provider.search_instruments("000001.sh", sec_types=["stock", "index"])
+        assert [(item.symbol, item.sec_type) for item in results] == [("000001.SH", "index")]

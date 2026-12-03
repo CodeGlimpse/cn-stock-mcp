@@ -9,7 +9,7 @@ import httpx
 
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.infra.http_client import build_http_client
-from cn_stock_mcp.infra.time_utils import detect_board, normalize_symbol
+from cn_stock_mcp.infra.time_utils import detect_board, normalize_qualified_search_symbol, normalize_symbol
 from cn_stock_mcp.providers.adapters.zhitu_instrument_adapters import (
     adapt_zhitu_fund_list_item,
     adapt_zhitu_index_list_item,
@@ -354,28 +354,29 @@ class ZhituProvider:
         sec_types = sec_types or ["stock", "index", "fund"]
         items = []
 
-        if "stock" in sec_types:
-            for raw in self._get_json("/hs/list/all"):
-                if query in str(raw.get("dm", "")) or query in str(raw.get("mc", "")):
-                    item = adapt_zhitu_stock_list_item(raw)
-                    self._cache_instrument_name("stock", item.symbol, item.name)
-                    items.append(item)
-        if "index" in sec_types:
-            for raw in self._get_json("/hz/list/hszs"):
-                if query in str(raw.get("dm", "")) or query in str(raw.get("mc", "")):
-                    item = adapt_zhitu_index_list_item(raw)
-                    self._cache_instrument_name("index", item.symbol, item.name)
-                    items.append(item)
-        if "fund" in sec_types:
-            for raw in self._get_json("/fund/list/all"):
-                if query in str(raw.get("dm", "")) or query in str(raw.get("mc", "")):
-                    item = adapt_zhitu_fund_list_item(raw)
-                    self._cache_instrument_name("fund", item.symbol, item.name)
-                    items.append(item)
-        if "sector" in sec_types:
-            for raw in self._get_json("/hs/list/sectors"):
-                if query in str(raw.get("dm", "")) or query in str(raw.get("mc", "")):
-                    items.append(adapt_zhitu_sector_list_item(raw))
+        qualified = normalize_qualified_search_symbol(query)
+        catalogs = (
+            ("stock", "/hs/list/all", adapt_zhitu_stock_list_item),
+            ("index", "/hz/list/hszs", adapt_zhitu_index_list_item),
+            ("fund", "/fund/list/all", adapt_zhitu_fund_list_item),
+            ("sector", "/hs/list/sectors", adapt_zhitu_sector_list_item),
+        )
+        for sec_type, path, adapt in catalogs:
+            if sec_type not in sec_types:
+                continue
+            for raw in self._get_json(path):
+                raw_symbol = str(raw.get("dm", ""))
+                if qualified is None:
+                    if query not in raw_symbol and query not in str(raw.get("mc", "")):
+                        continue
+                elif qualified[:6] not in raw_symbol:
+                    continue
+                item = adapt(raw)
+                if qualified is not None and item.symbol != qualified:
+                    continue
+                if sec_type != "sector":
+                    self._cache_instrument_name(sec_type, item.symbol, item.name)
+                items.append(item)
 
         return items[:limit]
 

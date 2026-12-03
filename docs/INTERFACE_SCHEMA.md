@@ -183,7 +183,7 @@ Last Updated: 2026-09-05
 ## 4. Provider 路由（当前策略）
 
 - trading_calendar / stock_review：`akshare`
-- stock_search：`akshare` 主，`zhitu` 备
+- stock_search：`akshare` 主，`zhitu` 备。显式交易所代码（如 `sz000001` 或 `000001.SZ`）只匹配该交易所，不使用同号的其他交易所标的替代；裸代码仍可用于查找多个类别。
 - market_overview：`mixed`
 - sector_lookup：`zhitu`
 - stock_history：

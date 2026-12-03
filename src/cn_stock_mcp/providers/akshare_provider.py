@@ -9,7 +9,7 @@ from threading import Lock, RLock, local
 import requests
 import time
 
-from cn_stock_mcp.infra.time_utils import normalize_symbol
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol, normalize_symbol
 from cn_stock_mcp.infra.config import Settings, get_settings
 from cn_stock_mcp.app.services.circuit_breaker import EndpointCircuitBreaker
 from cn_stock_mcp.providers.errors import ProviderError
@@ -291,9 +291,12 @@ class AKShareProvider:
         sec_types = sec_types or ["stock", "index", "fund"]
         items: list[Instrument] = []
         seen: set[tuple[str, str]] = set()
+        qualified = normalize_qualified_search_symbol(query)
 
         def add_item(item: Instrument):
-            if not self._matches_query(item, query):
+            if qualified is not None and item.symbol != qualified:
+                return
+            if qualified is None and not self._matches_query(item, query):
                 return
             key = (item.sec_type, item.symbol)
             if key in seen:

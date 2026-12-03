@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+import re
 
 
 def normalize_exchange(value: str | None) -> str | None:
@@ -46,6 +47,14 @@ def normalize_symbol(raw: str, exchange: str | None = None) -> str:
             return f"{raw}.BJ"
 
     return raw.upper()
+
+
+def normalize_qualified_search_symbol(query: str) -> str | None:
+    """Normalize explicit CN exchange aliases without guessing from a bare code."""
+    value = query.strip()
+    if re.fullmatch(r"(?:SH|SZ|BJ)[0-9]{6}|[0-9]{6}\.(?:SH|SZ|BJ)", value, re.IGNORECASE):
+        return normalize_symbol(value)
+    return None
 
 
 def detect_board(symbol: str, sec_type: str) -> str | None:
