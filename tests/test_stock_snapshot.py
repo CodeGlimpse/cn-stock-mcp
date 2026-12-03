@@ -144,6 +144,8 @@ def test_missing_quote_counts_as_unknown_without_inventing_provider():
     meta = result["meta"]
     assert result["partial_failure"] is True
     assert meta["quote_freshness"]["counts"] == {"fresh": 0, "stale": 0, "unknown": 2}
+    assert meta["quote_freshness"]["availability"] == {"requested": 2, "returned": 1, "missing": 1}
+    assert [row["present"] for row in meta["quote_freshness"]["per_item"]] == [True, False]
     assert meta["section_coverage"][b]["quote"] == {"present": False}
     assert meta["section_freshness"][b]["quote"]["state"] == "unknown"
     assert b not in meta["quote_provenance"]

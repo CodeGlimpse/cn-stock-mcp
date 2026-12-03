@@ -49,7 +49,7 @@ BLOCKING_ERRORS = {code for code in ERRORS if code.startswith("PROVIDER_")}
 QUALITY_FLAGS = {
     "provider_fallback", "partial_failure", "stale_cache", "empty_result",
     "empty_records", "missing_fields", "anomalous_values", "semantic_anomalies",
-    "aged_data", "freshness_unknown",
+    "aged_data", "freshness_unknown", "missing_quotes", "stale_quotes",
 }
 SESSIONS = {
     "pre_open", "morning_session", "lunch_break", "afternoon_session",
@@ -186,9 +186,15 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
                 break
     if {"anomalous_values", "semantic_anomalies"} & set(flags) or freshness.get("warnings"):
         result.update(status="FAIL", reason="DATA_ANOMALY")
-    elif missing or partial_failure or {"partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data"} & set(flags):
+    elif missing or partial_failure or {
+        "partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data",
+        "missing_quotes", "stale_quotes",
+    } & set(flags):
         result.update(status="PARTIAL", reason="INCOMPLETE_OR_AGED_DATA")
-    elif not result["observed_at"] or not sources or (tool != "stock_search" and not result["as_of"]):
+    elif (
+        not result["observed_at"] or not sources or (tool != "stock_search" and not result["as_of"])
+        or (tool in {"stock_quote", "stock_snapshot"} and "freshness_unknown" in flags)
+    ):
         result.update(status="PARTIAL", reason="UNVERIFIED_SOURCE_OR_TIME")
     return result
 

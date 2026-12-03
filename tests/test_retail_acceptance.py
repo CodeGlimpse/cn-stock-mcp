@@ -68,6 +68,7 @@ def test_complete_response_records_only_evidence(tool):
 @pytest.mark.parametrize("flag,status", [
     ("partial_failure", "PARTIAL"), ("stale_cache", "PARTIAL"),
     ("aged_data", "PARTIAL"), ("empty_records", "PARTIAL"),
+    ("missing_quotes", "PARTIAL"), ("stale_quotes", "PARTIAL"), ("freshness_unknown", "PARTIAL"),
     ("semantic_anomalies", "FAIL"), ("anomalous_values", "FAIL"),
 ])
 def test_quality_problems_do_not_pass(flag, status):

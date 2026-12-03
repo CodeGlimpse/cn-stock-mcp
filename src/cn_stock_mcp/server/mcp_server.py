@@ -226,7 +226,10 @@ class MCPServerStub(BaseModel):
             data = tool.handler(request)
             log_event(logger, "tool_call_success", request_id=request_id, tool=name)
             if name == "stock_quote":
-                freshness = build_quote_freshness(data, max_quote_age_seconds=request.max_quote_age_seconds)
+                freshness = build_quote_freshness(
+                    data, max_quote_age_seconds=request.max_quote_age_seconds,
+                    requested_symbols=request.symbols,
+                )
             else:
                 freshness = build_data_freshness(data)
             return ok_response(

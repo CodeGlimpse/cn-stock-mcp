@@ -307,7 +307,8 @@ class StockSnapshotUseCase:
         quote_freshness = None
         if "quote" in include:
             quote_freshness = build_quote_freshness({"items": [
-                {"symbol": item["symbol"], "timestamp": (item["quote"] or {}).get("timestamp")}
+                {"symbol": item["symbol"], "timestamp": (item["quote"] or {}).get("timestamp"),
+                 "present": item["quote"] is not None}
                 for item in items
             ]}, observed_at, max_quote_age_seconds=request.max_quote_age_seconds)
             missing_fields.extend(

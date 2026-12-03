@@ -85,6 +85,8 @@
 
 `stock_quote` 的 `cache_hit` 和 `provider_used` 分别回答“本次是否命中了缓存”和“原始行情由谁提供”。缓存命中不再用 `cache` 代替数据源；`data.meta.per_symbol` 中还保留原始 fallback 状态，`attempted=[]` 表示本次未重新请求供应商。智兔批量端点缺少 `timestamp`、`prev_close` 或 `change` 时，`data.meta.missing_fields` 及逐标的元数据显示缺失，不补造数据。
 
+`stock_quote` 和包含行情的 `stock_snapshot` 都会按请求标的统计 `availability.requested`、`returned` 和 `missing`。单只未返回时，逐条 `present=false`；实际返回但无有效时间戳时，`present=true` 且 `state=unknown`。为兼容旧版状态词，两种情况都计入 `counts.unknown`，但有可用时间且有缺失项时，整批 `coverage=mixed`。`stock_quote` 会用 `requested_symbol` 标明原请求（可为别名），`symbol` 保留返回记录的代码。质量 `missing_quotes` 与 `freshness_unknown` 分别表示缺少行情和已有行情时间不可核验。
+
 对于包含行情的 `stock_snapshot`，`data.meta.quote_freshness` 独立统计所有请求标的的行情时间覆盖（缺失行情计入 `unknown`），与其他分区的时间不混用。`section_freshness[标的].quote.state` 提供各标的行情状态，`data.meta.quote_provenance[标的]` 保留返回行的原始来源、实际数据提供方、缓存命中、降级和批量缺失字段。未请求行情时不附加这些字段；整份快照的质量标记仍会反映其行情陈旧或时间未知。
 
 ### data_quality 字段

@@ -92,3 +92,74 @@ def test_mcp_quote_age_window_validation_and_metadata():
     for invalid in (-1, 0, 604801, True, "180", 1.5):
         response = server.call_tool("stock_quote", {**payload, "max_quote_age_seconds": invalid})
         assert response["error"]["error_code"] == "INVALID_ARGUMENT"
+
+
+def test_mcp_quote_coverage_cannot_hide_a_missing_requested_symbol():
+    from datetime import timedelta
+
+    server = create_server()
+    server.tools["stock_quote"].handler = lambda _request: {
+        "items": [
+            {"symbol": "600519.SH", "price": 10,
+             "timestamp": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()},
+        ],
+        "errors": [{"symbol": "000001.SZ", "error_code": "PARTIAL_RESULT"}],
+        "partial_failure": True,
+        "meta": {"per_symbol": [
+            {"symbol": "sh600519", "resolved_symbol": "600519.SH"},
+            {"symbol": "000001.SZ", "resolved_symbol": "000001.SZ"},
+        ]},
+    }
+    result = server.call_tool("stock_quote", {"symbols": ["sh600519", "000001.SZ"]})
+    freshness = result["meta"]["freshness"]
+    assert freshness["coverage"] == "mixed"
+    assert freshness["availability"] == {"requested": 2, "returned": 1, "missing": 1}
+    assert [(row["symbol"], row["present"], row["state"]) for row in freshness["per_item"]] == [
+        ("600519.SH", True, "fresh"), ("000001.SZ", False, "unknown"),
+    ]
+    assert freshness["per_item"][0]["requested_symbol"] == "sh600519"
+    assert "missing_quotes" in result["meta"]["data_quality"]["flags"]
+    assert "freshness_unknown" not in result["meta"]["data_quality"]["flags"]
+
+
+def test_mcp_quote_distinguishes_missing_from_a_returned_row_without_timestamp():
+    server = create_server()
+    server.tools["stock_quote"].handler = lambda _request: {
+        "items": [{"symbol": "600519.SH", "price": 10, "timestamp": None}],
+        "errors": [{"symbol": "000001.SZ", "error_code": "PARTIAL_RESULT"}],
+        "partial_failure": True,
+    }
+    result = server.call_tool("stock_quote", {"symbols": ["600519.SH", "000001.SZ"]})
+    freshness = result["meta"]["freshness"]
+    assert freshness["coverage"] == "unknown"
+    assert freshness["counts"]["unknown"] == 2
+    assert [row["present"] for row in freshness["per_item"]] == [True, False]
+    assert {"missing_quotes", "freshness_unknown"} <= set(result["meta"]["data_quality"]["flags"])
+
+
+def test_a_failed_alias_does_not_consume_another_alias_success():
+    from datetime import timedelta
+
+    payload = {
+        "items": [{"symbol": "600519.SH", "timestamp": (NOW - timedelta(seconds=4)).isoformat()}],
+        "errors": [{"symbol": "sh600519", "error_code": "PARTIAL_RESULT"}],
+        "meta": {"per_symbol": [
+            {"symbol": "sh600519", "resolved_symbol": "600519.SH"},
+            {"symbol": "600519.SH", "resolved_symbol": "600519.SH"},
+        ]},
+    }
+    result = build_quote_freshness(payload, NOW, requested_symbols=["sh600519", "600519.SH"])
+    assert result["coverage"] == "mixed"
+    assert [(row["requested_symbol"], row["present"]) for row in result["per_item"]] == [
+        ("sh600519", False), ("600519.SH", True),
+    ]
+
+
+def test_all_missing_is_not_confused_with_unknown_timestamps():
+    payload = {"items": []}
+    freshness = build_quote_freshness(payload, NOW, requested_symbols=["600519.SH"])
+    assert freshness["availability"] == {"requested": 1, "returned": 0, "missing": 1}
+    assert freshness["as_of"] is None
+    quality = build_data_quality(payload, freshness)
+    assert "missing_quotes" in quality["flags"]
+    assert "freshness_unknown" not in quality["flags"]

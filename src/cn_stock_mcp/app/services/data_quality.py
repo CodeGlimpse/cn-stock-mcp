@@ -231,13 +231,17 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
     quote_counts = quote_freshness.get("counts")
     quote_counts = quote_counts if isinstance(quote_counts, Mapping) else {}
     quote_stale = bool(quote_counts.get("stale"))
-    quote_unknown = bool(quote_counts.get("unknown"))
+    quote_availability = _as_mapping(quote_freshness.get("availability"))
+    missing_quote_count = int(quote_availability.get("missing", 0)) if quote_availability is not None else 0
+    quote_unknown = int(quote_counts.get("unknown", 0)) > missing_quote_count
     stale = stale or quote_stale
-    freshness_unknown = status == "unknown" or quote_unknown
+    freshness_unknown = quote_unknown or (
+        status == "unknown" and (quote_availability is None or age_source is not quote_freshness)
+    )
 
     penalties = {
         "fallback": 15 if used_fallback else 0,
-        "partial_failure": 25 if partial_failure else 0,
+        "partial_failure": 25 if partial_failure or missing_quote_count else 0,
         "stale": 25 if stale else 0,
         "empty_result": 20 if empty_result else 0,
         # A record with no usable market value is materially different from a
@@ -262,6 +266,8 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
         flags.append("stale_cache")
     if quote_stale:
         flags.append("stale_quotes")
+    if missing_quote_count:
+        flags.append("missing_quotes")
     if empty_result:
         flags.append("empty_result")
     if empty_record_count:
@@ -288,6 +294,7 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
             "stale": stale,
             "empty_result": empty_result,
             "missing_field_count": len(missing_fields),
+            "missing_quote_count": missing_quote_count,
             "missing_fields": missing_fields,
             "empty_record_count": empty_record_count,
             "anomaly_count": len(anomalies),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -199,30 +200,74 @@ def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict
     }
 
 
+def _align_quote_rows(
+    data: Mapping[str, Any], rows: list[Mapping[str, Any]], requested_symbols: Sequence[str],
+) -> list[Mapping[str, Any]]:
+    """Join returned quote rows to requests, retaining failures and aliases."""
+    by_symbol: dict[str, deque[Mapping[str, Any]]] = defaultdict(deque)
+    for row in rows:
+        if isinstance(symbol := row.get("symbol"), str):
+            by_symbol[symbol.upper()].append(row)
+    meta = _as_mapping(data.get("meta")) or {}
+    resolved = {
+        entry["symbol"]: entry["resolved_symbol"]
+        for entry in (meta.get("per_symbol") or [])
+        if isinstance(entry, Mapping) and isinstance(entry.get("symbol"), str)
+        and isinstance(entry.get("resolved_symbol"), str)
+    }
+    failed = {
+        entry["symbol"] for entry in (data.get("errors") or [])
+        if isinstance(entry, Mapping) and isinstance(entry.get("symbol"), str)
+    }
+
+    aligned = []
+    for requested in requested_symbols:
+        canonical = resolved.get(requested, requested)
+        candidates = by_symbol.get(canonical.upper())
+        row = candidates.popleft() if candidates and requested not in failed else None
+        aligned.append({
+            "symbol": row.get("symbol") if row is not None else canonical,
+            "requested_symbol": requested,
+            "timestamp": row.get("timestamp") if row is not None else None,
+            "present": row is not None,
+        })
+    return aligned
+
+
 def build_quote_freshness(
     data: Any,
     observed_at: datetime | None = None,
     *,
     max_quote_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
+    requested_symbols: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Report each returned quote independently; don't use request/calendar timestamps."""
+    """Report expected quote coverage separately from the age of available source timestamps."""
     observed = observed_at or datetime.now(timezone.utc)
     mapping = _as_mapping(data) or {}
-    rows = mapping.get("items")
+    raw_rows = mapping.get("items")
+    rows = [_as_mapping(item) or {} for item in raw_rows] if (
+        isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes, bytearray))
+    ) else []
+    if requested_symbols is not None:
+        rows = _align_quote_rows(mapping, rows, requested_symbols)
+
     per_item = []
-    if isinstance(rows, Sequence) and not isinstance(rows, (str, bytes, bytearray)):
-        for item in rows:
-            row = _as_mapping(item) or {}
-            observation = build_data_freshness({"timestamp": row.get("timestamp")}, observed)
-            if observation["status"] != "realtime":
-                freshness_state = "unknown"
-            elif observation["age_seconds"] > max_quote_age_seconds:
-                freshness_state = "stale"
-            else:
-                freshness_state = "fresh"
-            per_item.append({"symbol": row.get("symbol"), **observation, "state": freshness_state})
+    for row in rows:
+        present = row.get("present", True) is not False
+        observation = build_data_freshness({"timestamp": row.get("timestamp") if present else None}, observed)
+        if observation["status"] != "realtime":
+            freshness_state = "unknown"
+        elif observation["age_seconds"] > max_quote_age_seconds:
+            freshness_state = "stale"
+        else:
+            freshness_state = "fresh"
+        item = {"symbol": row.get("symbol"), **observation, "state": freshness_state, "present": present}
+        if "requested_symbol" in row:
+            item["requested_symbol"] = row["requested_symbol"]
+        per_item.append(item)
 
     counts = {state: sum(item["state"] == state for item in per_item) for state in ("fresh", "stale", "unknown")}
+    returned = sum(item["present"] for item in per_item)
     timed = [item for item in per_item if item["state"] != "unknown"]
     oldest = min(timed, key=lambda item: item["as_of"], default=None)
     latest = max(timed, key=lambda item: item["as_of"], default=None)
@@ -242,6 +287,7 @@ def build_quote_freshness(
         "coverage": coverage,
         "max_quote_age_seconds": max_quote_age_seconds,
         "counts": counts,
+        "availability": {"requested": len(per_item), "returned": returned, "missing": len(per_item) - returned},
         "oldest_as_of": oldest["as_of"] if oldest else None,
         "latest_as_of": latest["as_of"] if latest else None,
         "per_item": per_item,
