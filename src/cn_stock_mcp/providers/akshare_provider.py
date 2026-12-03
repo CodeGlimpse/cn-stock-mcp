@@ -357,10 +357,15 @@ class AKShareProvider:
         self._bj_spot_cache = (now, code_map)
         return code_map
 
+    @staticmethod
+    def _renamed_market_data_api(lib, current_name: str, legacy_name: str):
+        endpoint = getattr(lib, current_name, None)
+        return endpoint if endpoint is not None else getattr(lib, legacy_name)
+
     def _get_kc_spot_map(self) -> dict[str, dict]:
         """Fetch full A-share spot table via Sina and return {code: row_dict} for 688xxx stocks.
 
-        Uses stock_zh_a_spot() (Sina source) which is more reliable than the
+        Uses the AKShare Sina spot endpoint which is more reliable than the
         Eastmoney source for KC stocks in proxy-restricted environments.
         Only 688-prefixed rows are kept to limit memory. Cached for _kc_spot_cache_ttl seconds.
         Missing fields (PE/PB/market_cap/turnover_rate/amplitude) will be None — acceptable for fallback.
@@ -373,7 +378,8 @@ class AKShareProvider:
 
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_zh_a_spot)
+            endpoint = self._renamed_market_data_api(lib, "stock_zh_a_spot_sina", "stock_zh_a_spot")
+            df = self._call_ak_quietly(endpoint)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare KC spot (Sina) failed: {exc}", retryable=True) from exc
 
@@ -483,7 +489,7 @@ class AKShareProvider:
             period_map = {"1d": "daily", "1w": "weekly", "1M": "monthly"}
             try:
                 df = self._call_ak_quietly(
-                    lib.index_zh_a_hist,
+                    self._renamed_market_data_api(lib, "index_zh_hist_em", "index_zh_a_hist"),
                     symbol=index_symbol,
                     period=period_map[interval],
                     start_date=self._prepush_start(start),
@@ -1418,10 +1424,11 @@ class AKShareProvider:
     # ── Stock Screen (选股筛选) ──────────────────────────────
 
     def get_a_share_spot_all(self) -> list[dict]:
-        """Fetch full A-share spot table from ak.stock_zh_a_spot() (Sina source)."""
+        """Fetch the full A-share spot table from AKShare’s Sina endpoint."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_zh_a_spot)
+            endpoint = self._renamed_market_data_api(lib, "stock_zh_a_spot_sina", "stock_zh_a_spot")
+            df = self._call_ak_quietly(endpoint)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare a_share_spot_all failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
