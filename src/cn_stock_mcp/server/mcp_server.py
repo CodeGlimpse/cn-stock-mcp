@@ -232,6 +232,14 @@ class MCPServerStub(BaseModel):
                 )
             elif name == "stock_snapshot":
                 freshness = build_snapshot_freshness(data)
+            elif (
+                name == "trading_calendar" and isinstance(data, Mapping)
+                and isinstance(coverage := data.get("calendar_coverage"), Mapping)
+                and coverage.get("query_covered") is False
+            ):
+                # The requested date is not calendar evidence. An earlier
+                # listed date is retained, but never assert coverage as of the query.
+                freshness = build_data_freshness({"meta": {"source_date": data.get("previous_trading_day")}})
             else:
                 freshness = build_data_freshness(data)
             return ok_response(

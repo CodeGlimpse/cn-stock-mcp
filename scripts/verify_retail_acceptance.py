@@ -186,6 +186,8 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
                 break
     if {"anomalous_values", "semantic_anomalies"} & set(flags) or freshness.get("warnings"):
         result.update(status="FAIL", reason="DATA_ANOMALY")
+    elif tool == "trading_calendar" and result["session_status"] == "unknown":
+        result.update(status="PARTIAL", reason="UNVERIFIED_CALENDAR_COVERAGE")
     elif missing or partial_failure or {
         "partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data",
         "missing_quotes", "stale_quotes",

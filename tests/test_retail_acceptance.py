@@ -204,3 +204,11 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+
+def test_calendar_with_unverified_coverage_is_partial_despite_recent_records():
+    payload = envelope("trading_calendar")
+    payload["data"]["session_context"]["session_status"] = "unknown"
+    result = assess("trading_calendar", payload, elapsed_ms=1)
+    assert result["status"] == "PARTIAL"
+    assert result["reason"] == "UNVERIFIED_CALENDAR_COVERAGE"

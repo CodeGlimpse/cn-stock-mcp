@@ -767,6 +767,9 @@ class AKShareProvider:
             }
 
         target = date or datetime.now().date().isoformat()
+        first_known = trade_dates[0] if trade_dates else None
+        last_known = trade_dates[-1] if trade_dates else None
+        query_covered = first_known is not None and last_known is not None and first_known <= target <= last_known
         idx_left = bisect_left(trade_dates, target)
         is_trading_day = idx_left < len(trade_dates) and trade_dates[idx_left] == target
         previous_trading_day = trade_dates[idx_left - 1] if idx_left > 0 else None
@@ -781,7 +784,12 @@ class AKShareProvider:
         return {
             "market": market,
             "date": target,
-            "is_trading_day": is_trading_day,
+            "is_trading_day": is_trading_day if query_covered else None,
+            "calendar_coverage": {
+                "first_known_trading_date": first_known,
+                "last_known_trading_date": last_known,
+                "query_covered": query_covered,
+            },
             "previous_trading_day": previous_trading_day,
             "next_trading_day": next_trading_day,
             "recent_trading_days": recent_trading_days,

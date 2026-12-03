@@ -55,12 +55,15 @@ def build_trading_session_context(
     current = _to_shanghai(now)
     current_date = current.date().isoformat()
     query_date = str(target_date or calendar.get("date") or current_date)
-    target_is_trading_day = bool(calendar.get("is_trading_day"))
+    raw_trading_day = calendar.get("is_trading_day")
+    target_is_trading_day = raw_trading_day if isinstance(raw_trading_day, bool) else None
     is_current_date = query_date == current_date
 
-    if is_current_date:
+    if target_is_trading_day is None:
+        status, is_market_open, is_trading_day = "unknown", None, None
+    elif is_current_date:
         status, is_market_open = _session_status(current, target_is_trading_day)
-        is_trading_day: bool | None = target_is_trading_day
+        is_trading_day = target_is_trading_day
     else:
         status = "future" if query_date > current_date else "historical"
         is_market_open = False
@@ -71,7 +74,12 @@ def build_trading_session_context(
     candidates = [*recent, calendar.get("previous_trading_day")]
     if target_is_trading_day:
         candidates.append(query_date)
-    known_dates = [day for value in candidates if (day := _calendar_date(value))]
+    # Earlier provider dates are retained in the raw response, but cannot
+    # establish the *latest* date when the requested day is outside coverage.
+    known_dates = (
+        [day for value in candidates if (day := _calendar_date(value))]
+        if target_is_trading_day is not None else []
+    )
     time_now = current.timetz().replace(tzinfo=None)
     latest_valid_market_date = max(
         (day for day in known_dates if day < current_date or (day == current_date and time_now >= _OPEN_MORNING)),
