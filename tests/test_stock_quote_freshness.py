@@ -52,3 +52,43 @@ def test_mcp_quote_envelope_exposes_row_coverage_with_fake_handler():
     assert freshness["coverage"] == "mixed"
     assert freshness["counts"] == {"fresh": 0, "stale": 1, "unknown": 1}
     assert "freshness_unknown" in result["meta"]["data_quality"]["flags"]
+
+
+def test_quote_age_window_has_inclusive_boundary_and_does_not_fill_unknown():
+    payload = {"items": [
+        {"symbol": "600519.SH", "timestamp": "2026-09-08T06:44:00Z"},
+        {"symbol": "000001.SZ", "timestamp": "2026-09-08T06:43:59Z"},
+        {"symbol": "601318.SH", "timestamp": None},
+    ]}
+    default = build_quote_freshness(payload, NOW)
+    assert default["max_quote_age_seconds"] == 60
+    assert [row["state"] for row in default["per_item"]] == ["fresh", "stale", "unknown"]
+    widened = build_quote_freshness(payload, NOW, max_quote_age_seconds=604800)
+    assert widened["max_quote_age_seconds"] == 604800
+    assert [row["state"] for row in widened["per_item"]] == ["fresh", "fresh", "unknown"]
+    assert widened["coverage"] == "mixed"
+    assert "freshness_unknown" in build_data_quality(payload, widened)["flags"]
+
+
+def test_mcp_quote_age_window_validation_and_metadata():
+    from datetime import timedelta
+
+    server = create_server()
+    tool = server.tools["stock_quote"]
+    source_time = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    tool.handler = lambda request: {"items": [
+        {"symbol": request.symbols[0], "price": 10, "timestamp": source_time},
+    ]}
+    input_schema = tool.input_model.model_json_schema()["properties"]["max_quote_age_seconds"]
+    assert (input_schema["minimum"], input_schema["maximum"], input_schema["default"]) == (1, 604800, 60)
+    payload = {"symbols": ["600519.SH"]}
+    default = server.call_tool("stock_quote", payload)
+    wider = server.call_tool("stock_quote", {**payload, "max_quote_age_seconds": 180})
+    assert default["meta"]["freshness"]["coverage"] == "stale"
+    assert wider["meta"]["freshness"]["coverage"] == "fresh"
+    assert wider["meta"]["freshness"]["max_quote_age_seconds"] == 180
+    assert "stale_quotes" not in wider["meta"]["data_quality"]["flags"]
+    assert "aged_data" not in wider["meta"]["data_quality"]["flags"]
+    for invalid in (-1, 0, 604801, True, "180", 1.5):
+        response = server.call_tool("stock_quote", {**payload, "max_quote_age_seconds": invalid})
+        assert response["error"]["error_code"] == "INVALID_ARGUMENT"

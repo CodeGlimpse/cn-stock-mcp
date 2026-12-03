@@ -203,12 +203,20 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
     semantic_anomalies = _collect_semantic_anomalies(data)
     empty_record_count = _count_empty_records(data)
 
-    status = freshness.get("status", "unknown")
-    age_seconds = freshness.get("age_seconds")
+    quote_freshness = _as_mapping(meta.get("quote_freshness")) or freshness
+    # For quote-only responses, apply the caller's same age policy to the
+    # generic age penalty; composite snapshots still have their overall age.
+    only_quotes = quote_freshness is freshness or meta.get("requested_sections") == ["quote"]
+    age_source = quote_freshness if only_quotes else freshness
+    quote_age_limit = age_source.get("max_quote_age_seconds")
+    status = age_source.get("status", "unknown")
+    age_seconds = age_source.get("age_seconds")
     age_penalty = 0
     aged_data = False
     if isinstance(age_seconds, (int, float)):
-        if status == "realtime":
+        if status == "realtime" and (
+            not isinstance(quote_age_limit, int) or age_seconds > quote_age_limit
+        ):
             if age_seconds > 1800:
                 age_penalty, aged_data = 25, True
             elif age_seconds > 300:
@@ -220,7 +228,6 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
                 age_penalty, aged_data = 20, True
             elif age_seconds > 172800:
                 age_penalty, aged_data = 10, True
-    quote_freshness = _as_mapping(meta.get("quote_freshness")) or freshness
     quote_counts = quote_freshness.get("counts")
     quote_counts = quote_counts if isinstance(quote_counts, Mapping) else {}
     quote_stale = bool(quote_counts.get("stale"))

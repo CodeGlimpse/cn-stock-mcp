@@ -29,7 +29,8 @@ _EXPLICIT_SOURCE_FIELDS = ("source_as_of", "source_timestamp", "source_date")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MAX_FUTURE_SKEW_SECONDS = 300
 _MAX_FUTURE_DATE_SKEW_SECONDS = 86400
-_QUOTE_STALE_AFTER_SECONDS = 60
+DEFAULT_MAX_QUOTE_AGE_SECONDS = 60
+MAX_QUOTE_AGE_SECONDS = 604800
 
 
 @dataclass(frozen=True)
@@ -198,7 +199,12 @@ def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict
     }
 
 
-def build_quote_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
+def build_quote_freshness(
+    data: Any,
+    observed_at: datetime | None = None,
+    *,
+    max_quote_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
+) -> dict[str, Any]:
     """Report each returned quote independently; don't use request/calendar timestamps."""
     observed = observed_at or datetime.now(timezone.utc)
     mapping = _as_mapping(data) or {}
@@ -210,7 +216,7 @@ def build_quote_freshness(data: Any, observed_at: datetime | None = None) -> dic
             observation = build_data_freshness({"timestamp": row.get("timestamp")}, observed)
             if observation["status"] != "realtime":
                 freshness_state = "unknown"
-            elif observation["age_seconds"] > _QUOTE_STALE_AFTER_SECONDS:
+            elif observation["age_seconds"] > max_quote_age_seconds:
                 freshness_state = "stale"
             else:
                 freshness_state = "fresh"
@@ -234,6 +240,7 @@ def build_quote_freshness(data: Any, observed_at: datetime | None = None) -> dic
         **{field: representative[field] for field in ("observed_at", "as_of", "basis", "status", "age_seconds")},
         "warnings": sorted({warning for item in per_item for warning in item["warnings"]}),
         "coverage": coverage,
+        "max_quote_age_seconds": max_quote_age_seconds,
         "counts": counts,
         "oldest_as_of": oldest["as_of"] if oldest else None,
         "latest_as_of": latest["as_of"] if latest else None,

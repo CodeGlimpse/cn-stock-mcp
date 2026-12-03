@@ -158,3 +158,33 @@ def test_history_only_snapshot_does_not_claim_quote_coverage():
     assert "quote_provenance" not in result["meta"]
     assert "cache_hit" not in result["meta"]
     assert "quote" not in result["meta"]["section_freshness"]["600519.SH"]
+
+
+def test_snapshot_applies_own_quote_age_window_in_envelope():
+    from datetime import datetime, timedelta, timezone
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    class _SnapshotQuote:
+        def execute(self, request):
+            return {"items": [
+                {"symbol": request.symbols[0], "price": 100.0, "source": "fake",
+                 "timestamp": (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()},
+            ]}
+
+    uc = StockSnapshotUseCase()
+    uc.resolver = _Resolver()
+    uc.quote = _SnapshotQuote()
+    server = create_server()
+    server.tools["stock_snapshot"].handler = uc.execute
+    symbol = "600519.SH"
+    payload = {"symbols": [symbol], "include": ["quote"]}
+    default = server.call_tool("stock_snapshot", payload)
+    wider = server.call_tool("stock_snapshot", {**payload, "max_quote_age_seconds": 180})
+    assert default["data"]["meta"]["quote_freshness"]["coverage"] == "stale"
+    assert wider["data"]["meta"]["quote_freshness"]["max_quote_age_seconds"] == 180
+    assert wider["data"]["meta"]["section_freshness"][symbol]["quote"]["state"] == "fresh"
+    assert "stale_quotes" not in wider["meta"]["data_quality"]["flags"]
+    assert "aged_data" not in wider["meta"]["data_quality"]["flags"]
+    invalid = server.call_tool("stock_snapshot", {**payload, "max_quote_age_seconds": 0})
+    assert invalid["error"]["error_code"] == "INVALID_ARGUMENT"

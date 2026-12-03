@@ -79,7 +79,9 @@
 
 `status=realtime` 表示源数据带有时间级字段，不承诺数据一定处于交易时段；调用方仍应结合 `as_of`、交易日历和业务字段判断是否适合当前决策。
 
-`stock_quote` 附带 `per_item`、`counts`、`coverage` 以及 `oldest_as_of`/`latest_as_of`。每条返回行情使用自身的源时间戳：超过 60 秒为 `stale`，无有效时间戳为 `unknown`，其余为 `fresh`。`coverage=mixed` 表示有效时间与未知时间混合，或同时存在新旧数据。为了不让新行掩盖旧行，该工具顶层 `as_of` 和 `age_seconds` 对应最旧有效时间；全部未知时为 `null`。日期级值不是可验证的行情时间戳。`observed_at` 只表示服务端观察时间。
+`stock_quote` 附带 `per_item`、`counts`、`coverage` 以及 `oldest_as_of`/`latest_as_of`。每条返回行情使用自身的源时间戳：超过本次 `max_quote_age_seconds` 为 `stale`，无有效时间戳为 `unknown`，其余为 `fresh`。`coverage=mixed` 表示有效时间与未知时间混合，或同时存在新旧数据。为了不让新行掩盖旧行，该工具顶层 `as_of` 和 `age_seconds` 对应最旧有效时间；全部未知时为 `null`。日期级值不是可验证的行情时间戳。`observed_at` 只表示服务端观察时间。
+
+`stock_quote` 和 `stock_snapshot` 都接受可选整数参数 `max_quote_age_seconds`（1–604800，默认 60），并在上述行情 freshness 对象中回传实际值。恰好等于上限时，按整数秒仍归为 `fresh`。放宽阈值只改变本次如何归类行情，不会清除缓存、触发额外上游查询、使未知时间变为已知，或保证数据实时。`stock_snapshot` 未请求行情时忽略该参数；包含非行情分区时，整体数据时间仍独立于行情判定。
 
 `stock_quote` 的 `cache_hit` 和 `provider_used` 分别回答“本次是否命中了缓存”和“原始行情由谁提供”。缓存命中不再用 `cache` 代替数据源；`data.meta.per_symbol` 中还保留原始 fallback 状态，`attempted=[]` 表示本次未重新请求供应商。智兔批量端点缺少 `timestamp`、`prev_close` 或 `change` 时，`data.meta.missing_fields` 及逐标的元数据显示缺失，不补造数据。
 

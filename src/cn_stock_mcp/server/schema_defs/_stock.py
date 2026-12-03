@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from cn_stock_mcp.app.services.data_freshness import DEFAULT_MAX_QUOTE_AGE_SECONDS, MAX_QUOTE_AGE_SECONDS
+
 from ._helpers import dedupe_str_list, normalize_interval, validate_date_range
 from ._types import AdjustType, ProviderName, SecType
 
@@ -16,7 +18,14 @@ class StockSearchRequest(BaseModel):
     provider: Literal["akshare", "zhitu"] | None = None
 
 
-class StockQuoteRequest(BaseModel):
+class _QuoteAgeRequest(BaseModel):
+    max_quote_age_seconds: int = Field(
+        default=DEFAULT_MAX_QUOTE_AGE_SECONDS, ge=1, le=MAX_QUOTE_AGE_SECONDS, strict=True,
+        description="Classify quote ages against this limit, without changing the cache or refreshing the source.",
+    )
+
+
+class StockQuoteRequest(_QuoteAgeRequest):
     symbols: list[str] = Field(min_length=1, max_length=50)
     sec_type: Literal["stock", "index", "fund"] | None = None
     fields: list[str] | None = None
@@ -46,7 +55,7 @@ class StockQuoteRequest(BaseModel):
         return self
 
 
-class StockSnapshotRequest(BaseModel):
+class StockSnapshotRequest(_QuoteAgeRequest):
     """Bounded multi-source snapshot; this tool never performs trading actions."""
 
     symbols: list[str] = Field(min_length=1, max_length=5)

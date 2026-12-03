@@ -309,7 +309,7 @@ class StockSnapshotUseCase:
             quote_freshness = build_quote_freshness({"items": [
                 {"symbol": item["symbol"], "timestamp": (item["quote"] or {}).get("timestamp")}
                 for item in items
-            ]}, observed_at)
+            ]}, observed_at, max_quote_age_seconds=request.max_quote_age_seconds)
             missing_fields.extend(
                 f"{symbol}.quote.{field}"
                 for symbol, evidence in quote_provenance.items()
