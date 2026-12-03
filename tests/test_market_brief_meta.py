@@ -246,3 +246,26 @@ def test_market_brief_marks_failed_optional_pool_unknown_not_zero():
     assert result["partial_failure"] is True
     assert result["pools"]["limit_up"]["count"] is None
     assert result["breadth"]["limit_up_count"] is None
+
+
+def test_historical_brief_does_not_relabel_previous_index_close():
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    class SpottyHistory(_Provider):
+        def get_history(self, symbol, *args, **kwargs):
+            if symbol == "000001.SH" or (symbol == "399001.SZ" and self.name == "zhitu"):
+                return [_Bar("2026-04-30", 99, prev_close=98)]
+            return super().get_history(symbol, *args, **kwargs)
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    usecase.router.providers = {name: SpottyHistory(name, should_fail=False) for name in ("zhitu", "akshare")}
+    result = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=False))
+
+    assert result["partial_failure"] is True
+    quotes = {q.symbol: q for q in result["overview"]["indices"]}
+    assert "000001.SH" not in quotes
+    assert quotes["399001.SZ"].source == "akshare"
+    assert quotes["399001.SZ"].timestamp == "2026-05-02"
+    assert any(err.get("symbol") == "000001.SH" and err["error_code"] == "PROVIDER_EMPTY"
+               for err in result["errors"])

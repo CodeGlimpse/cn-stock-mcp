@@ -261,6 +261,11 @@ class MarketBriefUseCase:
 
         preferred = None if provider == "mixed" else provider
 
+        def bar_for_session(bars, session: str | None):
+            if not bars or not session:
+                return None
+            return next((bar for bar in reversed(bars) if str(bar.time)[:10] == session), None)
+
         for symbol, name in self.REVIEW_INDICES:
             selection = self.router.choose_provider(
                 tool_name="stock_history",
@@ -281,13 +286,18 @@ class MarketBriefUseCase:
                         limit=2,
                         adjust="none",
                     ),
+                    should_fallback_result=lambda value: bar_for_session(value, trade_date) is None,
                 )
-                if not bars:
-                    raise ProviderError("PROVIDER_UNAVAILABLE", f"No index history returned for {symbol}", retryable=True)
-                target_bar = bars[-1]
+                target_bar = bar_for_session(bars, trade_date)
+                if target_bar is None:
+                    raise ProviderError(
+                        "PROVIDER_EMPTY", f"No index bar for {symbol} on {trade_date}", retryable=True
+                    )
                 prev_close = target_bar.prev_close
-                if prev_close is None and len(bars) >= 2:
-                    prev_close = bars[-2].close
+                if prev_close is None:
+                    previous_bar = bar_for_session(bars, previous_trade_date)
+                    if previous_bar is not None:
+                        prev_close = previous_bar.close
                 change = None
                 change_percent = None
                 if target_bar.close is not None and prev_close not in (None, 0):
@@ -325,7 +335,10 @@ class MarketBriefUseCase:
                     }
                 )
             except Exception as exc:
-                errors.append({"symbol": symbol, "name": name, "error": redact_sensitive_text(exc)})
+                errors.append({
+                    "symbol": symbol, "name": name, "error": redact_sensitive_text(exc),
+                    **serialize_exception(exc),
+                })
 
         return (
             {
