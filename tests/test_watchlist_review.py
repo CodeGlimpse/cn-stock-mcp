@@ -194,3 +194,29 @@ def test_watchlist_return_mode_ranked_only(partial):
     assert result["stats"]["avg_return"] == 3
     assert len(result["items"]) == 1
     assert result["meta"]["filters"]["return_mode"] == "ranked_only"
+
+
+def test_watchlist_aliases_do_not_double_count_same_security(monkeypatch):
+    from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+    from cn_stock_mcp.app.usecases.stock_review import StockReviewUseCase
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    calls = []
+
+    def review(self, request):
+        symbol = SymbolResolver().resolve(request.symbol, "stock").symbol
+        calls.append(symbol)
+        return {
+            "symbol": symbol, "mode": "trade_date_review", "trade_date": request.trade_date,
+            "stats": {"return_pct": 9.0 if symbol == "600000.SH" else 0.0},
+        }
+
+    monkeypatch.setattr(StockReviewUseCase, "execute", review)
+    symbols = ["600000", "sh600000", "600000.SH", "000001.SZ"]
+    result = WatchlistReviewUseCase().execute(WatchlistReviewRequest(symbols=symbols, trade_date="2026-05-08"))
+
+    assert sorted(calls) == ["000001.SZ", "600000.SH"]
+    assert result["member_count"] == result["reviewed_count"] == 2
+    assert result["stats"]["avg_return"] == 4.5
+    assert result["meta"]["watchlist"]["requested_symbols"] == symbols
+    assert result["meta"]["watchlist"]["resolved_symbols"] == ["600000.SH", "000001.SZ"]
