@@ -40,15 +40,21 @@ class IndexComposeUseCase:
             df = ak_provider._call_ak_quietly(lib.index_stock_cons_csindex, symbol=index_code)
             rows = df.to_dict(orient="records")
 
-        items = adapt_index_compose_rows(rows, include_weight=include_weight)
+        # Weights determine selection even when the client hides them.
+        items = adapt_index_compose_rows(rows, include_weight=include_weight or sort_by == "weight")
 
         if sort_by == "weight":
-            items = sorted(items, key=lambda x: x.weight if x.weight is not None else -1, reverse=descending)
+            known = [item for item in items if item.weight is not None]
+            unknown = [item for item in items if item.weight is None]
+            items = sorted(known, key=lambda item: item.weight, reverse=descending) + unknown
         elif sort_by == "symbol":
             items = sorted(items, key=lambda x: x.symbol, reverse=descending)
 
         if top_n:
             items = items[:top_n]
+
+        if not include_weight:
+            items = [item.model_copy(update={"weight": None}) for item in items]
 
         summary = build_index_compose_summary(index_code, items)
         summary_text = build_index_compose_summary_text(summary)

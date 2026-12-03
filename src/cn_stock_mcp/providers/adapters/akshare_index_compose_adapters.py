@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.index_compose import IndexComposeSummary, IndexConstituentItem
 
 
@@ -16,7 +18,8 @@ def _to_float(v):
     if v is None or v == "" or v is False:
         return None
     try:
-        return float(v)
+        value = float(v)
+        return value if isfinite(value) else None
     except Exception:
         return None
 
