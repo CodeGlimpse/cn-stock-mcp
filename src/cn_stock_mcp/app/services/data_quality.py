@@ -220,7 +220,8 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
                 age_penalty, aged_data = 20, True
             elif age_seconds > 172800:
                 age_penalty, aged_data = 10, True
-    quote_counts = freshness.get("counts")
+    quote_freshness = _as_mapping(meta.get("quote_freshness")) or freshness
+    quote_counts = quote_freshness.get("counts")
     quote_counts = quote_counts if isinstance(quote_counts, Mapping) else {}
     quote_stale = bool(quote_counts.get("stale"))
     quote_unknown = bool(quote_counts.get("unknown"))

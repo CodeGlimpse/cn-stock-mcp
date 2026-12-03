@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel
 
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
 from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
@@ -57,6 +59,23 @@ class StockSnapshotUseCase:
             "error_code": "PROVIDER_TIMEOUT",
             "message": "stock_snapshot total timeout budget was exceeded",
             "retryable": True,
+        }
+
+    @staticmethod
+    def _quote_provenance(raw_symbol: str, quote: dict[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
+        """Keep provenance from the matching row instead of the batch-wide route."""
+        row = next(
+            (entry for entry in (meta.get("per_symbol") or [])
+             if isinstance(entry, Mapping) and entry.get("symbol") == raw_symbol),
+            {},
+        )
+        return {
+            "source": quote.get("source"),
+            "provider_used": row.get("provider_used"),
+            "selected_primary": row.get("selected_primary"),
+            "cache_hit": row.get("cache_hit"),
+            "used_fallback": row.get("used_fallback"),
+            "missing_fields": list(row.get("missing_fields") or []),
         }
 
     def _profile_sections(self, include: set[str]) -> set[str]:
@@ -174,6 +193,7 @@ class StockSnapshotUseCase:
             for raw_symbol in request.symbols
         ]
         top_errors: list[dict[str, Any]] = []
+        quote_provenance: dict[str, dict[str, Any]] = {}
         resolved_items: list[tuple[int, str, str]] = []
 
         for index, raw_symbol in enumerate(request.symbols):
@@ -207,6 +227,7 @@ class StockSnapshotUseCase:
                         self._to_dict(quote).get("symbol"): self._to_dict(quote)
                         for quote in quote_result.get("items", [])
                     }
+                    quote_meta = quote_result.get("meta") or {}
                     quote_errors = {
                         error.get("symbol"): error
                         for error in quote_result.get("errors", [])
@@ -216,6 +237,7 @@ class StockSnapshotUseCase:
                         quote = quote_by_symbol.get(resolved_symbol)
                         if quote is not None:
                             items[index]["quote"] = quote
+                            quote_provenance[raw_symbol] = self._quote_provenance(raw_symbol, quote, quote_meta)
                         else:
                             error = quote_errors.get(raw_symbol) or {
                                 "symbol": raw_symbol,
@@ -279,9 +301,23 @@ class StockSnapshotUseCase:
             executor.shutdown(wait=False, cancel_futures=True)
 
         missing_fields = []
+        observed_at = datetime.now(timezone.utc)
+        # Align counts to the request, including unavailable quotes, and never
+        # let the timestamps of history, financials or events serve as quote evidence.
+        quote_freshness = None
+        if "quote" in include:
+            quote_freshness = build_quote_freshness({"items": [
+                {"symbol": item["symbol"], "timestamp": (item["quote"] or {}).get("timestamp")}
+                for item in items
+            ]}, observed_at)
+            missing_fields.extend(
+                f"{symbol}.quote.{field}"
+                for symbol, evidence in quote_provenance.items()
+                for field in evidence["missing_fields"]
+            )
         section_freshness: dict[str, dict[str, dict[str, Any]]] = {}
         section_coverage: dict[str, dict[str, Any]] = {}
-        for item in items:
+        for index, item in enumerate(items):
             symbol_key = str(item["symbol"])
             section_freshness[symbol_key] = {}
             section_coverage[symbol_key] = {}
@@ -289,11 +325,21 @@ class StockSnapshotUseCase:
                 if item.get(section) is None:
                     missing_fields.append(f"{item['symbol']}.{section}")
                     section_coverage[symbol_key][section] = {"present": False}
-                    section_freshness[symbol_key][section] = build_data_freshness(None)
+                    section_freshness[symbol_key][section] = build_data_freshness(None, observed_at)
                 else:
                     section_coverage[symbol_key][section] = {"present": True}
-                    section_freshness[symbol_key][section] = build_data_freshness(item.get(section))
+                    section_freshness[symbol_key][section] = build_data_freshness(item.get(section), observed_at)
+                if section == "quote" and quote_freshness is not None:
+                    section_freshness[symbol_key][section] = {
+                        key: value for key, value in quote_freshness["per_item"][index].items() if key != "symbol"
+                    }
 
+        quote_evidence = {
+            "quote_freshness": quote_freshness,
+            "quote_provenance": quote_provenance,
+            "used_fallback": any(evidence["used_fallback"] for evidence in quote_provenance.values()),
+            "cache_hit": any(evidence["cache_hit"] for evidence in quote_provenance.values()),
+        } if quote_freshness is not None else {}
         successful_items = sum(1 for item in items if not item["errors"])
         return {
             "symbols": request.symbols,
@@ -311,6 +357,7 @@ class StockSnapshotUseCase:
                 "missing_fields": missing_fields,
                 "section_freshness": section_freshness,
                 "section_coverage": section_coverage,
+                **quote_evidence,
                 "latency_ms": int((time.perf_counter() - started_at) * 1000),
                 # Python cannot force-stop a synchronous third-party call
                 # that is already running in a worker thread.  Make this
