@@ -156,30 +156,30 @@ def build_dragon_tiger_summary_text(
         net_buy_neg = [d for d in daily if d.net_buy_amount is not None and d.net_buy_amount < 0]
         parts.append(f"上榜{len(daily)}只")
         if net_buy_pos:
-            top = net_buy_pos[0]
+            top = max(net_buy_pos, key=lambda row: row.net_buy_amount)
             parts.append(f"净买入最高{top.name}({top.net_buy_amount / 1e8:.2f}亿)")
         if net_buy_neg:
-            top_neg = net_buy_neg[0]
+            top_neg = min(net_buy_neg, key=lambda row: row.net_buy_amount)
             parts.append(f"净卖出最高{top_neg.name}({abs(top_neg.net_buy_amount) / 1e8:.2f}亿)")
 
     if institution:
         inst_net = [i for i in institution if i.inst_net_buy is not None and i.inst_net_buy > 0]
         parts.append(f"机构参与{len(institution)}只")
         if inst_net:
-            top_inst = inst_net[0]
+            top_inst = max(inst_net, key=lambda row: row.inst_net_buy)
             parts.append(f"机构净买入{top_inst.name}({top_inst.inst_net_buy / 1e8:.2f}亿)")
 
     if active_broker:
         parts.append(f"活跃营业部{len(active_broker)}家")
 
-    if broker_rank:
-        best = broker_rank[0]
-        if best.after_1d_up_prob is not None:
-            parts.append(f"胜率最高营业部{best.broker_name}({best.after_1d_up_prob:.0f}%)")
+    broker_with_probability = [row for row in broker_rank if row.after_1d_up_prob is not None]
+    if broker_with_probability:
+        best = max(broker_with_probability, key=lambda row: row.after_1d_up_prob)
+        parts.append(f"上榜后1天历史上涨比例最高营业部{best.broker_name}({best.after_1d_up_prob:.0f}%)")
 
-    if stock_stat:
-        most = stock_stat[0]
-        if most.listed_count:
-            parts.append(f"最频繁上榜{most.name}({most.listed_count}次)")
+    stock_with_count = [row for row in stock_stat if row.listed_count is not None and row.listed_count > 0]
+    if stock_with_count:
+        most = max(stock_with_count, key=lambda row: row.listed_count)
+        parts.append(f"最频繁上榜{most.name}({most.listed_count}次)")
 
-    return "，".join(parts) if parts else "龙虎榜数据暂无"
+    return "所返回记录中：" + "，".join(parts) if parts else "龙虎榜数据暂无"

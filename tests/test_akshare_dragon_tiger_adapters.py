@@ -213,7 +213,7 @@ class TestBuildDragonTigerSummaryText:
             BrokerRankItem(broker_name="东方财富拉萨", after_1d_up_prob=55.0),
         ]
         text = build_dragon_tiger_summary_text([], [], [], rank, [])
-        assert "胜率最高" in text
+        assert "上榜后1天历史上涨比例最高" in text
 
     def test_stock_stat(self):
         stat = [
@@ -221,3 +221,52 @@ class TestBuildDragonTigerSummaryText:
         ]
         text = build_dragon_tiger_summary_text([], [], [], [], stat)
         assert "最频繁上榜金龙鱼" in text
+
+
+def test_dragon_tiger_summary_extrema_do_not_follow_table_order(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.dragon_tiger import DragonTigerUseCase
+    from cn_stock_mcp.server.schemas import DragonTigerRequest
+
+    provider = SimpleNamespace(
+        get_dragon_tiger_daily=lambda *_: [
+            {"代码": "000001", "名称": "小净卖", "龙虎榜成交额": 100, "龙虎榜净买额": -1e8},
+            {"代码": "000002", "名称": "大净卖", "龙虎榜成交额": 90, "龙虎榜净买额": -3e8},
+            {"代码": "000003", "名称": "小净买", "龙虎榜成交额": 80, "龙虎榜净买额": 1e8},
+            {"代码": "000004", "名称": "大净买", "龙虎榜成交额": 70, "龙虎榜净买额": 3e8},
+            {"代码": "000005", "名称": "不在返回范围", "龙虎榜成交额": 60, "龙虎榜净买额": 8e8},
+        ],
+        get_dragon_tiger_institution=lambda *_: [
+            {"代码": "000001", "名称": "买入第一", "机构买入总额": 9e8, "机构买入净额": 1e8},
+            {"代码": "000002", "名称": "净买入第一", "机构买入总额": 5e8, "机构买入净额": 3e8},
+        ],
+        get_dragon_tiger_broker_rank=lambda **_: [
+            {"营业部名称": "概率缺失"},
+            {"营业部名称": "概率较低", "上榜后1天-上涨概率": 20},
+            {"营业部名称": "概率较高", "上榜后1天-上涨概率": 80},
+        ],
+        get_dragon_tiger_stock_stat=lambda **_: [
+            {"代码": "000001", "名称": "成交额第一", "龙虎榜成交金额": 300, "上榜次数": 1},
+            {"代码": "000002", "名称": "上榜次数第一", "龙虎榜成交金额": 200, "上榜次数": 4},
+        ],
+    )
+    use_case = DragonTigerUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    result = use_case.execute(DragonTigerRequest(
+        include=["daily_detail", "broker_rank", "stock_stat"],
+        trade_date="2026-12-01", sort_by="turnover_amount", top_n=4,
+    ))
+    assert [row["name"] for row in result["daily_detail"]] == ["小净卖", "大净卖", "小净买", "大净买"]
+    summary = result["summary"]
+    assert summary.startswith("所返回记录中：")
+    assert "净卖出最高大净卖" in summary
+    assert "净买入最高大净买" in summary
+    assert "不在返回范围" not in summary
+    assert "上榜后1天历史上涨比例最高营业部概率较高" in summary
+    assert "最频繁上榜上榜次数第一" in summary
+
+    result = use_case.execute(DragonTigerRequest(
+        include=["institution"], trade_date="2026-12-01", sort_by="buy_amount",
+    ))
+    assert result["institution"][0]["name"] == "买入第一"
+    assert "机构净买入净买入第一" in result["summary"]
