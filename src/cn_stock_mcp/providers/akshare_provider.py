@@ -956,14 +956,18 @@ class AKShareProvider:
         return normalize_symbol(symbol).split(".", 1)[0]
 
     def get_financial_abstract(self, symbol: str) -> tuple[list[dict], FinancialSnapshot, list[FinancialHistoryPoint]]:
-        """Fetch abstract financial metrics (core indicators) via stock_financial_abstract_new_ths.
+        """Fetch THS abstract financial metrics on the legacy or renamed AKShare API.
 
         Returns (raw_rows, snapshot, history).
         """
         lib = self._require_ak()
         code = self._resolve_symbol_code(symbol)
         try:
-            df = self._call_ak_quietly(lib.stock_financial_abstract_new_ths, symbol=code)
+            legacy = getattr(lib, "stock_financial_abstract_new_ths", None)
+            if callable(legacy):
+                df = self._call_ak_quietly(legacy, symbol=code)
+            else:
+                df = self._call_ak_quietly(lib.stock_financial_key_indicator_ths, symbol=code, indicator="按报告期")
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare financial abstract failed for {symbol}: {exc}", retryable=True) from exc
 
@@ -980,21 +984,26 @@ class AKShareProvider:
         lib = self._require_ak()
         code = self._resolve_symbol_code(symbol)
 
-        fn_map = {
-            "income": lib.stock_financial_benefit_ths,
-            "balance": lib.stock_financial_debt_new_ths,
-            "cashflow": lib.stock_financial_cash_new_ths,
-        }
-        fn = fn_map.get(statement)
-        if not fn:
+        endpoints = {
+            "income": ("stock_financial_benefit_ths", "stock_profit_sheet_ths"),
+            "balance": ("stock_financial_debt_new_ths", "stock_balance_sheet_ths"),
+            "cashflow": ("stock_financial_cash_new_ths", "stock_cash_flow_sheet_ths"),
+        }.get(statement)
+        if endpoints is None:
             raise ProviderError("INVALID_ARGUMENT", f"Unsupported statement type: {statement}", retryable=False)
 
         try:
-            df = self._call_ak_quietly(fn, symbol=code)
+            legacy = getattr(lib, endpoints[0], None)
+            use_legacy = callable(legacy)
+            if use_legacy:
+                df = self._call_ak_quietly(legacy, symbol=code)
+            else:
+                modern = getattr(lib, endpoints[1])
+                df = self._call_ak_quietly(modern, symbol=code, indicator="按报告期")
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare financial detail ({statement}) failed for {symbol}: {exc}", retryable=True) from exc
 
-        if statement == "income":
+        if statement == "income" and use_legacy:
             # benefit_ths is wide format; convert to long format
             rows = df.to_dict(orient="records")
             items: list[FinancialDetailItem] = []
@@ -1014,7 +1023,7 @@ class AKShareProvider:
                     ))
             return items
         else:
-            # debt_new_ths / cash_new_ths are already long format
+            # Legacy balance/cash-flow and all renamed endpoints emit long rows.
             rows = df.to_dict(orient="records")
             return [adapt_akshare_financial_detail_row(row) for row in rows]
 

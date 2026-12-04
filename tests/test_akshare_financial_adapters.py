@@ -279,3 +279,61 @@ def test_stock_financial_request_dedup_include():
 
     req = StockFinancialRequest(symbol="000001.SZ", include=["snapshot", "snapshot", "history"])
     assert req.include == ["snapshot", "history"]
+
+
+def test_financial_tool_accepts_modern_akshare_statement_contract(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import StockFinancialRequest
+
+    calls = []
+
+    def endpoint(name, rows):
+        def fetch(*, symbol, indicator):
+            calls.append((name, symbol, indicator))
+            return SimpleNamespace(to_dict=lambda *, orient: rows)
+        return fetch
+
+    rows = _make_abstract_rows()
+    endpoints = SimpleNamespace(
+        stock_financial_key_indicator_ths=endpoint("abstract", rows),
+        stock_profit_sheet_ths=endpoint("income", rows),
+        stock_balance_sheet_ths=endpoint("balance", rows),
+        stock_cash_flow_sheet_ths=endpoint("cashflow", rows),
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: endpoints)
+    usecase = StockFinancialUseCase()
+    for statement in ("income", "balance", "cashflow"):
+        data = usecase.execute(StockFinancialRequest(
+            symbol="600519.SH", statement=statement, include=["snapshot", "history", "details"],
+        ))
+        assert data["snapshot"]["operating_revenue"] == rows[0]["value"]
+        assert data["history"][0]["report_date"] == rows[0]["report_date"]
+        assert data["detail_statement"] == statement
+        assert data["details"][0]["metric_name"] == rows[0]["metric_name"]
+        assert data["details"][0]["value"] == rows[0]["value"]
+        assert calls[-2:] == [("abstract", "600519", "按报告期"), (statement, "600519", "按报告期")]
+
+
+def test_financial_detail_legacy_income_does_not_require_unrelated_statements(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    def benefit(*, symbol):
+        assert symbol == "600519"
+        return SimpleNamespace(to_dict=lambda *, orient: [
+            {"报告期": "2026-03-31", "报表核心指标": "一季报", "营业收入": 4},
+        ])
+
+    endpoints = SimpleNamespace(stock_financial_benefit_ths=benefit)
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: endpoints)
+    provider = AKShareProvider()
+    detail, = provider.get_financial_detail("600519.SH", "income")
+    assert (detail.report_date, detail.metric_name, detail.value) == ("2026-03-31", "营业收入", 4)
+    with pytest.raises(ProviderError) as missing:
+        provider.get_financial_detail("600519.SH", "cashflow")
+    assert missing.value.code == "PROVIDER_UNAVAILABLE"
