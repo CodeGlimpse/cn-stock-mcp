@@ -4,6 +4,8 @@ from cn_stock_mcp.app.models.fund_flow import FundFlowResult
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.config import get_settings
+from cn_stock_mcp.infra.time_utils import normalize_symbol
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_fund_flow_adapters import (
     adapt_industry_fund_flow_row,
     adapt_market_fund_flow_row,
@@ -27,6 +29,11 @@ class FundFlowUseCase:
         period = getattr(request, "period", "即时")
         symbol = getattr(request, "symbol", "")
         top_n = request.top_n
+
+        if "stock" in include:
+            if not symbol:
+                raise ValueError("symbol is required when include contains 'stock'")
+            code, market_code = self._stock_identity(symbol)
 
         provider = self.router.get_provider("akshare")
 
@@ -56,11 +63,7 @@ class FundFlowUseCase:
                 industry = industry[:top_n]
 
         if "stock" in include:
-            if not symbol:
-                raise ValueError("symbol is required when include contains 'stock'")
-            code = symbol.split(".")[0] if "." in symbol else symbol
-            market_code = self._infer_market(code)
-            cache_key = f"fundflow:stock:{code}"
+            cache_key = f"fundflow:stock:{market_code}:{code}"
             raw_rows = self.cache.get(cache_key)
             if raw_rows is None:
                 raw_rows = provider.get_stock_fund_flow(stock=code, market=market_code)
@@ -102,7 +105,17 @@ class FundFlowUseCase:
         return sorted(items, key=_get_val, reverse=descending)
 
     @staticmethod
-    def _infer_market(code: str) -> str:
-        if code.startswith(("6", "9")):
-            return "sh"
-        return "sz"
+    def _stock_identity(symbol: str) -> tuple[str, str]:
+        code, _, market = normalize_symbol(symbol).partition(".")
+        # Preserve supported bare B-share code families.
+        if not market and "." not in symbol:
+            if code.startswith("900"):
+                market = "SH"
+            elif code.startswith("200"):
+                market = "SZ"
+        if len(code) != 6 or not (code.isascii() and code.isdigit()) or market not in {"SH", "SZ", "BJ"}:
+            raise ProviderError(
+                "INVALID_ARGUMENT",
+                "Stock fund flow requires a six-digit stock code for SH, SZ, or BJ",
+            )
+        return code, market.lower()

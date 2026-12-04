@@ -214,7 +214,7 @@ class FundFlowRequest(BaseModel):
         default=["market", "industry"]
     )
     period: Literal["即时", "3日", "5日", "10日"] = "即时"
-    symbol: str | None = Field(default=None, description="Stock code required when include='stock', e.g. 600519")
+    symbol: str | None = Field(default=None, description="Stock code for SH, SZ, or BJ when include='stock'; accepts bare, prefix, or suffix forms (e.g. 600519.SH)")
     sort_by: Literal["net_inflow", "inflow", "change_pct"] = "net_inflow"
     descending: bool = True
     top_n: int | None = Field(default=None, ge=1, le=200)

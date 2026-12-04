@@ -123,3 +123,38 @@ def test_fund_flow_summary():
         result = uc.execute(req)
     assert "全市场" in result["summary"]
     assert "净流入" in result["summary"] or "净流出" in result["summary"]
+
+
+def test_fund_flow_respects_qualified_market_and_cache_aliases():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    use_case = FundFlowUseCase()
+    use_case.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_stock_fund_flow.side_effect = lambda *, stock, market: [
+        {"日期": "2026-05-13", "主力净流入-净额": {"sh": 10, "sz": 20, "bj": 30}[market]},
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        for symbol, value in [
+            ("000001.SH", 10), ("000001.SZ", 20), ("SZ000001", 20),
+            ("920001.BJ", 30), ("bj920001", 30), ("920001", 30),
+        ]:
+            result = use_case.execute(FundFlowRequest(include=["stock"], symbol=symbol))
+            assert result["stock"][0]["main_net_inflow"] == value
+    assert [call.kwargs for call in provider.get_stock_fund_flow.call_args_list] == [
+        {"stock": "000001", "market": "sh"},
+        {"stock": "000001", "market": "sz"},
+        {"stock": "920001", "market": "bj"},
+    ]
+
+
+def test_fund_flow_rejects_unknown_exchange_without_provider_call():
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    use_case = FundFlowUseCase()
+    provider = MagicMock()
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        with pytest.raises(ProviderError, match="SH, SZ, or BJ") as exc:
+            use_case.execute(FundFlowRequest(include=["stock"], symbol="777001.XY"))
+    assert exc.value.code == "INVALID_ARGUMENT"
+    provider.get_stock_fund_flow.assert_not_called()
