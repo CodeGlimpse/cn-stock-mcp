@@ -182,8 +182,9 @@ class StockReviewUseCase:
             adjust=request.adjust,
         )
 
+        daily = self._bars_in_date_range(daily, effective_start, effective_end)
         if not daily:
-            raise ProviderError("PROVIDER_UNAVAILABLE", f"No daily history returned for {resolved.symbol}", retryable=True)
+            raise ProviderError("PROVIDER_UNAVAILABLE", f"No daily history for {resolved.symbol} in {effective_start} through {effective_end}", retryable=True)
 
         weekly = self._tail(self._aggregate_bars(daily, "1w"), self.RANGE_WEEKLY_LIMIT)
         monthly = self._tail(self._aggregate_bars(daily, "1M"), self.RANGE_MONTHLY_LIMIT)
@@ -268,6 +269,15 @@ class StockReviewUseCase:
                 },
             },
         }
+
+    @staticmethod
+    def _bars_in_date_range(bars, start_date: str, end_date: str):
+        # Upstream responses are not necessarily ordered or clipped to the
+        # requested window (in particular the alternative history provider).
+        return sorted(
+            (bar for bar in bars if start_date <= str(bar.time)[:10] <= end_date),
+            key=lambda bar: str(bar.time),
+        )
 
     def _cache_key(self, prefix: str, *parts) -> str:
         return "::".join([prefix, *["" if part is None else str(part) for part in parts]])
@@ -538,6 +548,7 @@ class StockReviewUseCase:
 
         try:
             bars, meta = self._fetch_index_history(benchmark_ref["symbol"], start_date=start_date, end_date=end_date)
+            bars = self._bars_in_date_range(bars, start_date, end_date)
             bench_return = self._window_return(bars, len(bars))
             result = {
                 "symbol": benchmark_ref["symbol"],

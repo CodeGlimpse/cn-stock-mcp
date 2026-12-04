@@ -246,3 +246,36 @@ def test_stock_review_refuses_uncovered_day_and_range_bounds(monkeypatch):
         assert uc._get_trading_calendar(date="2026-05-04", recent_limit=20 if "trade_date" in date_args else 5)[
             "is_trading_day"
         ] is True
+
+
+def test_range_review_clips_and_sorts_stock_and_benchmark_rows(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    uc = StockReviewUseCase()
+    uc.resolver = _Resolver()
+    monkeypatch.setattr(uc, "_get_trading_calendar", lambda **kwargs: {"is_trading_day": True})
+    monkeypatch.setattr(uc.benchmark_cache, "get", lambda key: None)
+    monkeypatch.setattr(uc.benchmark_cache, "set", lambda key, value: None)
+
+    def rows(begin, end):
+        return [
+            _Bar("2026-05-01", 999, 999, 999, 999, end),
+            _Bar("2026-04-30", end, end, end, end, begin),
+            _Bar("2026-04-28", 1, 1, 1, 1, 1),
+            _Bar("2026-04-29", begin, begin, begin, begin, begin),
+        ]
+
+    monkeypatch.setattr(uc, "_fetch_history", lambda *a, **k: (rows(10, 12), {"final_provider": "zhitu"}))
+    monkeypatch.setattr(uc, "_fetch_index_history", lambda *a, **k: (rows(100, 105), {"final_provider": "zhitu"}))
+    request = StockReviewRequest(symbol="600519.SH", start_date="2026-04-29", end_date="2026-04-30")
+    result = uc.execute(request)
+
+    assert [bar.time for bar in result["windows"]["daily"]] == ["2026-04-29", "2026-04-30"]
+    assert result["latest_bar"].time == "2026-04-30"
+    assert result["stats"]["high"] == 12
+    assert result["stats"]["return_pct"] == pytest.approx(20)
+    assert result["benchmark"]["latest_bar"].time == "2026-04-30"
+    assert result["benchmark"]["return_pct"] == pytest.approx(5)
+    assert result["stats"]["relative_strength_pct"] == pytest.approx(15)
