@@ -31,9 +31,12 @@ class MarginTradingUseCase:
         provider = self.router.get_provider("akshare")
 
         # Normalize date for AKShare APIs (need YYYYMMDD format)
-        raw_date = trade_date.replace("-", "") if trade_date else dt_date.today().strftime("%Y%m%d")
-        raw_start = start_date.replace("-", "") if start_date else raw_date
-        raw_end = end_date.replace("-", "") if end_date else raw_date
+        # A supported range either drives SSE summary or represents a single
+        # historical session for all requested sections. Never substitute today.
+        point_date = trade_date or start_date
+        raw_date = (dt_date.fromisoformat(point_date) if point_date else dt_date.today()).strftime("%Y%m%d")
+        raw_start = dt_date.fromisoformat(start_date).strftime("%Y%m%d") if start_date else raw_date
+        raw_end = dt_date.fromisoformat(end_date).strftime("%Y%m%d") if end_date else raw_date
 
         summary = []
         detail = []

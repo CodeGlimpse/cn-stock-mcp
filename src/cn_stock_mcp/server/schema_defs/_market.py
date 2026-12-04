@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -125,9 +126,9 @@ class NorthboundRequest(BaseModel):
 
 class MarginTradingRequest(BaseModel):
     include: list[Literal["summary", "detail"]] = Field(default=["summary", "detail"])
-    trade_date: str | None = None
-    start_date: str | None = None
-    end_date: str | None = None
+    trade_date: str | None = Field(default=None, description="Single session for any section or exchange")
+    start_date: str | None = Field(default=None, description="Range start; multi-day ranges only support exchange=SSE with summary")
+    end_date: str | None = Field(default=None, description="Range end; multi-day ranges only support exchange=SSE with summary")
     exchange: Literal["SSE", "SZSE", "both"] = Field(default="both", description="交易所选择")
     sort_by: Literal["financing_buy", "financing_balance", "securities_sell", "securities_volume"] = "financing_buy"
     descending: bool = True
@@ -142,6 +143,12 @@ class MarginTradingRequest(BaseModel):
         if not self.include:
             raise ValueError("include must contain at least one of: summary, detail")
         self.include = dedupe_include(self.include)  # type: ignore[assignment]
+        if (
+            self.start_date and self.end_date
+            and date.fromisoformat(self.start_date) != date.fromisoformat(self.end_date)
+            and (self.exchange != "SSE" or self.include != ["summary"])
+        ):
+            raise ValueError("A multi-day range is only supported for SSE summary; use trade_date for detail or SZSE")
         return self
 
 

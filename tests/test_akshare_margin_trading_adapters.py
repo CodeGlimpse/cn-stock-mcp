@@ -226,3 +226,32 @@ class TestMarginTradingUseCasePartialFailure:
         result = uc.execute(req)
         assert result["partial_failure"] is True
         assert any(e["section"] == "detail" for e in result["errors"])
+
+
+def test_margin_same_date_range_uses_requested_day_in_every_section(monkeypatch):
+    from unittest.mock import MagicMock
+    from cn_stock_mcp.app.usecases.margin_trading import MarginTradingUseCase
+    from cn_stock_mcp.server.schemas import MarginTradingRequest
+
+    provider = MagicMock()
+    use_case = MarginTradingUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    result = use_case.execute(MarginTradingRequest(start_date="2020-04-09", end_date="20200409"))
+    assert not result["partial_failure"]
+    provider.get_margin_sse_summary.assert_called_once_with(start_date="20200409", end_date="20200409")
+    provider.get_margin_sse_detail.assert_called_once_with(date="20200409")
+    provider.get_margin_szse_summary.assert_called_once_with(date="20200409")
+    provider.get_margin_szse_detail.assert_called_once_with(date="20200409")
+
+
+def test_margin_multiday_range_requires_sse_summary_only():
+    import pytest
+    from pydantic import ValidationError
+    from cn_stock_mcp.server.schemas import MarginTradingRequest
+
+    bounds = {"start_date": "2020-04-09", "end_date": "2020-04-10"}
+    req = MarginTradingRequest(**bounds, exchange="SSE", include=["summary"])
+    assert req.start_date == "2020-04-09" and req.end_date == "2020-04-10"
+    for exchange, include in [("both", ["summary", "detail"]), ("SSE", ["detail"]), ("SZSE", ["summary"])]:
+        with pytest.raises(ValidationError, match="only supported for SSE summary"):
+            MarginTradingRequest(**bounds, exchange=exchange, include=include)
