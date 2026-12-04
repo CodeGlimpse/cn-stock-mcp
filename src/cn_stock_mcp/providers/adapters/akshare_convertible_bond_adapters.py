@@ -83,10 +83,28 @@ def adapt_cb_spot_row(row: dict) -> CBSpotItem:
     )
 
 
+_REDEEM_STATUS_CATEGORY = {
+    "已公告强赎": "called",
+    "公告要强赎": "called",
+    "已满足强赎条件": "near_call",
+    "接近强赎": "near_call",
+    "公告不强赎": "safe",
+    "远离强赎": "safe",
+}
+
+
+def redeem_status_category(status: str | None) -> str | None:
+    return _REDEEM_STATUS_CATEGORY.get(status or "")
+
+
 def adapt_cb_redeem_row(row: dict) -> CBRedeemItem:
     """Adapt a row from ak.bond_cb_redeem_jsl()."""
     code = str(row.get("代码", ""))
     stock_code = str(row.get("正股代码", ""))
+    raw_status = row.get("强赎状态")
+    status = "" if raw_status is None else str(raw_status).strip()
+    if status.lower() in {"", "nan", "nat", "<na>"}:
+        status = None
     return CBRedeemItem(
         symbol=_format_cb_symbol(code),
         name=str(row.get("名称", "")),
@@ -105,7 +123,7 @@ def adapt_cb_redeem_row(row: dict) -> CBRedeemItem:
         call_price=_to_float(row.get("强赎价")),
         call_day_count=str(row.get("强赎天计数", "")) or None,
         call_clause=str(row.get("强赎条款", "")) or None,
-        call_status=str(row.get("强赎状态", "")) or None,
+        call_status=status,
     )
 
 
@@ -138,13 +156,13 @@ def build_cb_summary_text(
             parts.append(f"负溢价{len(neg_premium)}只")
 
     if redeem:
-        called = [r for r in redeem if r.call_status and "已公告" in r.call_status]
-        near_call = [r for r in redeem if r.call_status and "接近" in r.call_status]
+        called = [r for r in redeem if redeem_status_category(r.call_status) == "called"]
+        near_call = [r for r in redeem if redeem_status_category(r.call_status) == "near_call"]
         parts.append(f"强赎监控{len(redeem)}只")
         if called:
             parts.append(f"已公告强赎{len(called)}只")
         if near_call:
-            parts.append(f"接近强赎{len(near_call)}只")
+            parts.append(f"接近或满足强赎条件{len(near_call)}只")
 
     if index:
         latest = index[-1]

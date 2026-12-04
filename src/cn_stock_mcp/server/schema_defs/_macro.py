@@ -82,7 +82,7 @@ class ConvertibleBondRequest(BaseModel):
     max_double_low: float | None = Field(default=None, description="双低上限")
     max_conv_premium: float | None = Field(default=None, description="溢价率上限筛选")
     min_ytm: float | None = Field(default=None, description="到期收益率下限筛选")
-    call_status_filter: Literal["all", "called", "near_call", "safe"] | None = Field(default=None, description="强赎状态筛选")
+    call_status_filter: Literal["all", "called", "near_call", "safe"] | None = Field(default=None, description="强赎状态筛选；safe 仅匹配明确不强赎或远离强赎的状态，不含未知或缺失状态，也不代表投资安全")
     history_n: int = Field(default=60, ge=1, le=500)
     provider: Literal["akshare"] | None = "akshare"
 

@@ -7,6 +7,7 @@ from cn_stock_mcp.providers.adapters.akshare_convertible_bond_adapters import (
     adapt_cb_redeem_row,
     adapt_cb_spot_row,
     build_cb_summary_text,
+    redeem_status_category,
 )
 
 
@@ -55,13 +56,8 @@ class ConvertibleBondUseCase:
             rows = provider.get_cb_redeem()
             redeem = [adapt_cb_redeem_row(r) for r in rows]
 
-            # Filter by call status
-            if call_status_filter == "called":
-                redeem = [r for r in redeem if r.call_status and "已公告" in r.call_status]
-            elif call_status_filter == "near_call":
-                redeem = [r for r in redeem if r.call_status and "接近" in r.call_status]
-            elif call_status_filter == "safe":
-                redeem = [r for r in redeem if not r.call_status or ("已公告" not in r.call_status and "接近" not in r.call_status)]
+            if call_status_filter not in (None, "all"):
+                redeem = [r for r in redeem if redeem_status_category(r.call_status) == call_status_filter]
 
             if top_n:
                 redeem = redeem[:top_n]

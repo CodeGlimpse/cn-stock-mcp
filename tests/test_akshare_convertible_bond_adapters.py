@@ -184,3 +184,25 @@ class TestBuildCBSummaryText:
     def test_empty(self):
         text = build_cb_summary_text([], [], [])
         assert "暂无" in text
+
+
+@pytest.mark.parametrize(("category", "indices"), [
+    ("called", [0, 1]),
+    ("near_call", [2, 4]),
+    ("safe", [3, 5]),
+    ("all", list(range(9))),
+])
+def test_redeem_filters_follow_source_status_not_missing_evidence(monkeypatch, category, indices):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.convertible_bond import ConvertibleBondUseCase
+    from cn_stock_mcp.server.schemas import ConvertibleBondRequest
+
+    statuses = ["已公告强赎", "公告要强赎", "已满足强赎条件", "公告不强赎",
+                "接近强赎", "远离强赎", "", None, float("nan")]
+    rows = [{"代码": f"11000{i}", "名称": "模拟", "强赎状态": status} for i, status in enumerate(statuses)]
+    uc = ConvertibleBondUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: SimpleNamespace(get_cb_redeem=lambda: rows))
+    data = uc.execute(ConvertibleBondRequest(include=["redeem"], call_status_filter=category))
+    assert [row["symbol"] for row in data["redeem"]] == [f"11000{i}.SH" for i in indices]
+    if category == "all":
+        assert [row["call_status"] for row in data["redeem"][-3:]] == [None, None, None]
