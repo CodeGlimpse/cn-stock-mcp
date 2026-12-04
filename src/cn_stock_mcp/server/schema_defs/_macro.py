@@ -224,9 +224,9 @@ class SecRevealRequest(BaseModel):
         default=["institution_detail", "institution_trace"]
     )
     symbol: str | None = Field(default=None, description="Stock code required for stock_seat_detail, e.g. 300965")
-    trade_date: str | None = Field(default=None, description="YYYYMMDD, used for stock_seat_detail")
-    start_date: str | None = Field(default=None, description="YYYYMMDD, used for active_broker")
-    end_date: str | None = Field(default=None, description="YYYYMMDD, used for active_broker")
+    trade_date: str | None = Field(default=None, description="YYYYMMDD or YYYY-MM-DD, used for stock_seat_detail")
+    start_date: str | None = Field(default=None, description="YYYYMMDD or YYYY-MM-DD, used for active_broker")
+    end_date: str | None = Field(default=None, description="YYYYMMDD or YYYY-MM-DD, used for active_broker")
     period: Literal["5", "10", "30", "60"] = "5"
     sort_by: Literal["net_amount", "buy_amount", "sell_amount", "inst_net_amount", "inst_buy_amount", "total_buy_amount"] = "net_amount"
     descending: bool = True
@@ -235,6 +235,20 @@ class SecRevealRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
+        for name in ("trade_date", "start_date", "end_date"):
+            raw = getattr(self, name)
+            if raw is None:
+                continue
+            try:
+                iso = date.fromisoformat(raw).isoformat()
+            except ValueError:
+                raise ValueError(f"{name} must be YYYYMMDD or YYYY-MM-DD") from None
+            compact = iso.replace("-", "")
+            if raw not in (iso, compact):
+                raise ValueError(f"{name} must be YYYYMMDD or YYYY-MM-DD")
+            setattr(self, name, compact)
+        range_start = self.start_date or self.trade_date
+        validate_date_order(range_start, self.end_date)
         if "stock_seat_detail" in self.include and not self.symbol:
             raise ValueError("symbol is required when include contains 'stock_seat_detail'")
         self.include = dedupe_include(self.include)  # type: ignore[assignment]

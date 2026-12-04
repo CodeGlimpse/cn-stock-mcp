@@ -108,3 +108,31 @@ def test_sec_reveal_uses_cache():
         result = uc.execute(req)
     mock_provider.get_lhb_stock_seat_detail.assert_not_called()
     assert result["stock_seat_buy_count"] == 2
+
+
+def test_sec_reveal_iso_dates_are_canonical_before_cache_and_akshare():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    use_case = SecRevealUseCase()
+    use_case.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_lhb_stock_seat_detail.side_effect = [_make_buy_rows(), _make_sell_rows()]
+    provider.get_lhb_active_broker.return_value = _make_active_broker_rows()
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        args = dict(include=["stock_seat_detail", "active_broker"], symbol="300965")
+        first = use_case.execute(SecRevealRequest(**args, trade_date="2026-05-13", start_date="2026-05-12", end_date="2026-05-13"))
+        assert provider.get_lhb_stock_seat_detail.call_args.kwargs["date"] == "20260513"
+        assert provider.get_lhb_active_broker.call_args.kwargs == {"start_date": "20260512", "end_date": "20260513"}
+        assert first == use_case.execute(SecRevealRequest(**args, trade_date="20260513", start_date="20260512", end_date="20260513"))
+    assert provider.get_lhb_stock_seat_detail.call_count == 2
+    assert provider.get_lhb_active_broker.call_count == 1
+
+
+@pytest.mark.parametrize("args", [
+    {"trade_date": "2026-02-29"},
+    {"start_date": "2026-05-13", "end_date": "20260512"},
+    {"trade_date": "2026-W01-1"},
+])
+def test_sec_reveal_rejects_invalid_calendar_dates(args):
+    with pytest.raises(ValueError):
+        SecRevealRequest(**args)
