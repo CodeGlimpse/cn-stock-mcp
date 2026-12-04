@@ -74,11 +74,15 @@ class StockRepurchaseUseCase:
         }
         sort_key = key_map.get(key, "done_amount")
 
+        if sort_key == "start_date":
+            # Unknown dates do not belong at either end of the timeline.
+            dated = [item for item in items if item.start_date is not None]
+            undated = [item for item in items if item.start_date is None]
+            return sorted(dated, key=lambda item: item.start_date, reverse=descending) + undated
+
         def _get_val(item):
             v = getattr(item, sort_key, None)
             if v is None:
-                if sort_key == "start_date":
-                    return "9999-99-99" if descending else "0000-00-00"
                 return float("-inf") if descending else float("inf")
             return v
 

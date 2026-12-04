@@ -23,6 +23,11 @@ def _clean_str(value):
     return s if s and s != "NaN" and s != "NaT" else None
 
 
+def _clean_date(value):
+    text = _clean_str(value)
+    return text if text and text.lower() not in {"nan", "nat", "<na>"} else None
+
+
 def adapt_repurchase_row(row: dict) -> RepurchaseItem:
     raw_code = str(row.get("股票代码", "")).strip()
     symbol = normalize_symbol(raw_code) if raw_code else ""
@@ -37,13 +42,13 @@ def adapt_repurchase_row(row: dict) -> RepurchaseItem:
         plan_ratio_max=_to_float(row.get("占公告前一日总股本比例-上限")),
         plan_amount_min=_to_float(row.get("计划回购金额区间-下限")),
         plan_amount_max=_to_float(row.get("计划回购金额区间-上限")),
-        start_date=_clean_str(row.get("回购起始时间")),
+        start_date=_clean_date(row.get("回购起始时间")),
         progress=_clean_str(row.get("实施进度")),
         done_price_min=_to_float(row.get("已回购股份价格区间-下限")),
         done_price_max=_to_float(row.get("已回购股份价格区间-上限")),
         done_qty=_to_float(row.get("已回购股份数量")),
         done_amount=_to_float(row.get("已回购金额")),
-        latest_announce_date=_clean_str(row.get("最新公告日期")),
+        latest_announce_date=_clean_date(row.get("最新公告日期")),
     )
 
 

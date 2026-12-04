@@ -88,3 +88,25 @@ def test_repurchase_summary():
         result = uc.execute(req)
     assert "回购明细" in result["summary"]
     assert "已回购总额" in result["summary"]
+
+
+def test_repurchase_date_sort_does_not_spend_top_n_on_unknown_dates(monkeypatch):
+    monkeypatch.setattr(StockRepurchaseUseCase, "_shared_cache", None)
+    uc = StockRepurchaseUseCase()
+    mock_provider = MagicMock()
+    mock_provider.get_stock_repurchase.return_value = _make_rows() + [
+        {"股票代码": "600001", "股票简称": "模拟甲", "回购起始时间": None, "最新公告日期": float("nan")},
+        {"股票代码": "600002", "股票简称": "模拟乙", "回购起始时间": float("nan"), "最新公告日期": "NaT"},
+    ]
+    with patch.object(uc.router, "get_provider", return_value=mock_provider):
+        for descending, expected in (
+            (True, ["2026-05-13", "2026-04-24"]),
+            (False, ["2026-02-25", "2026-04-24"]),
+        ):
+            params = {"sort_by": "start_date", "descending": descending}
+            top = uc.execute(StockRepurchaseRequest(**params, top_n=2))
+            assert [item["start_date"] for item in top["items"]] == expected
+            all_rows = uc.execute(StockRepurchaseRequest(**params))
+            assert [item["start_date"] for item in all_rows["items"][-2:]] == [None, None]
+            assert [item["latest_announce_date"] for item in all_rows["items"][-2:]] == [None, None]
+            assert all_rows["total_count"] == 5
