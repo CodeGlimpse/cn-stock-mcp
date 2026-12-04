@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 
 _TIMEOUT_SECONDS = 25
 _TOOL = "stock_quote"
 _VALID = b'{"symbols":["600519.SH"],"max_quote_age_seconds":180}'
+_RETAIL_TOOL_COUNT = 10
 _INVALID = b'{"symbols":["600519.SH"],"max_quote_age_seconds":0}'
 
 
-def _run(command: str, args: list[str], stdin: bytes) -> tuple[int | None, Any, str | None]:
+def _run(
+    command: str, args: list[str], stdin: bytes, *,
+    cwd: Path | None, env: dict[str, str] | None,
+) -> tuple[int | None, Any, str | None]:
     try:
         result = subprocess.run(
             [command, *args],
@@ -22,6 +30,8 @@ def _run(command: str, args: list[str], stdin: bytes) -> tuple[int | None, Any, 
             capture_output=True,
             timeout=_TIMEOUT_SECONDS,
             check=False,
+            cwd=cwd,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return None, None, "TIMEOUT"
@@ -38,6 +48,7 @@ def _run(command: str, args: list[str], stdin: bytes) -> tuple[int | None, Any, 
 
 def verify_offline_setup(
     command: str, *, expected_tools: int | None = None, expected_version: str | None = None,
+    cwd: Path | None = None, env: dict[str, str] | None = None, stdio_only: bool = False,
 ) -> dict[str, Any]:
     """Return a bounded, machine-readable acceptance record; do not echo process output."""
     validate_args = ["--validate-tool", _TOOL, "--payload-file", "-"]
@@ -51,11 +62,11 @@ def verify_offline_setup(
         "status": "PASS",
         "checks": [],
     }
-    for name, args, stdin in steps:
+    for name, args, stdin in (steps[:1] if stdio_only else steps):
         if report["status"] != "PASS":
             report["checks"].append({"name": name, "status": "NOT_RUN"})
             continue
-        returncode, data, error = _run(command, args, stdin)
+        returncode, data, error = _run(command, args, stdin, cwd=cwd, env=env)
         check: dict[str, Any] = {"name": name, "status": "PASS"}
         if error is None:
             if name == "mcp_stdio":
@@ -98,15 +109,70 @@ def verify_offline_setup(
     return report
 
 
+def verify_bom_config(command: str, *, expected_tools: int, expected_version: str | None) -> dict[str, Any]:
+    """Prove both profiles are read from a disposable UTF-8 BOM file, not user settings."""
+    executable = shutil.which(command)
+    if executable is None:
+        return {"schema": "cn-stock-mcp-offline-setup-v1", "status": "FAIL", "mode": "synthetic_bom_config",
+                "checks": [{"name": "mcp_stdio", "status": "FAIL", "error_code": "COMMAND_UNAVAILABLE"}]}
+    absolute = os.path.abspath(executable)
+    try:
+        with tempfile.TemporaryDirectory(prefix="cn-stock-mcp offline ") as directory:
+            root = Path(directory).resolve()
+            config = root / "synthetic config.json"
+            # Keep only OS variables needed by local processes (notably Windows SystemRoot).
+            allowed = {"systemroot", "windir", "systemdrive", "comspec", "pathext", "path"}
+            env = {key: value for key, value in os.environ.items() if key.lower() in allowed}
+            env.update({
+                "CN_STOCK_MCP_CONFIG": str(config),
+                "HOME": str(root),
+                "USERPROFILE": str(root),
+                "APPDATA": str(root),
+                "LOCALAPPDATA": str(root),
+                "XDG_CONFIG_HOME": str(root),
+                "TMP": str(root), "TEMP": str(root), "TMPDIR": str(root),
+                "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONNOUSERSITE": "1",
+            })
+            def write_fixture(profile: str) -> None:
+                data = {"tool_profile": profile, "zhitu": {"tokens": {}}}
+                config.write_text("# 合成测试配置\n" + json.dumps(data), encoding="utf-8-sig")
+
+            # A missing file defaults to full, while a parse error falls back to retail.
+            # Exercise both values so neither ignoring the file nor misreading the BOM passes.
+            write_fixture("retail_v1_preview")
+            retail = verify_offline_setup(absolute, expected_tools=_RETAIL_TOOL_COUNT,
+                                          expected_version=expected_version, cwd=root, env=env, stdio_only=True)
+            retail["checks"][0]["name"] = "bom_retail_mcp_stdio"
+            if retail["status"] == "PASS":
+                write_fixture("full")
+                report = verify_offline_setup(absolute, expected_tools=expected_tools, expected_version=expected_version,
+                                              cwd=root, env=env)
+                report["checks"][:0] = retail["checks"]
+            else:
+                report = retail
+    except OSError:
+        report = {"schema": "cn-stock-mcp-offline-setup-v1", "status": "FAIL",
+                  "checks": [{"name": "bom_fixture", "status": "FAIL", "error_code": "FIXTURE_UNAVAILABLE"}]}
+    report["mode"] = "synthetic_bom_config"
+    return report
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--command", required=True, help="Path to an existing cn-stock-mcp executable")
     parser.add_argument("--expected-tools", type=int)
     parser.add_argument("--expected-version")
+    parser.add_argument("--synthetic-bom-config", action="store_true",
+                        help="Use a disposable UTF-8 BOM config selecting the full profile, not user settings")
     args = parser.parse_args(argv)
     if args.expected_tools is not None and args.expected_tools < 1:
         parser.error("--expected-tools must be positive")
-    report = verify_offline_setup(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version)
+    if args.synthetic_bom_config:
+        if args.expected_tools is None or args.expected_tools <= _RETAIL_TOOL_COUNT:
+            parser.error("--synthetic-bom-config requires --expected-tools for the full profile (>10)")
+        report = verify_bom_config(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version)
+    else:
+        report = verify_offline_setup(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] != "PASS":
         raise SystemExit(1)

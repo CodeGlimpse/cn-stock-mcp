@@ -87,3 +87,54 @@ def test_setup_will_not_pass_if_invalid_fixture_is_wrongly_accepted(monkeypatch)
     report = setup.verify_offline_setup("cn-stock-mcp")
     assert report["status"] == "FAIL"
     assert report["checks"][-1]["error_code"] == "INVALID_INPUT_NOT_REJECTED"
+
+
+@pytest.mark.parametrize("actual_counts,expected_status", [
+    ((10, 53), "PASS"),
+    ((10, 10), "FAIL"),  # parse error: safe retail fallback
+    ((53, 53), "FAIL"),  # ignored file: implicit full profile
+])
+def test_synthetic_bom_config_isolated_and_requires_both_profiles(monkeypatch, actual_counts, expected_status):
+    from pathlib import Path
+
+    for key in ("CN_STOCK_MCP_CONFIG", "zhitu_token_config_path", "TOOL_PROFILE", "ZHITU_TOKEN", "PYTHONPATH"):
+        monkeypatch.setenv(key, "existing-private-setting")
+    monkeypatch.setattr(setup.shutil, "which", lambda _command: "local install/cn-stock-mcp")
+    directories = []
+
+    def run(args, **kwargs):
+        env = kwargs["env"]
+        cwd = kwargs["cwd"]
+        directories.append(cwd)
+        assert Path(args[0]).is_absolute()
+        assert not (cwd / ".env").exists()
+        config = Path(env["CN_STOCK_MCP_CONFIG"])
+        assert config.parent == cwd
+        assert config.read_bytes().startswith(b"\xef\xbb\xbf")
+        profile = json.loads(config.read_text(encoding="utf-8-sig").splitlines()[1])["tool_profile"]
+        assert profile == ("retail_v1_preview" if len(directories) == 1 else "full")
+        assert "existing-private-setting" not in env.values()
+        if args[1] == "--doctor-stdio":
+            return _reply(args, 0, _doctor(count=actual_counts[len(directories) - 1]))
+        if json.loads(kwargs["input"])["max_quote_age_seconds"] == 180:
+            return _reply(args, 0, {"valid": True, "tool": "stock_quote"})
+        return _reply(args, 2, {"valid": False, "tool": "stock_quote", "error": {
+            "error_code": "INVALID_ARGUMENT", "details": [{"loc": ["max_quote_age_seconds"]}],
+        }})
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    report = setup.verify_bom_config("cn-stock-mcp", expected_tools=53, expected_version="0.2.3")
+    assert report["mode"] == "synthetic_bom_config"
+    assert report["status"] == expected_status
+    assert len(directories) == (4 if expected_status == "PASS" else (2 if actual_counts[0] == 10 else 1))
+    assert all(not directory.exists() for directory in directories)
+    if expected_status == "FAIL":
+        failing_check = next(check for check in report["checks"] if check["status"] == "FAIL")
+        assert failing_check["error_code"] == "TOOL_COUNT_MISMATCH"
+
+
+def test_synthetic_bom_rejects_retail_count_as_non_evidence(capsys):
+    with pytest.raises(SystemExit) as exc:
+        setup.main(["--command", "unused", "--synthetic-bom-config", "--expected-tools", "10"])
+    assert exc.value.code == 2
+    assert "full profile" in capsys.readouterr().err
