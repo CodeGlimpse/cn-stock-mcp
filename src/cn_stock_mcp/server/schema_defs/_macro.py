@@ -98,7 +98,7 @@ class DerivativesDataRequest(BaseModel):
     include: list[Literal["futures_spot", "futures_hist", "option_list", "qvix"]] = Field(
         default=["futures_spot", "qvix"]
     )
-    futures_symbol: str = Field(default="RB0", description="期货合约代码，如 RB0=螺纹钢主力, I0=铁矿石主力, AU0=黄金主力")
+    futures_symbol: str = Field(default="RB0", description="仅用于 futures_hist 的期货合约代码，如 RB0、I0、AU0；futures_spot 当前仅取新浪 PTA 品种")
     option_exchange: Literal["SSE", "SZSE", "both"] = Field(default="both", description="期权交易所选择")
     qvix_underlying: Literal["50etf", "300etf", "500etf", "100etf", "50index", "300index", "1000index", "kcb", "cyb"] = Field(default="50etf")
     history_n: int = Field(default=60, ge=1, le=500)

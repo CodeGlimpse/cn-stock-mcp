@@ -179,3 +179,24 @@ class TestBuildDerivativesSummaryText:
     def test_empty(self):
         text = build_derivatives_summary_text([], [], [], [])
         assert "暂无" in text
+
+
+@pytest.mark.parametrize("endpoint_name", ["futures_zh_realtime_sina", "futures_zh_realtime"])
+def test_derivatives_tool_supports_same_sina_pta_spot_on_both_akshare_versions(monkeypatch, endpoint_name):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.derivatives_data import DerivativesDataUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import DerivativesDataRequest
+
+    seen = []
+
+    def fetch(symbol="PTA"):
+        seen.append(symbol)
+        return SimpleNamespace(to_dict=lambda *, orient: [{"symbol": "TA0", "trade": 5000, "position": 12}])
+
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: SimpleNamespace(**{endpoint_name: fetch}))
+    result = DerivativesDataUseCase().execute(DerivativesDataRequest(include=["futures_spot"]))
+    assert seen == ["PTA"]
+    assert result["futures_spot_count"] == 1
+    row, = result["futures_spot"]
+    assert (row["symbol"], row["price"], row["position"]) == ("TA0", 5000, 12)

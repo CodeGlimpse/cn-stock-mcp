@@ -1227,10 +1227,11 @@ class AKShareProvider:
     # ── Derivatives (期货/期权) ───────────────────────────
 
     def get_futures_spot(self) -> list[dict]:
-        """Fetch futures real-time quotes from ak.futures_zh_realtime()."""
+        """Fetch the existing PTA spot series from Sina on old and new AKShare."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.futures_zh_realtime)
+            endpoint = self._renamed_market_data_api(lib, "futures_zh_realtime_sina", "futures_zh_realtime")
+            df = self._call_ak_quietly(endpoint, symbol="PTA")
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare futures_spot failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
