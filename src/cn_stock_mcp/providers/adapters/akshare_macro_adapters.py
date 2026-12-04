@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from cn_stock_mcp.app.models.macro import (
     MacroCalendarItem,
@@ -135,20 +136,39 @@ def normalize_macro_df(df, entry: MacroEntry) -> list[MacroDataPoint]:
     return normalizer(df, entry)
 
 
+_CALENDAR_TIME_ZONES = {
+    "cn": ZoneInfo("Asia/Shanghai"),
+    "usa": ZoneInfo("America/New_York"),
+    "euro": ZoneInfo("Europe/Brussels"),
+    "global": ZoneInfo("UTC"),
+}
+
+
+def _calendar_local_date(region: str) -> date:
+    return datetime.now(_CALENDAR_TIME_ZONES[region]).date()
+
+
 def build_calendar_items(points: list[MacroDataPoint], indicator: str, indicator_name: str, region: str) -> list[MacroCalendarItem]:
-    """Filter for future-dated items (forecast exists but actual is None)."""
+    """Keep dated, pending releases from today onward in the release region."""
+    today = _calendar_local_date(region)
     items: list[MacroCalendarItem] = []
     for p in points:
+        try:
+            release_date = date.fromisoformat(p.date)
+        except ValueError:
+            continue
+        if release_date < today:
+            continue
         if p.actual is None and (p.forecast is not None or p.previous is not None):
             items.append(MacroCalendarItem(
                 indicator=indicator,
                 indicator_name=indicator_name,
-                date=p.date,
+                date=release_date.isoformat(),
                 forecast=p.forecast,
                 previous=p.previous,
                 region=region,
             ))
-    return items
+    return sorted(items, key=lambda item: item.date)
 
 
 def build_overview_item(point: MacroDataPoint, indicator: str, entry: MacroEntry, region: str) -> MacroOverviewItem:

@@ -185,16 +185,25 @@ class TestNormalizeMacroDf:
 # ── Calendar ──────────────────────────────────────────────────────
 
 class TestBuildCalendarItems:
-    def test_filters_future_items(self):
+    def test_filters_future_items(self, monkeypatch):
+        from datetime import date
+
+        import cn_stock_mcp.providers.adapters.akshare_macro_adapters as adapters
+
+        monkeypatch.setattr(adapters, "_calendar_local_date", lambda region: date(2025, 4, 9), raising=False)
         points = [
             MacroDataPoint(date="2025-01-09", actual=0.5, forecast=0.4, previous=0.3),
             MacroDataPoint(date="2025-04-10", actual=None, forecast=0.6, previous=0.7),
+            MacroDataPoint(date="2025-04-08", actual=None, forecast=0.3),
+            MacroDataPoint(date="not-a-date", actual=None, forecast=0.3),
+            MacroDataPoint(date="2025-04-09", actual=None, forecast=0.0),
         ]
         items = build_calendar_items(points, "cpi", "中国CPI年率", "cn")
-        assert len(items) == 1
+        assert [item.date for item in items] == ["2025-04-09", "2025-04-10"]
         assert items[0].indicator == "cpi"
         assert items[0].indicator_name == "中国CPI年率"
-        assert items[0].forecast == 0.6
+        assert items[0].forecast == 0.0
+        assert items[1].forecast == 0.6
 
     def test_no_future_items(self):
         points = [
@@ -335,3 +344,20 @@ def test_macro_release_chronology_uses_publication_date_not_report_order(monkeyp
     assert (result["latest"]["date"], result["latest"]["actual"]) == ("2026-04-06", 0)
     assert [point["date"] for point in result["history"]] == ["2026-04-02", "2026-04-06", "2026-06-01"]
     assert use_case.execute(request.model_copy(update={"start_date":"2026-05-01"}))["latest"] is None
+
+
+def test_calendar_region_day_differs_across_midnight(monkeypatch):
+    from datetime import date, datetime, timezone
+
+    import cn_stock_mcp.providers.adapters.akshare_macro_adapters as adapters
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 5, 8, 1, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(adapters, "datetime", FixedClock)
+    assert adapters._calendar_local_date("usa") == date(2026, 5, 7)
+    assert adapters._calendar_local_date("cn") == date(2026, 5, 8)
+    assert adapters._calendar_local_date("euro") == date(2026, 5, 8)
+    assert adapters._calendar_local_date("global") == date(2026, 5, 8)
