@@ -139,3 +139,42 @@ def test_institute_hold_detail_supports_both_akshare_parameter_names(monkeypatch
         )
         assert result["detail"][0]["institute_name"] == "华夏成长"
     assert calls == [("600519", "20243"), ("600519", "20243")]
+
+
+def test_institute_hold_completed_new_quarter_propagates_to_both_sections(monkeypatch):
+    from datetime import datetime
+    from cn_stock_mcp.server.schema_defs import _macro
+
+    monkeypatch.setattr(_macro, "as_shanghai_time",
+                        lambda: datetime.fromisoformat("2026-10-01T00:20:00+08:00"), raising=False)
+    use_case = InstituteHoldUseCase()
+    provider = MagicMock()
+    provider.get_institute_hold.return_value = _make_summary_rows()
+    provider.get_institute_hold_detail.return_value = _make_detail_rows()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+
+    for quarter in ("20051", "20243", "20262", "20263"):
+        req = InstituteHoldRequest(include=["summary", "detail"], quarter=quarter, symbol="600519.SH")
+        result = use_case.execute(req)
+        assert result["quarter"] == result["effective_quarter"] == quarter
+        assert result["summary_count"] == result["detail_count"] == 1
+        assert provider.get_institute_hold.call_args.kwargs == {"quarter": quarter}
+        assert provider.get_institute_hold_detail.call_args.kwargs == {"stock": "600519", "quarter": quarter}
+
+
+def test_institute_hold_quarter_uses_shanghai_completed_quarters(monkeypatch):
+    from datetime import datetime
+    import pytest
+    from pydantic import ValidationError
+    from cn_stock_mcp.server.schema_defs import _macro
+
+    for date, latest in [
+        ("2026-09-30T23:59:00+08:00", "20262"),
+        ("2026-10-01T00:00:00+08:00", "20263"),
+    ]:
+        monkeypatch.setattr(_macro, "as_shanghai_time", lambda: datetime.fromisoformat(date), raising=False)
+        assert InstituteHoldRequest(quarter=latest).quarter == latest
+        assert InstituteHoldRequest(quarter="auto").quarter == "auto"
+    for invalid in ("20264", "20271", "20044", "20265", "2026Q3", "２０２６３", ""):
+        with pytest.raises(ValidationError):
+            InstituteHoldRequest(quarter=invalid)

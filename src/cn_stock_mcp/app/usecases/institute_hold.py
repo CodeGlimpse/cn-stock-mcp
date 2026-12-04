@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from cn_stock_mcp.app.models.institute_hold import InstituteHoldResult
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.providers.adapters.akshare_institute_hold_adapters import (
@@ -91,9 +92,7 @@ class InstituteHoldUseCase:
         Institution holdings are disclosed with ~1-2 month delay after
         quarter end. Returns the previous quarter as the best guess.
         """
-        from datetime import date
-
-        today = date.today()
+        today = as_shanghai_time().date()
         year = today.year
         month = today.month
         # Current quarter

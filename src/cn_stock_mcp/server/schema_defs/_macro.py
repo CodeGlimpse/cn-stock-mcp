@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
+
 from ._helpers import dedupe_include, validate_date_order, validate_date_range
 
 
@@ -143,7 +145,11 @@ class InstituteHoldRequest(BaseModel):
     include: list[Literal["summary", "detail"]] = Field(
         default=["summary"]
     )
-    quarter: Literal["auto", "20261", "20254", "20253", "20252", "20251", "20244", "20243", "20242", "20241"] = "auto"
+    quarter: str = Field(
+        default="auto",
+        pattern=r"^(auto|[0-9]{4}[1-4])$",
+        description="auto or a completed reporting quarter YYYYQ from 2005 onward (e.g. 20263). A supported quarter does not guarantee published data.",
+    )
     symbol: str | None = None
     sec_type: str = "stock"
     sort_by: Literal["institute_count", "hold_ratio", "hold_ratio_change", "float_ratio", "float_ratio_change"] = "institute_count"
@@ -153,6 +159,12 @@ class InstituteHoldRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.quarter != "auto":
+            year, quarter = int(self.quarter[:4]), int(self.quarter[4])
+            today = as_shanghai_time().date()
+            current_quarter = (today.month - 1) // 3 + 1
+            if year < 2005 or (year, quarter) >= (today.year, current_quarter):
+                raise ValueError("quarter must be a completed reporting quarter from 2005 onward")
         if "detail" in self.include and not self.symbol:
             raise ValueError("symbol is required when include contains 'detail'")
         self.include = dedupe_include(self.include)  # type: ignore[assignment]
