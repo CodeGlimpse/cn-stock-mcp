@@ -3,6 +3,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
+from inspect import signature
 from io import StringIO
 from threading import Lock, RLock, local
 
@@ -1400,7 +1401,10 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.stock_institute_hold_detail, stock=stock, quarter=quarter)
+            endpoint = lib.stock_institute_hold_detail
+            parameters = signature(endpoint).parameters
+            stock_arg = "symbol" if "symbol" in parameters else "stock"
+            df = self._call_ak_quietly(endpoint, **{stock_arg: stock, "quarter": quarter})
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare institute_hold_detail failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")

@@ -114,3 +114,28 @@ def test_institute_hold_summary_text():
         result = uc.execute(req)
     assert "20243" in result["summary_text"]
     assert "机构持仓汇总" in result["summary_text"]
+
+
+def test_institute_hold_detail_supports_both_akshare_parameter_names(monkeypatch):
+    from types import SimpleNamespace
+    from pandas import DataFrame
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    calls = []
+
+    def modern(*, symbol, quarter):
+        calls.append((symbol, quarter))
+        return DataFrame(_make_detail_rows())
+
+    def legacy(*, stock, quarter):
+        calls.append((stock, quarter))
+        return DataFrame(_make_detail_rows())
+
+    for endpoint in (modern, legacy):
+        api = SimpleNamespace(stock_institute_hold_detail=endpoint)
+        monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: api)
+        result = InstituteHoldUseCase().execute(
+            InstituteHoldRequest(include=["detail"], quarter="20243", symbol="600519.SH")
+        )
+        assert result["detail"][0]["institute_name"] == "华夏成长"
+    assert calls == [("600519", "20243"), ("600519", "20243")]
