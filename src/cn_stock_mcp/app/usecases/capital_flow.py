@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import date
 
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -58,15 +59,17 @@ class CapitalFlowUseCase:
         records: list[CapitalFlowRecord],
         start_date: str | None,
         end_date: str | None,
+        limit: int | None,
     ) -> list[CapitalFlowRecord]:
         if not start_date and not end_date:
             return records
-        filtered = records
-        if start_date:
-            filtered = [r for r in filtered if r.date >= start_date]
-        if end_date:
-            filtered = [r for r in filtered if r.date <= end_date]
-        return filtered
+        # Bounds are validated by the request model and may be ISO basic
+        # dates. Compare canonical days to provider date strings.
+        start = date.fromisoformat(start_date).isoformat() if start_date else None
+        end = date.fromisoformat(end_date).isoformat() if end_date else None
+        filtered = [r for r in records if (not start or r.date >= start) and (not end or r.date <= end)]
+        ordered = sorted(filtered, key=lambda r: r.date)
+        return ordered[-limit:] if limit else ordered
 
     def _sort_sector_items(
         self,
@@ -156,6 +159,8 @@ class CapitalFlowUseCase:
         start_date = getattr(request, "start_date", None)
         end_date = getattr(request, "end_date", None)
         limit = getattr(request, "limit", 60)
+        # A dated query needs all available rows before applying its public limit.
+        provider_limit = None if start_date or end_date else limit
         sort_by = getattr(request, "sort_by", "net_amount")
         descending = getattr(request, "descending", True)
         top_n = getattr(request, "top_n", None)
@@ -172,17 +177,16 @@ class CapitalFlowUseCase:
         started_at = time.perf_counter()
         try:
             if flow_type == "market":
-                records, summary = provider.get_market_capital_flow(limit=limit)
-                records = self._filter_records_by_date(records, start_date, end_date)
-                summary_records = records
+                records, _ = provider.get_market_capital_flow(limit=provider_limit)
+                records = self._filter_records_by_date(records, start_date, end_date, limit)
                 from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import build_market_fund_flow_summary
-                summary = build_market_fund_flow_summary(summary_records)
+                summary = build_market_fund_flow_summary(records)
 
             elif flow_type == "individual":
                 if not symbol:
                     raise ValueError("symbol is required when flow_type=individual")
-                records = provider.get_individual_capital_flow(symbol=symbol, limit=limit)
-                records = self._filter_records_by_date(records, start_date, end_date)
+                records = provider.get_individual_capital_flow(symbol=symbol, limit=provider_limit)
+                records = self._filter_records_by_date(records, start_date, end_date, limit)
 
             elif flow_type in ("industry", "concept"):
                 sector_items = provider.get_sector_capital_flow(flow_type=flow_type)

@@ -83,3 +83,21 @@ def test_capital_flow_success_records_endpoint_and_cache_metadata():
     assert result["meta"]["cache_hit"] is False
     assert result["meta"]["stale"] is False
     assert uc.cache.get(uc._cache_key(req))["payload"]["flow_type"] == "market"
+
+
+@pytest.mark.parametrize("flow_type", ["market", "individual"])
+def test_capital_flow_filters_historical_window_before_limit(monkeypatch, flow_type):
+    rows = [CapitalFlowRecord(date=f"2026-05-{day:02d}", main_net_inflow=float(day))
+            for day in (6, 7, 8, 11)]
+    provider = MagicMock()
+    provider.get_market_capital_flow.side_effect = lambda limit: (rows[-limit:] if limit else rows, None)
+    provider.get_individual_capital_flow.side_effect = lambda symbol, limit: rows[-limit:] if limit else rows
+    monkeypatch.setattr(CapitalFlowUseCase, "_shared_cache", None)
+    uc = CapitalFlowUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: provider)
+
+    result = uc.execute(CapitalFlowRequest(flow_type=flow_type,
+        symbol="600000.SH" if flow_type == "individual" else None,
+        start_date="2026-05-06", end_date="2026-05-07", limit=1))
+    assert [row.date for row in result["records"]] == ["2026-05-07"]
+    assert result["count"] == 1
