@@ -94,20 +94,27 @@ def merge_valuation(item: StockCompareItem, quote, source: str | None = None) ->
         q_symbol = str(q_symbol)
     if item.symbol != q_symbol:
         return item
-    return item.model_copy(update={
-        "name": _get_value(quote, "name") or item.name,
-        "latest_price": _first_not_none(_get_value(quote, "price"), item.latest_price),
-        "change_pct": _first_not_none(_get_value(quote, "change_percent"), item.change_pct),
-        "amplitude": _first_not_none(_get_value(quote, "amplitude"), item.amplitude),
-        "volume": _first_not_none(_get_value(quote, "volume"), item.volume),
-        "turnover": _first_not_none(_get_value(quote, "turnover"), item.turnover),
+    updates = {
+        "name": item.name or _get_value(quote, "name") or "",
         "pe": _first_not_none(_get_value(quote, "pe"), item.pe),
         "pb": _first_not_none(_get_value(quote, "pb"), item.pb),
         "market_cap": _first_not_none(_get_value(quote, "market_cap"), item.market_cap),
         "float_market_cap": _first_not_none(_get_value(quote, "float_market_cap"), item.float_market_cap),
         "turnover_rate": _first_not_none(_get_value(quote, "turnover_rate"), item.turnover_rate),
         "source_valuation": source or _get_value(quote, "source") or "unknown",
-    })
+    }
+    # When the quote layer supplied a source, all of its observed (and
+    # missing) fields stay with that observation. Preserve the existing
+    # valuation-only response shape when there is no dedicated quote data.
+    if not item.source_quote:
+        updates.update(
+            latest_price=_first_not_none(_get_value(quote, "price"), item.latest_price),
+            change_pct=_first_not_none(_get_value(quote, "change_percent"), item.change_pct),
+            amplitude=_first_not_none(_get_value(quote, "amplitude"), item.amplitude),
+            volume=_first_not_none(_get_value(quote, "volume"), item.volume),
+            turnover=_first_not_none(_get_value(quote, "turnover"), item.turnover),
+        )
+    return item.model_copy(update=updates)
 
 
 def merge_financial(item: StockCompareItem, raw_result) -> StockCompareItem:

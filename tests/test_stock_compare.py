@@ -66,6 +66,7 @@ def test_stock_compare_valuation():
     assert item1["pb"] == 10.1
     assert item1["market_cap"] == 2.26e12
     assert item1["source_valuation"] == "zhitu"
+    assert item1["latest_price"] == 1800.0 and not item1["source_quote"]
 
 
 def test_stock_compare_financial():
@@ -260,3 +261,31 @@ def test_stock_compare_quote_honors_requested_provider():
 
     assert choose.call_count == 2
     assert all(call.kwargs["preferred"] == "akshare" for call in choose.call_args_list)
+
+
+def test_stock_compare_valuation_does_not_overwrite_claimed_quote_source():
+    from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
+    from cn_stock_mcp.app.models.quote import Quote
+
+    use_case = StockCompareUseCase()
+    screen = StockScreenUseCase()
+    screen.spot_cache.set("screen:spot_all", _make_sina_rows())
+    provider = MagicMock()
+    provider.get_quotes.return_value = {
+        "600519.SH": Quote(symbol="600519.SH", name="估值侧名称", sec_type="stock",
+                           source="zhitu", price=1234, change_percent=9, turnover=12,
+                           amplitude=8, pe=42),
+    }
+    try:
+        with patch.object(use_case.router, "get_provider", return_value=provider):
+            result = use_case.execute(StockCompareRequest(
+                symbols=["600519.SH", "000858.SZ"], include=["quote", "valuation"],
+            ))
+    finally:
+        screen.spot_cache.set("screen:spot_all", None)
+    item = result["items"][0]
+    assert item["source_quote"] == "akshare_sina"
+    assert item["source_valuation"] == "zhitu" and item["pe"] == 42
+    assert item["latest_price"] == 1800 and item["change_pct"] == .56
+    assert item["turnover"] == 9000000000 and item["amplitude"] is None
+    assert item["name"] == "贵州茅台"
