@@ -53,7 +53,7 @@ class ETFSnapshotRequest(BaseModel):
     include: list[Literal["spot", "scale", "nav"]] = Field(default=["spot"])
     symbol: str | None = Field(
         default=None, min_length=1,
-        description="ETF code such as 159919 or 159919.SZ; when supplied, spot returns only this ETF",
+        description="ETF code such as 159919, 159919.SZ, or SZ159919; restricts all requested sections",
     )
     sort_by: Literal["turnover", "change_percent", "discount_rate", "main_net_inflow", "volume", "total_market_cap"] = "turnover"
     descending: bool = True
@@ -70,9 +70,6 @@ class ETFSnapshotRequest(BaseModel):
         if not self.include:
             raise ValueError("include must contain at least one of: spot, scale, nav")
         self.include = dedupe_include(self.include)  # type: ignore[assignment]
-        if self.symbol:
-            raw = self.symbol.strip()
-            self._raw_code = raw.split(".")[0] if "." in raw else raw
         return self
 
 

@@ -29,7 +29,7 @@ def _to_int(value) -> int | None:
         return None
 
 
-def _format_symbol(code: str) -> str:
+def format_etf_symbol(code: str) -> str:
     code = str(code).strip()
     if len(code) != 6:
         return code
@@ -42,7 +42,7 @@ def adapt_etf_spot_row(row: dict) -> ETFSpotItem:
     """Adapt a row from ak.fund_etf_spot_em()."""
     code = str(row.get("代码", ""))
     return ETFSpotItem(
-        symbol=_format_symbol(code),
+        symbol=format_etf_symbol(code),
         name=str(row.get("名称", "")),
         price=_to_float(row.get("最新价")),
         iopv=_to_float(row.get("IOPV实时估值")),
@@ -73,7 +73,7 @@ def adapt_etf_scale_row(row: dict) -> ETFScaleItem:
     """Adapt a row from ak.fund_etf_scale_sse()."""
     code = str(row.get("基金代码", ""))
     return ETFScaleItem(
-        symbol=_format_symbol(code),
+        symbol=format_etf_symbol(code),
         name=str(row.get("基金简称", "")),
         etf_type=str(row.get("ETF类型", "")) or None,
         date=str(row.get("统计日期", ""))[:10] or None,

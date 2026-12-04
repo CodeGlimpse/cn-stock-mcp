@@ -38,3 +38,31 @@ def test_mixed_snapshot_spot_and_nav_belong_to_same_symbol(monkeypatch):
     result = usecase.execute(ETFSnapshotRequest(symbol="159919.SZ", include=["spot", "nav"], top_n=1))
     assert [row["symbol"] for row in result["spot"]] == ["159919.SZ"]
     assert result["nav_count"] == 1
+
+
+@pytest.mark.parametrize(("symbol", "expected"), [
+    ("SZ159919", True),
+    ("159919.sz", True),
+    ("159919", True),
+    ("159919.SH", False),
+])
+def test_etf_symbol_identity_applies_to_all_sections(monkeypatch, symbol, expected):
+    class RecordingProvider(FixtureProvider):
+        calls = []
+
+        def get_etf_scale_sse(self):
+            return [{"基金代码": "159919", "基金简称": "Requested ETF", "基金份额": 100}]
+
+        def get_etf_nav(self, fund):
+            self.calls.append(fund)
+            return super().get_etf_nav(fund)
+
+    provider = RecordingProvider()
+    uc = ETFSnapshotUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: provider)
+    data = uc.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], symbol=symbol))
+    target = ["159919.SZ"] if expected else []
+    assert [item["symbol"] for item in data["spot"]] == target
+    assert [item["symbol"] for item in data["scale"]] == target
+    assert data["nav_count"] == int(expected)
+    assert provider.calls == (["159919"] if expected else [])

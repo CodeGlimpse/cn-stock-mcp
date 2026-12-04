@@ -8,6 +8,7 @@ from cn_stock_mcp.providers.adapters.akshare_etf_snapshot_adapters import (
     adapt_etf_scale_row,
     adapt_etf_spot_row,
     build_etf_snapshot_summary_text,
+    format_etf_symbol,
 )
 
 
@@ -24,6 +25,17 @@ class ETFSnapshotUseCase:
         max_discount = request.max_discount
         history_n = request.history_n
 
+        requested = request.symbol
+        qualified = normalize_qualified_search_symbol(requested) if requested is not None else None
+        code = qualified.split(".", 1)[0] if qualified else (requested or "").strip()
+
+        def matches(symbol: str) -> bool:
+            if requested is None:
+                return True
+            if qualified is not None:
+                return symbol == qualified
+            return bool(code) and symbol.split(".", 1)[0] == code
+
         provider = self.router.get_provider("akshare")
 
         spot = []
@@ -32,17 +44,7 @@ class ETFSnapshotUseCase:
 
         if "spot" in include:
             rows = provider.get_etf_spot_em()
-            spot = [adapt_etf_spot_row(r) for r in rows]
-
-            # Honor the requested instrument before ranking or truncating.
-            # Bare codes may match by code; explicit exchanges must match too.
-            if request.symbol is not None:
-                qualified = normalize_qualified_search_symbol(request.symbol)
-                if qualified is not None:
-                    spot = [s for s in spot if s.symbol == qualified]
-                else:
-                    code = request.symbol.strip()
-                    spot = [s for s in spot if code and s.symbol.split(".", 1)[0] == code]
+            spot = [item for row in rows if matches((item := adapt_etf_spot_row(row)).symbol)]
 
             # Filter by discount rate
             if min_discount is not None:
@@ -57,15 +59,13 @@ class ETFSnapshotUseCase:
 
         if "scale" in include:
             rows = provider.get_etf_scale_sse()
-            scale = [adapt_etf_scale_row(r) for r in rows]
-            # If symbol specified, filter
-            if request.symbol:
-                raw_code = getattr(request, "_raw_code", None) or request.symbol.split(".")[0]
-                scale = [s for s in scale if s.symbol.startswith(raw_code) or s.name and raw_code in s.symbol]
+            scale = [item for row in rows if matches((item := adapt_etf_scale_row(row)).symbol)]
 
-        if "nav" in include and request.symbol:
-            raw_code = getattr(request, "_raw_code", None) or request.symbol.split(".")[0]
-            rows = provider.get_etf_nav(fund=raw_code)
+        # The NAV endpoint accepts a code only. A mismatched exchange would
+        # otherwise be discarded and return data for a different identity.
+        if ("nav" in include and len(code) == 6 and code.isascii() and code.isdigit()
+                and matches(format_etf_symbol(code))):
+            rows = provider.get_etf_nav(fund=code)
             nav_items = [adapt_etf_nav_row(r) for r in rows]
             nav = nav_items[-history_n:]
 
