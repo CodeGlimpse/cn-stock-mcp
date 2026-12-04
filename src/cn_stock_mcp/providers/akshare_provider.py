@@ -1332,11 +1332,11 @@ class AKShareProvider:
     # ── Block Trade (大宗交易) ────────────────────────────
 
     def get_block_trade_daily(self, start_date: str, end_date: str | None = None) -> list[dict]:
-        """Fetch block trade daily detail from ak.stock_dzjy_mrmx()."""
+        """Fetch A-share block trade details, not AKShare's fund default."""
         lib = self._require_ak()
         kwargs = {"start_date": start_date.replace("-", ""), "end_date": (end_date or start_date).replace("-", "")}
         try:
-            df = self._call_ak_quietly(lib.stock_dzjy_mrmx, **kwargs)
+            df = self._call_ak_quietly(lib.stock_dzjy_mrmx, symbol="A股", **kwargs)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare block_trade_daily failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")

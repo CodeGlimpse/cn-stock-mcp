@@ -189,3 +189,22 @@ def test_block_trade_summary():
         req = BlockTradeRequest(include=["daily_detail", "daily_stat"], trade_date="2026-05-06")
         result = uc.execute(req)
     assert "大宗交易明细" in result["summary"]
+
+
+def test_block_trade_daily_detail_selects_stocks_not_akshare_fund_default(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    requests = []
+
+    def fetch(*, symbol="基金", start_date, end_date):
+        requests.append((symbol, start_date, end_date))
+        row = {"证券代码": "600519" if symbol == "A股" else "159919",
+               "证券简称": "模拟", "交易日期": "2026-04-30", "成交价": 10}
+        return SimpleNamespace(to_dict=lambda *, orient: [row])
+
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: SimpleNamespace(stock_dzjy_mrmx=fetch))
+    request = BlockTradeRequest(include=["daily_detail"], start_date="2026-04-29", end_date="2026-04-30")
+    data = BlockTradeUseCase().execute(request)
+    assert requests == [("A股", "20260429", "20260430")]
+    assert [item["symbol"] for item in data["daily_detail"]] == ["600519.SH"]
