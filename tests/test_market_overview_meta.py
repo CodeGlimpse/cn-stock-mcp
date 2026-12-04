@@ -71,3 +71,46 @@ def test_market_overview_raises_when_all_providers_return_empty():
 
     with pytest.raises(ProviderError, match="no index data"):
         uc.execute(req)
+
+
+def test_market_overview_uses_real_akshare_fallback_on_zhitu_outage(monkeypatch):
+    from types import SimpleNamespace
+    from pandas import DataFrame
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    calls = []
+
+    def index_spot(*, symbol):
+        calls.append(symbol)
+        return DataFrame([
+            {"代码": "000001", "名称": "不是上证指数", "最新价": 999},
+            {"代码": "000001", "名称": "上证指数", "最新价": 3200, "涨跌幅": 0},
+            {"代码": "399001", "名称": "深证成指", "最新价": 10500, "成交额": 0},
+            {"代码": "399006", "名称": "创业板指", "最新价": float("nan")},
+            {"代码": "899050", "名称": "北证50", "最新价": 1100},
+        ])
+
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda _: SimpleNamespace(index_zh_spot_em=index_spot))
+    uc = MarketOverviewUseCase()
+    uc.overview_cache = CacheService(maxsize=16, ttl=30)
+    uc.router = _Router()
+    uc.router.providers["akshare"] = AKShareProvider()
+    result = uc.execute(SimpleNamespace(market="CN", provider="mixed"))
+    assert calls == ["沪深重要指数"]
+    assert result["source"] == "akshare" and result["meta"]["used_fallback"]
+    quotes = result["indices"]
+    assert [(q.symbol, q.price) for q in quotes] == [
+        ("000001.SH", 3200), ("399001.SZ", 10500), ("899050.BJ", 1100),
+    ]
+    assert quotes[0].change_percent == 0 and quotes[1].turnover == 0
+    assert all(q.timestamp is None for q in quotes)
+    assert result["source_timestamp_status"] == "unavailable"
+
+    from cn_stock_mcp.app.usecases.market_brief import MarketBriefUseCase
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    brief = MarketBriefUseCase()
+    brief.router = uc.router
+    with pytest.raises(ProviderError, match="no index data"):
+        brief.execute(MarketBriefRequest(include_pools=False))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.bar import Bar
 from cn_stock_mcp.app.models.market_pool import MarketPoolItem
 from cn_stock_mcp.app.models.quote import Quote
@@ -40,6 +42,29 @@ def adapt_akshare_quote_row(row: dict, symbol: str, sec_type: str) -> Quote:
         float_market_cap=_to_float(row.get("流通市值") or row.get("float_market_cap")),
         timestamp=normalize_time_string(row.get("时间") or row.get("timestamp")),
         source="akshare",
+    )
+
+
+def adapt_akshare_overview_index(row: dict, symbol: str) -> Quote | None:
+    """Convert a confirmed major index row without inventing a source timestamp."""
+    fields = {
+        "price": "最新价", "open": "今开", "high": "最高", "low": "最低",
+        "prev_close": "昨收", "change": "涨跌额", "change_percent": "涨跌幅",
+        "amplitude": "振幅", "volume": "成交量", "turnover": "成交额",
+    }
+    values = {}
+    for field, source_field in fields.items():
+        number = _to_float(row.get(source_field))
+        values[field] = number if number is not None and isfinite(number) else None
+    if values["price"] is None or values["price"] <= 0:
+        return None
+    return Quote(
+        symbol=symbol,
+        name=row["名称"],
+        exchange=symbol.split(".")[-1],
+        sec_type="index",
+        source="akshare",
+        **values,
     )
 
 

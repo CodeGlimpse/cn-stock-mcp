@@ -31,6 +31,12 @@ class MarketBriefUseCase:
     def _has_index_data(value) -> bool:
         return isinstance(value, dict) and bool(value.get("indices"))
 
+    @classmethod
+    def _has_realtime_overview(cls, value) -> bool:
+        # Some legitimate overview snapshots have no source clock. They
+        # cannot back a brief that labels and dates its observations realtime.
+        return cls._has_index_data(value) and value.get("source_timestamp_status") != "unavailable"
+
     def execute(self, request):
         requested_trade_date = request.trade_date or datetime.now().strftime("%Y-%m-%d")
         review_mode = request.trade_date is not None
@@ -58,7 +64,7 @@ class MarketBriefUseCase:
                 self.router,
                 overview_selection,
                 lambda provider: provider.get_market_overview(request.market),
-                should_fallback_result=lambda value: not self._has_index_data(value),
+                should_fallback_result=lambda value: not self._has_realtime_overview(value),
             )
             overview_meta = {
                 "selected_primary": overview_meta.selected_primary,
@@ -69,7 +75,8 @@ class MarketBriefUseCase:
                 "mode": "realtime",
             }
 
-        if not self._has_index_data(overview):
+        has_overview = self._has_index_data(overview) if review_mode else self._has_realtime_overview(overview)
+        if not has_overview:
             raise ProviderError(
                 "PROVIDER_UNAVAILABLE",
                 "Market brief returned no index data from enabled providers",

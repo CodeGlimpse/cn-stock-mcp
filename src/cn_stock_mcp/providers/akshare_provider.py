@@ -741,7 +741,37 @@ class AKShareProvider:
         return rows
 
     def get_market_overview(self, market: str = "CN"):
-        return {"market": market, "indices": [], "source": "akshare"}
+        from cn_stock_mcp.providers.adapters.akshare_market_adapters import adapt_akshare_overview_index
+
+        lib = self._require_ak()
+        try:
+            frame = self._call_ak_quietly(lib.index_zh_spot_em, symbol="沪深重要指数")
+            rows = frame.to_dict(orient="records")
+        except Exception as exc:
+            raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare index overview failed: {exc}", retryable=True) from exc
+
+        # Each code is scoped to its known index name; other exchanges can
+        # reuse the same numeric code. Partial coverage is returned as-is.
+        targets = {
+            ("000001", "上证指数"): "000001.SH",
+            ("399001", "深证成指"): "399001.SZ",
+            ("399006", "创业板指"): "399006.SZ",
+            ("899050", "北证50"): "899050.BJ",
+        }
+        quotes = {}
+        for row in rows:
+            identity = (str(row.get("代码", "")).strip().zfill(6), str(row.get("名称", "")).strip())
+            symbol = targets.get(identity)
+            if symbol is not None and symbol not in quotes:
+                quote = adapt_akshare_overview_index({**row, "名称": identity[1]}, symbol)
+                if quote is not None:
+                    quotes[symbol] = quote
+        return {
+            "market": market,
+            "indices": [quotes[symbol] for symbol in targets.values() if symbol in quotes],
+            "source": "akshare",
+            "source_timestamp_status": "unavailable",
+        }
 
     def get_market_pool(self, pool_type: str, trade_date: str | None = None):
         endpoint_map = {
