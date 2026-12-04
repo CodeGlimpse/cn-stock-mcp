@@ -24,11 +24,7 @@ class StockFinancialUseCase:
         detail_statement = None
 
         if "snapshot" in include or "history" in include:
-            raw_rows, snapshot, history = provider.get_financial_abstract(symbol)
-
-            # Filter history to requested count
-            if history_n and len(history) > history_n:
-                history = history[:history_n]
+            raw_rows, snapshot, history = provider.get_financial_abstract(symbol, history_n=history_n)
 
             # If a specific report_date is requested and differs from snapshot, rebuild
             if report_date and snapshot and snapshot.report_date != report_date:

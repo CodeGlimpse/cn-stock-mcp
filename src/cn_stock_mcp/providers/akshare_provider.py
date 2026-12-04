@@ -955,7 +955,9 @@ class AKShareProvider:
         """Resolve the 6-digit code from a normalized symbol like 000001.SZ."""
         return normalize_symbol(symbol).split(".", 1)[0]
 
-    def get_financial_abstract(self, symbol: str) -> tuple[list[dict], FinancialSnapshot, list[FinancialHistoryPoint]]:
+    def get_financial_abstract(
+        self, symbol: str, *, history_n: int = 8,
+    ) -> tuple[list[dict], FinancialSnapshot, list[FinancialHistoryPoint]]:
         """Fetch THS abstract financial metrics on the legacy or renamed AKShare API.
 
         Returns (raw_rows, snapshot, history).
@@ -973,7 +975,7 @@ class AKShareProvider:
 
         rows = df.to_dict(orient="records")
         snapshot = build_financial_snapshot_from_abstract(symbol, rows)
-        history = build_financial_history_from_abstract(rows)
+        history = build_financial_history_from_abstract(rows, recent_n=history_n)
         return rows, snapshot, history
 
     def get_financial_detail(self, symbol: str, statement: str = "income") -> list[FinancialDetailItem]:

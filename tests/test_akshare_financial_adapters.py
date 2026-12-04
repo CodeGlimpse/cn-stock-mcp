@@ -337,3 +337,24 @@ def test_financial_detail_legacy_income_does_not_require_unrelated_statements(mo
     with pytest.raises(ProviderError) as missing:
         provider.get_financial_detail("600519.SH", "cashflow")
     assert missing.value.code == "PROVIDER_UNAVAILABLE"
+
+
+def test_stock_financial_honors_history_window_above_eight(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import StockFinancialRequest
+
+    dates = [f"{year}-12-31" for year in range(2014, 2027)]
+    rows = [row for date in dates for row in _make_abstract_rows(report_date=date)]
+    endpoint = lambda *, symbol: SimpleNamespace(to_dict=lambda *, orient: rows)
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: SimpleNamespace(
+        stock_financial_abstract_new_ths=endpoint,
+    ))
+    uc = StockFinancialUseCase()
+    for limit in (12, 30, 3, 8):
+        result = uc.execute(StockFinancialRequest(
+            symbol="600519.SH", include=["history"], history_n=limit,
+        ))
+        assert [point["report_date"] for point in result["history"]] == dates[::-1][:limit]
+        assert result["snapshot"] is None
