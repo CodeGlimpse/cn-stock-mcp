@@ -53,3 +53,26 @@ def test_orderbook_response_contains_meta():
 
     assert result["source"] == "akshare"
     assert result["meta"]["used_fallback"] is True
+
+
+def test_zhitu_orderbook_empty_list_is_retryable_provider_empty(monkeypatch):
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    monkeypatch.setattr(provider, "_get_json", lambda _: [])
+    with pytest.raises(ProviderError) as exc:
+        provider.get_orderbook("000001.SZ", "stock")
+    assert exc.value.code == "PROVIDER_EMPTY"
+    assert exc.value.retryable is True
+
+
+def test_zhitu_orderbook_retains_single_sided_quote(monkeypatch):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    monkeypatch.setattr(provider, "_get_json", lambda _: [{"pb": [10], "vb": [100]}])
+    book = provider.get_orderbook("000001.SZ", "stock")
+    assert book.bids[0].price == 10
+    assert book.asks == []

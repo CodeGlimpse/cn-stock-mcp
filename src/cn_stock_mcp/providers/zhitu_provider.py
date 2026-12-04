@@ -944,6 +944,8 @@ class ZhituProvider:
             raise ProviderError("UNSUPPORTED_MARKET", f"Zhitu orderbook route not implemented for {symbol}", retryable=False)
 
         if isinstance(raw, list):
+            if not raw:
+                raise ProviderError("PROVIDER_EMPTY", f"Zhitu returned no orderbook for {normalized}", retryable=True)
             raw = raw[0]
         return adapt_zhitu_orderbook(raw, normalized)
 
