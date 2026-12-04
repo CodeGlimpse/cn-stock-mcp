@@ -229,7 +229,13 @@ class MarketBriefUseCase:
             date=requested_trade_date,
             recent_limit=5,
         )
-        is_trading_day = bool(calendar.get("is_trading_day"))
+        is_trading_day = calendar.get("is_trading_day")
+        if not isinstance(is_trading_day, bool):
+            raise ProviderError(
+                "PROVIDER_UNAVAILABLE",
+                f"Trading calendar does not cover {requested_trade_date}; no brief session selected",
+                retryable=True,
+            )
         effective_trade_date = requested_trade_date if is_trading_day else calendar.get("previous_trading_day")
         if not effective_trade_date:
             raise ProviderError(

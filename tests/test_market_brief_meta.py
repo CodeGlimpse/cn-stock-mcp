@@ -269,3 +269,43 @@ def test_historical_brief_does_not_relabel_previous_index_close():
     assert quotes["399001.SZ"].timestamp == "2026-05-02"
     assert any(err.get("symbol") == "000001.SH" and err["error_code"] == "PROVIDER_EMPTY"
                for err in result["errors"])
+
+
+def test_historical_market_brief_distinguishes_calendar_gap_from_confirmed_closure(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    uc = MarketBriefUseCase()
+    uc.router = _Router()
+    provider = uc.router.get_provider("akshare")
+    original = provider.get_trading_calendar
+    is_trading_day = None
+    history_dates = []
+    original_history = provider.get_history
+
+    def calendar(**kwargs):
+        return {**original(**kwargs), "is_trading_day": is_trading_day,
+                "previous_trading_day": "2026-04-30"}
+
+    def history(*args, **kwargs):
+        history_dates.append(kwargs["end"])
+        return original_history(*args, **kwargs)
+
+    monkeypatch.setattr(provider, "get_trading_calendar", calendar)
+    monkeypatch.setattr(provider, "get_history", history)
+    request = MarketBriefRequest(trade_date="2026-05-01", include_pools=False)
+
+    with pytest.raises(ProviderError, match="does not cover 2026-05-01") as exc:
+        uc.execute(request)
+    assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
+    assert history_dates == []
+
+    is_trading_day = False
+    result = uc.execute(request)
+    assert result["trade_date"] == "2026-04-30"
+    assert result["meta"]["calendar"]["requested_is_trading_day"] is False
+    assert result["meta"]["calendar"]["adjusted_to_previous_trading_day"] is True
+    assert history_dates and set(history_dates) == {"2026-04-30"}
+    assert {quote.timestamp for quote in result["overview"]["indices"]} == {"2026-04-30"}
