@@ -117,8 +117,9 @@ class MacroIndicatorUseCase:
         for p in reversed(points):
             if p.actual is not None:
                 return p
-        # Fallback: return last point even if actual is None
-        return points[-1] if points else None
+        # An unpublished observation may be visible in history/calendar,
+        # but it is not the latest released reading.
+        return None
 
     @staticmethod
     def _filter_by_date(points: list[MacroDataPoint], start: str | None, end: str | None) -> list[MacroDataPoint]:

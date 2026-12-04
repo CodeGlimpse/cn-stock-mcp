@@ -314,3 +314,24 @@ def test_lpr_mcp_usecase_preserves_one_year_values_across_akshare_versions(monke
     assert data["latest"]["date"] == "2026-05-20"
     assert data["latest"]["actual"] == 3.01
     assert [point["actual"] for point in data["history"]] == [3.0, 3.01]
+
+
+def test_macro_release_chronology_uses_publication_date_not_report_order(monkeypatch):
+    from cn_stock_mcp.app.usecases.macro_indicator import MacroIndicatorUseCase
+    from cn_stock_mcp.server.schemas import MacroIndicatorRequest
+
+    # Actual AKShare USA CPI sorts report periods, not publication dates.
+    frame = pd.DataFrame([
+        {"时间": "2026-02-01", "发布日期": "2026-04-06", "现值": 0, "前值": 2},
+        {"时间": "2026-03-01", "发布日期": "2026-04-02", "现值": 3, "前值": 0},
+        {"时间": "2026-04-01", "发布日期": pd.NaT, "现值": 99, "前值": 3},
+        {"时间": "2026-05-01", "发布日期": "2026-06-01", "现值": None, "前值": 3},
+    ])
+    from types import SimpleNamespace
+    use_case = MacroIndicatorUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: SimpleNamespace(get_macro_raw=lambda _: frame))
+    request = MacroIndicatorRequest(indicator="cpi", region="usa", include=["latest", "history"], history_n=3)
+    result = use_case.execute(request)
+    assert (result["latest"]["date"], result["latest"]["actual"]) == ("2026-04-06", 0)
+    assert [point["date"] for point in result["history"]] == ["2026-04-02", "2026-04-06", "2026-06-01"]
+    assert use_case.execute(request.model_copy(update={"start_date":"2026-05-01"}))["latest"] is None

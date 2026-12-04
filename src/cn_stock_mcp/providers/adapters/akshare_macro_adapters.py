@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from cn_stock_mcp.app.models.macro import (
     MacroCalendarItem,
     MacroDataFormat,
@@ -58,7 +60,12 @@ def normalize_format_a2(df, entry: MacroEntry) -> list[MacroDataPoint]:
     rows = df.to_dict("records")
     points: list[MacroDataPoint] = []
     for row in rows:
-        date_val = str(row.get("发布日期", row.get("时间", "")))[:10]
+        # AKShare sorts this payload by reporting period, not publication
+        # date. A period label cannot stand in for a missing publication date.
+        try:
+            date_val = date.fromisoformat(str(row.get("发布日期", ""))[:10]).isoformat()
+        except ValueError:
+            continue
         actual = _to_float(row.get("现值"))
         previous = _to_float(row.get("前值"))
         points.append(MacroDataPoint(
@@ -68,7 +75,7 @@ def normalize_format_a2(df, entry: MacroEntry) -> list[MacroDataPoint]:
             previous=previous,
             surprise=None,
         ))
-    return points
+    return sorted(points, key=lambda point: point.date)
 
 
 # ── Format B: NBS wide-table ──────────────────────────────────────
