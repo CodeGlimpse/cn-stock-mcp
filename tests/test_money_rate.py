@@ -146,3 +146,28 @@ def test_money_rate_accepts_renamed_akshare_endpoints(monkeypatch):
                                        start_date="2026-10-01", end_date="2026-10-20"))
     assert data["repo"][0]["FDR007"] == 1.5
     assert calls[-1] == ("history", {"start_date": "20261001", "end_date": "20261020"})
+
+
+def test_money_rate_repo_hist_without_end_uses_bounded_window(monkeypatch):
+    from datetime import datetime
+    from cn_stock_mcp.app.usecases import money_rate
+
+    monkeypatch.setattr(money_rate, "as_shanghai_time",
+                        lambda: datetime.fromisoformat("2027-01-08T00:30:00+08:00"), raising=False)
+    uc = MoneyRateUseCase()
+    provider = MagicMock()
+    provider.get_repo_rate_hist.return_value = []
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: provider)
+
+    for start, end in [("20250101", "20250128"), ("2027-01-04", "20270108")]:
+        uc.execute(MoneyRateRequest(include=["repo"], repo_mode="hist", start_date=start))
+        assert provider.get_repo_rate_hist.call_args.kwargs == {"start_date": start, "end_date": end}
+
+
+def test_money_rate_repo_hist_rejects_invalid_or_reversed_dates():
+    import pytest
+    from pydantic import ValidationError
+
+    for start, end in [("2027-02-29", None), ("2027-01-10", "20270109"), ("not-a-date", None)]:
+        with pytest.raises(ValidationError):
+            MoneyRateRequest(include=["repo"], repo_mode="hist", start_date=start, end_date=end)

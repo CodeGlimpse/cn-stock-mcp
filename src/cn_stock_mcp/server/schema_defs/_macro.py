@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -166,14 +167,25 @@ class MoneyRateRequest(BaseModel):
     interbank_indicator: Literal["隔夜", "1周", "2周", "1月", "3月", "6月", "9月", "1年"] = "隔夜"
     interbank_days: int = Field(default=30, ge=1, le=365, description="Number of recent days for interbank rate")
     repo_mode: Literal["latest", "hist"] = "latest"
-    start_date: str | None = None
-    end_date: str | None = None
+    start_date: str | None = Field(default=None, description="Required for historical repo; YYYY-MM-DD or YYYYMMDD")
+    end_date: str | None = Field(default=None, description="Historical repo end; keep within one month of start_date. If omitted, at most 28 days inclusive through today (Asia/Shanghai).")
     provider: Literal["akshare"] | None = "akshare"
 
     @model_validator(mode="after")
     def validate_request(self):
-        if "repo" in self.include and self.repo_mode == "hist" and not self.start_date:
-            raise ValueError("start_date is required when repo_mode is 'hist'")
+        if "repo" in self.include and self.repo_mode == "hist":
+            if not self.start_date:
+                raise ValueError("start_date is required when repo_mode is 'hist'")
+            for field in ("start_date", "end_date"):
+                raw = getattr(self, field)
+                if raw is not None:
+                    try:
+                        canonical = date.fromisoformat(raw).isoformat()
+                    except ValueError:
+                        canonical = None
+                    if canonical is None or raw not in (canonical, canonical.replace("-", "")):
+                        raise ValueError(f"{field} must be YYYY-MM-DD or YYYYMMDD")
+            validate_date_order(self.start_date, self.end_date)
         self.include = dedupe_include(self.include)  # type: ignore[assignment]
         return self
 

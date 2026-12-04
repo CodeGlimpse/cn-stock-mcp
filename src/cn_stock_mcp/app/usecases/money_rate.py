@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from cn_stock_mcp.app.models.money_rate import MoneyRateResult
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
     adapt_interbank_row,
@@ -8,6 +11,8 @@ from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
     adapt_shibor_row,
     build_money_rate_summary_text,
 )
+
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class MoneyRateUseCase:
@@ -22,6 +27,15 @@ class MoneyRateUseCase:
         repo_mode = request.repo_mode
         start_date = getattr(request, "start_date", None)
         end_date = getattr(request, "end_date", None)
+
+        if "repo" in include and repo_mode == "hist" and end_date is None:
+            start = date.fromisoformat(start_date)
+            remaining = (as_shanghai_time().date() - start).days
+            if remaining < 0:
+                raise ProviderError("INVALID_ARGUMENT", "Historical repo start_date is after today's Shanghai date", retryable=False)
+            # ChinaMoney accepts dates within one month. A 28-day inclusive
+            # default fits even February and never extends past today.
+            end_date = (start + timedelta(days=min(27, remaining))).isoformat().replace("-", "")
 
         provider = self.router.get_provider("akshare")
 
@@ -47,12 +61,7 @@ class MoneyRateUseCase:
                 rows = provider.get_repo_rate_latest()
                 repo = [adapt_repo_row(r) for r in rows]
             else:
-                # historical — need date range
-                eff_start = start_date or "20260101"
-                eff_end = end_date or "20261231"
-                rows = provider.get_repo_rate_hist(
-                    start_date=eff_start, end_date=eff_end
-                )
+                rows = provider.get_repo_rate_hist(start_date=start_date, end_date=end_date)
                 repo = [adapt_repo_row(r) for r in rows]
 
         summary = build_money_rate_summary_text(shibor, interbank, repo)
