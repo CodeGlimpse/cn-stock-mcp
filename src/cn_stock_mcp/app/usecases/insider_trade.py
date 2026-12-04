@@ -3,6 +3,7 @@ from __future__ import annotations
 from cn_stock_mcp.app.models.insider_trade import InsiderTradeResult
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.infra.time_utils import report_quarter_end
 from cn_stock_mcp.providers.adapters.akshare_insider_trade_adapters import (
     adapt_change_row,
     adapt_top10_row,
@@ -33,10 +34,12 @@ class InsiderTradeUseCase:
         if quarter == "auto":
             effective_quarter = self._latest_quarter()
 
+        top10_report_date = None
         if "top10" in include:
             # AKShare expects symbol in "sh600519" / "sz000001" format
             ak_symbol = self._to_ak_symbol(code, resolved.symbol)
-            ak_date = effective_quarter[:4] + effective_quarter[4:]  # YYYYMMDD, e.g. 20250930
+            top10_report_date = report_quarter_end(effective_quarter).isoformat()
+            ak_date = top10_report_date.replace("-", "")
             rows = provider.get_insider_top10(symbol=ak_symbol, date=ak_date)
             top10 = [adapt_top10_row(r) for r in rows]
             if top_n:
@@ -59,6 +62,7 @@ class InsiderTradeUseCase:
             change_count=len(change),
             symbol=resolved.symbol,
             quarter=effective_quarter,
+            top10_report_date=top10_report_date,
             summary=summary,
         )
         return result.model_dump()

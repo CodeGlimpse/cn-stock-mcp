@@ -5,6 +5,7 @@ from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
+from cn_stock_mcp.infra.time_utils import report_quarter_end
 from cn_stock_mcp.providers.adapters.akshare_shareholder_change_adapters import (
     adapt_change_row,
     adapt_top10_row,
@@ -45,19 +46,20 @@ class ShareholderChangeUseCase:
         if quarter == "auto":
             effective_quarter = self._latest_quarter()
 
+        report_date = report_quarter_end(effective_quarter)
+        ak_date = report_date.isoformat().replace("-", "")
+
         if "top10" in include and symbol:
             resolved = self.resolver.resolve(symbol, sec_type)
             code = resolved.symbol.split(".", 1)[0]
             ak_symbol = self._to_ak_symbol(code, resolved.symbol)
-            ak_date = effective_quarter[:4] + effective_quarter[4:]
             rows = provider.get_shareholder_top10(symbol=ak_symbol, date=ak_date)
             top10 = [adapt_top10_row(r) for r in rows]
 
         if "change" in include:
-            cache_key = f"shareholder:change:{effective_quarter}"
+            cache_key = f"shareholder:change:{ak_date}"
             raw_rows = self.change_cache.get(cache_key)
             if raw_rows is None:
-                ak_date = effective_quarter[:4] + effective_quarter[4:]
                 raw_rows = provider.get_shareholder_change(date=ak_date)
                 self.change_cache.set(cache_key, raw_rows)
             change = [adapt_change_row(r) for r in raw_rows]
@@ -83,6 +85,7 @@ class ShareholderChangeUseCase:
             change_count=len(change),
             symbol=resolved_symbol,
             quarter=effective_quarter,
+            report_date=report_date.isoformat(),
             summary=summary,
         )
         return result.model_dump()

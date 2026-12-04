@@ -36,4 +36,5 @@ class ShareholderChangeResult(BaseModel):
     change_count: int = 0
     symbol: str = ""
     quarter: str = ""
+    report_date: str | None = None
     summary: str = ""

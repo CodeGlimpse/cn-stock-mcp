@@ -155,3 +155,13 @@ def test_insider_change_latest_announcements_before_top_n():
     assert [i["shareholder_name"] for i in capped["change"]] == ["最新公告", "同日首条"]
     assert [i["shareholder_name"] for i in full["change"]] == ["最新公告", "同日首条", "同日次条", "旧公告", "日期未知", "无效日期"]
     assert [i["announce_date"] for i in full["change"][-2:]] == [None, None]
+
+
+def test_insider_top10_expands_explicit_quarter_to_eastmoney_date():
+    uc = InsiderTradeUseCase()
+    provider = MagicMock()
+    provider.get_insider_top10.return_value = _make_top10_rows()
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        result = uc.execute(InsiderTradeRequest(include=["top10"], symbol="600519.SH", quarter="20253"))
+    provider.get_insider_top10.assert_called_once_with(symbol="sh600519", date="20250930")
+    assert result["quarter"] == "20253" and result["top10_report_date"] == "2025-09-30"

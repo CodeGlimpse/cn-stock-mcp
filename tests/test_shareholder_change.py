@@ -81,7 +81,7 @@ def test_shareholder_auto_quarter():
 def test_shareholder_change_uses_cache():
     uc = ShareholderChangeUseCase()
     raw = _make_change_rows()
-    uc.change_cache.set("shareholder:change:20250930", raw)
+    uc.change_cache.set("shareholder:change:20251231", raw)
     mock_provider = MagicMock()
     with patch.object(uc.router, "get_provider", return_value=mock_provider):
         req = ShareholderChangeRequest(include=["change"], quarter="20254")
@@ -98,3 +98,18 @@ def test_shareholder_summary():
         req = ShareholderChangeRequest(include=["top10"], symbol="600519.SH", quarter="20254")
         result = uc.execute(req)
     assert "十大股东" in result["summary"]
+
+
+def test_shareholder_explicit_quarter_routes_both_sections_to_quarter_end(monkeypatch):
+    monkeypatch.setattr(ShareholderChangeUseCase, "_shared_change_cache", None)
+    uc = ShareholderChangeUseCase()
+    provider = MagicMock()
+    provider.get_shareholder_top10.return_value = _make_top10_rows()
+    provider.get_shareholder_change.return_value = _make_change_rows()
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        result = uc.execute(ShareholderChangeRequest(
+            include=["top10","change"], symbol="600519.SH", quarter="20254",
+        ))
+    provider.get_shareholder_top10.assert_called_once_with(symbol="sh600519", date="20251231")
+    provider.get_shareholder_change.assert_called_once_with(date="20251231")
+    assert result["quarter"] == "20254" and result["report_date"] == "2025-12-31"

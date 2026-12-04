@@ -102,3 +102,12 @@ def normalize_time_string(raw) -> str | None:
             continue
 
     return value
+
+
+
+def report_quarter_end(value: str) -> date:
+    """Expand a YYYYQ selector or read an already resolved quarter-end date."""
+    if len(value) == 5 and value[-1] in "1234":
+        month_day = {"1": "0331", "2": "0630", "3": "0930", "4": "1231"}
+        value = value[:4] + month_day[value[-1]]
+    return date.fromisoformat(value)

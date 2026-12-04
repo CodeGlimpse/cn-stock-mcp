@@ -35,4 +35,5 @@ class InsiderTradeResult(BaseModel):
     change_count: int = 0
     symbol: str = ""
     quarter: str = ""
+    top10_report_date: str | None = None
     summary: str = ""
