@@ -7,6 +7,7 @@ from cn_stock_mcp.providers.adapters.akshare_valuation_rank_adapters import (
     build_market_valuation_snapshot,
     build_valuation_summary,
     build_valuation_summary_text,
+    latest_dated_valuation_row,
     rank_stock_valuation_items,
 )
 
@@ -21,15 +22,10 @@ class ValuationRankUseCase:
         # latest rows from market-level valuation series
         pe_df = ak._call_ak_quietly(ak._require_ak().stock_a_ttm_lyr)
         pb_df = ak._call_ak_quietly(ak._require_ak().stock_a_all_pb)
-        dy_df = ak._call_ak_quietly(ak._require_ak().stock_a_gxl_lg)
+        dy_df = ak._call_ak_quietly(ak._require_ak().stock_a_gxl_lg, symbol="上证A股")
         hl_df = ak._call_ak_quietly(ak._require_ak().stock_a_high_low_statistics)
 
-        pe_row = pe_df.to_dict(orient="records")[-1] if len(pe_df) > 0 else None
-        pb_row = pb_df.to_dict(orient="records")[-1] if len(pb_df) > 0 else None
-        dy_row = dy_df.to_dict(orient="records")[-1] if len(dy_df) > 0 else None
-        hl_row = hl_df.to_dict(orient="records")[-1] if len(hl_df) > 0 else None
-
-        return pe_row, pb_row, dy_row, hl_row
+        return tuple(latest_dated_valuation_row(frame) for frame in (pe_df, pb_df, dy_df, hl_df))
 
     def execute(self, request) -> dict:
         symbols = request.symbols

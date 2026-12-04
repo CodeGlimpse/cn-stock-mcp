@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import date
+from math import isfinite
+
 from cn_stock_mcp.app.models.valuation_rank import (
     MarketValuationSnapshot,
     StockValuationItem,
@@ -11,7 +14,8 @@ def _to_float(value):
     if value is None or value == "" or value is False:
         return None
     try:
-        return float(value)
+        number = float(value)
+        return number if isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -21,8 +25,29 @@ def _to_int(value):
         return None
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _series_date(row: dict | None) -> str | None:
+    for field in ("date", "日期"):
+        value = (row or {}).get(field)
+        if value is not None:
+            try:
+                return date.fromisoformat(str(value)[:10]).isoformat()
+            except ValueError:
+                continue
+    return None
+
+
+def latest_dated_valuation_row(frame) -> dict | None:
+    latest = None
+    latest_date = ""
+    for row in frame.to_dict(orient="records"):
+        day = _series_date(row)
+        if day and day >= latest_date:
+            latest, latest_date = row, day
+    return latest
 
 
 def build_market_valuation_snapshot(
@@ -31,13 +56,14 @@ def build_market_valuation_snapshot(
     dy_row: dict | None,
     hl_row: dict | None,
 ) -> MarketValuationSnapshot:
-    date = None
-    for row in [pe_row, pb_row, dy_row, hl_row]:
-        if row:
-            date = str(row.get("date") or row.get("日期") or "")[:10] or date
+    input_rows = {"pe": pe_row, "pb": pb_row, "dividend_yield": dy_row, "high_low": hl_row}
+    series_dates = {key: _series_date(row) for key, row in input_rows.items()}
+    covered_dates = {series_dates[key] for key, row in input_rows.items() if row is not None}
+    common_date = next(iter(covered_dates)) if len(covered_dates) == 1 else None
 
     return MarketValuationSnapshot(
-        date=date,
+        date=common_date,
+        series_dates=series_dates,
         pe_ttm_median=_to_float((pe_row or {}).get("middlePETTM")),
         pe_ttm_avg=_to_float((pe_row or {}).get("averagePETTM")),
         pe_lyr_median=_to_float((pe_row or {}).get("middlePELYR")),
@@ -64,6 +90,10 @@ def _market_temperature_score(snapshot: MarketValuationSnapshot | None) -> float
     pb_q = snapshot.pb_quantile_10y if snapshot.pb_quantile_10y is not None else snapshot.pb_quantile_all
     if pe_q is None and pb_q is None:
         return None
+    if pe_q is not None and pb_q is not None and snapshot.series_dates:
+        pe_date = snapshot.series_dates.get("pe")
+        if pe_date is None or pe_date != snapshot.series_dates.get("pb"):
+            return None
     vals = [v for v in [pe_q, pb_q] if v is not None]
     return sum(vals) / len(vals)
 
@@ -163,7 +193,7 @@ def build_valuation_summary_text(summary: ValuationRankSummary, snapshot: Market
         parts.append(f"全A中位PE(TTM){snapshot.pe_ttm_median:.2f}")
         parts.append(f"中位PB{snapshot.pb_median:.2f}")
     if snapshot and snapshot.dividend_yield is not None:
-        parts.append(f"股息率{snapshot.dividend_yield:.2f}%")
+        parts.append(f"{snapshot.dividend_yield_universe}股息率{snapshot.dividend_yield:.2f}%")
     parts.append(f"样本{summary.stock_count}只")
     parts.append(f"低估/中性/高估={summary.low_valuation_count}/{summary.neutral_valuation_count}/{summary.high_valuation_count}")
     return "，".join(parts)

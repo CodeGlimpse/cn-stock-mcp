@@ -110,3 +110,44 @@ def test_valuation_rank_request_schema():
 
     with pytest.raises(ValueError):
         ValuationRankRequest(symbols=["", "  "])
+
+
+def test_valuation_market_snapshot_reports_per_series_dates_and_scope(monkeypatch):
+    from types import SimpleNamespace
+    import pandas as pd
+    from cn_stock_mcp.app.models.quote import Quote
+    from cn_stock_mcp.app.usecases.valuation_rank import ValuationRankUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import ValuationRankRequest
+
+    calls = []
+
+    def dividend(*, symbol="上证A股"):
+        calls.append(symbol)
+        return pd.DataFrame([{"日期": "2026-05-10", "股息率": 0}])
+
+    api = SimpleNamespace(
+        stock_a_ttm_lyr=lambda: pd.DataFrame([
+            {"date": "2026-05-13", "middlePETTM": 18, "quantileInRecent10YearsMiddlePeTtm": .8},
+            {"date": "NaT", "middlePETTM": 999}, {"date": "2026-05-12", "middlePETTM": 11},
+        ]),
+        stock_a_all_pb=lambda: pd.DataFrame([
+            {"date": "2026-05-12", "middlePB": 2, "quantileInRecent10YearsMiddlePB": .4},
+        ]),
+        stock_a_gxl_lg=dividend,
+        stock_a_high_low_statistics=lambda: pd.DataFrame(),
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda _: api)
+    use_case = ValuationRankUseCase()
+    monkeypatch.setattr(use_case.router.zhitu, "get_quotes", lambda **_: [
+        Quote(symbol="600519.SH", sec_type="stock", source="zhitu", pe=10),
+    ])
+    result = use_case.execute(ValuationRankRequest(symbols=["600519.SH"]))
+    market = result["market"]
+    assert market["date"] is None
+    assert market["series_dates"] == {"pe": "2026-05-13", "pb": "2026-05-12",
+                                      "dividend_yield": "2026-05-10", "high_low": None}
+    assert market["pe_ttm_median"] == 18 and market["dividend_yield"] == 0
+    assert calls == ["上证A股"] and market["dividend_yield_universe"] == "上证A股"
+    assert "上证A股股息率0.00%" in result["summary_text"]
+    assert result["summary"]["market_temperature_score"] is None

@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 class MarketValuationSnapshot(BaseModel):
     date: str | None = None
+    series_dates: dict[str, str | None] = Field(default_factory=dict)
+    dividend_yield_universe: str = "上证A股"
     pe_ttm_median: float | None = None
     pe_ttm_avg: float | None = None
     pe_lyr_median: float | None = None
