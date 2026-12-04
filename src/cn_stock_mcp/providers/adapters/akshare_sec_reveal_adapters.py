@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.sec_reveal import (
     ActiveBrokerItem,
     InstitutionDetailItem,
@@ -70,7 +72,11 @@ def adapt_active_broker_row(row: dict) -> ActiveBrokerItem:
 def adapt_institution_detail_row(row: dict) -> InstitutionDetailItem:
     buy = _to_float(row.get("机构席位买入额"))
     sell = _to_float(row.get("机构席位卖出额"))
-    net = None if buy is None and sell is None else (buy or 0.0) - (sell or 0.0)
+    buy = buy if buy is not None and isfinite(buy) else None
+    sell = sell if sell is not None and isfinite(sell) else None
+    net = buy - sell if buy is not None and sell is not None else None
+    if net is not None and not isfinite(net):
+        net = None
     return InstitutionDetailItem(
         code=_clean_str(row.get("股票代码")),
         name=_clean_str(row.get("股票名称")),
@@ -106,7 +112,11 @@ def build_sec_reveal_summary(stock_buy, stock_sell, active, inst_detail, inst_tr
         parts.append(f"活跃营业部{len(active)}家，净买入{len(net_in)}家")
     if inst_detail:
         pos = [i for i in inst_detail if i.inst_net_amount is not None and i.inst_net_amount > 0]
-        parts.append(f"机构明细{len(inst_detail)}条，净买入{len(pos)}条")
+        unknown = sum(i.inst_net_amount is None for i in inst_detail)
+        detail_text = f"机构明细{len(inst_detail)}条，净买入{len(pos)}条"
+        if unknown:
+            detail_text += f"，净额未知{unknown}条"
+        parts.append(detail_text)
     if inst_trace:
         pos = [i for i in inst_trace if i.net_amount is not None and i.net_amount > 0]
         parts.append(f"机构追踪{len(inst_trace)}只，净买入{len(pos)}只")

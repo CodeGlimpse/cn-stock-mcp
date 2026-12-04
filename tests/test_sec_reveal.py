@@ -136,3 +136,26 @@ def test_sec_reveal_iso_dates_are_canonical_before_cache_and_akshare():
 def test_sec_reveal_rejects_invalid_calendar_dates(args):
     with pytest.raises(ValueError):
         SecRevealRequest(**args)
+
+
+def test_sec_reveal_institution_net_requires_both_observed_legs():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    use_case = SecRevealUseCase()
+    use_case.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_lhb_institution_detail_sina.return_value = [
+        {"股票代码": code, "机构席位买入额": buy, "机构席位卖出额": sell}
+        for code, buy, sell in [
+            ("600001", 20, None), ("600002", float("nan"), 4),
+            ("600003", 4, float("inf")), ("600004", 6, 0), ("600005", 0, 0),
+        ]
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        result = use_case.execute(SecRevealRequest(include=["institution_detail"], sort_by="inst_net_amount"))
+    rows = result["institution_detail"]
+    assert [(r["code"], r["inst_net_amount"]) for r in rows] == [
+        ("600004", 6), ("600005", 0), ("600001", None), ("600002", None), ("600003", None),
+    ]
+    assert rows[-2]["inst_buy_amount"] is None and rows[-1]["inst_sell_amount"] is None
+    assert "净买入1条" in result["summary"] and "净额未知3条" in result["summary"]
