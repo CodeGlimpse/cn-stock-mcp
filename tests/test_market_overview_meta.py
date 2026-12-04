@@ -114,3 +114,38 @@ def test_market_overview_uses_real_akshare_fallback_on_zhitu_outage(monkeypatch)
     brief.router = uc.router
     with pytest.raises(ProviderError, match="no index data"):
         brief.execute(MarketBriefRequest(include_pools=False))
+
+
+def test_market_overview_cache_respects_effective_provider_order(monkeypatch):
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.server.schemas import MarketOverviewRequest
+
+    monkeypatch.setattr(MarketOverviewUseCase, "_shared_overview_cache", None)
+    use_case = MarketOverviewUseCase()
+    router = _Router(zhitu_fail=False, zhitu_indices=[{"symbol":"000001.SH", "value": 1000}])
+    use_case.router = router
+    calls = []
+    strict = False
+
+    def select(*, preferred, **_):
+        primary = preferred or "zhitu"
+        return ProviderSelection(primary=primary, fallback=[] if strict else ["akshare" if primary == "zhitu" else "zhitu"])
+
+    router.choose_provider = select
+    for name, provider in router.providers.items():
+        original = provider.get_market_overview
+        provider.get_market_overview = lambda market, wrapped=original, source=name: (calls.append(source), wrapped(market))[1]
+
+    def run(provider):
+        return use_case.execute(MarketOverviewRequest(provider=provider))
+
+    assert run("mixed")["source"] == "zhitu"
+    assert run("akshare")["source"] == "akshare"
+    assert run("mixed")["source"] == "zhitu"
+    assert run("akshare")["meta"]["selected_primary"] == "akshare"
+    assert calls == ["zhitu", "akshare"]
+
+    strict = True
+    final = run("akshare")
+    assert final["meta"]["selected_fallback"] == [] and final["source"] == "akshare"
+    assert calls == ["zhitu", "akshare", "akshare"]

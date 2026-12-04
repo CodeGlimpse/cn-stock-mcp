@@ -18,16 +18,20 @@ class MarketOverviewUseCase:
         self.overview_cache = MarketOverviewUseCase._shared_overview_cache
 
     def execute(self, request):
-        cache_key = f"overview:{request.market}"
-        cached = self.overview_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
         selection = self.router.choose_provider(
             tool_name="market_overview",
             sec_type="index",
             preferred=(None if request.provider == "mixed" else request.provider),
         )
+        # Resolve the active route before reading the shared cache. A cached
+        # result from a different provider order or fallback policy is not
+        # an observation for this request.
+        route = ",".join((selection.primary, *selection.fallback))
+        cache_key = f"overview:{request.market}:{route}"
+        cached = self.overview_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         result, fallback_meta = run_with_fallback_meta(
             self.router,
             selection,

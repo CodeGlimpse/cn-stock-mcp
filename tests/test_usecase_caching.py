@@ -120,14 +120,25 @@ def test_stock_quote_does_not_reuse_fallback_cache_for_primary_only_request(monk
 
 # --- market_overview cache ---
 
-def test_market_overview_uses_cache_on_second_call():
-    uc = MarketOverviewUseCase()
-    fake_overview = {"market": "CN", "indices": [], "source": "zhitu", "meta": {}}
-    uc.overview_cache.set("overview:CN", fake_overview)
+def test_market_overview_uses_cache_on_second_call(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases import market_overview
 
+    monkeypatch.setattr(MarketOverviewUseCase, "_shared_overview_cache", None)
+    calls = []
+
+    def load(router, selection, *args, **kwargs):
+        calls.append(selection.primary)
+        return {"market": "CN", "indices": [{"symbol": "000001.SH", "price": 1000}]}, SimpleNamespace(
+            selected_primary=selection.primary, selected_fallback=selection.fallback,
+            attempted=[selection.primary], final_provider=selection.primary, used_fallback=False,
+        )
+
+    monkeypatch.setattr(market_overview, "run_with_fallback_meta", load)
+    uc = MarketOverviewUseCase()
     req = _make_overview_request()
-    result = uc.execute(req)
-    assert result == fake_overview
+    assert uc.execute(req) == uc.execute(req)
+    assert len(calls) == 1
 
 
 # --- technical_indicator cache ---
