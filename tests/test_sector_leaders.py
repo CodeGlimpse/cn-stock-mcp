@@ -102,3 +102,25 @@ def test_sector_leaders_concept_type():
     result = uc.execute(req)
     assert result["sector_type"] == "concept"
     assert len(result["leaders"]) == 2
+
+
+def test_leaders_respect_requested_direction_and_exclude_unobserved_scores():
+    from cn_stock_mcp.server.schemas import SectorLeadersRequest
+
+    class SparseBatch(_Batch):
+        def execute(self, req):
+            response = super().execute(req)
+            response["items"][2]["relative_strength"] = None
+            response["items"][2]["return"] = float("nan")
+            return response
+
+    uc = SectorLeadersUseCase()
+    uc.sector_lookup = _Lookup()
+    uc.batch_review = SparseBatch()
+    result = uc.execute(SectorLeadersRequest(
+        sector_name="测试", trade_date="2026-05-08", top_n=3, descending=False,
+    ))
+    assert [row["symbol"] for row in result["leaders"]] == ["B.SH", "A.SH"]
+    assert [row["symbol"] for row in result["draggers"]] == ["B.SH", "A.SH"]
+    assert result["meta"]["ranked_count"] == 2
+    assert len(result["items"]) == 3

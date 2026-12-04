@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -16,13 +17,12 @@ class SectorLeadersUseCase:
 
     @staticmethod
     def _rank(items: list[dict], key: str, descending: bool = True, top_n: int = 3) -> list[dict]:
-        def _v(item):
-            value = item.get(key)
-            if value is None:
-                return float("-inf") if descending else float("inf")
-            return value
+        observed = [item for item in items if SectorLeadersUseCase._observed(item.get(key))]
+        return sorted(observed, key=lambda item: item[key], reverse=descending)[:top_n]
 
-        return sorted(items, key=_v, reverse=descending)[:top_n]
+    @staticmethod
+    def _observed(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
 
     def execute(self, request):
         members_resp = self.sector_lookup.execute(
@@ -58,12 +58,12 @@ class SectorLeadersUseCase:
         )
 
         items = batch_resp.get("items", [])
-        leaders = self._rank(items, key=request.sort_by, descending=True, top_n=request.top_n)
+        leaders = self._rank(items, key=request.sort_by, descending=request.descending, top_n=request.top_n)
         followers = [
             item
             for item in self._rank(items, key="relative_strength", descending=True, top_n=max(request.top_n * 3, 10))
             if item.get("symbol") not in {x.get("symbol") for x in leaders}
-            and item.get("return") is not None
+            and self._observed(item.get("return"))
             and item.get("return") > 0
         ][: request.top_n]
         draggers = self._rank(items, key="return", descending=False, top_n=request.top_n)
@@ -93,7 +93,7 @@ class SectorLeadersUseCase:
                 "return_mode": getattr(request, "return_mode", "full"),
                 "filtered_from": len(items),
                 "filtered_count": len(items),
-                "ranked_count": min(len(items), request.top_n),
+                "ranked_count": len(leaders),
                 "lookup_meta": members_resp.get("meta", {}),
             },
             "summary": (
