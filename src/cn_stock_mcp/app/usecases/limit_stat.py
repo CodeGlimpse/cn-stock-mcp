@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.security import redact_sensitive_text
-from cn_stock_mcp.app.models.limit_stat import LimitStatSummary
 from cn_stock_mcp.providers.adapters.akshare_limit_stat_adapters import (
     build_limit_stat_summary,
     build_limit_stat_summary_text,
@@ -13,7 +12,6 @@ from cn_stock_mcp.providers.errors import ProviderError
 class LimitStatUseCase:
     def __init__(self) -> None:
         self.router = ProviderRouter()
-        self._limit_down_error: dict | None = None
 
     def _resolve_effective_trade_date(self, requested_trade_date: str | None) -> tuple[str, dict]:
         from datetime import datetime
@@ -43,22 +41,20 @@ class LimitStatUseCase:
             "source": calendar.get("source"),
         }
 
-    def _get_limit_down_count(self, trade_date: str) -> int:
+    def _get_limit_down_count(self, trade_date: str) -> tuple[int | None, dict | None]:
         """Get limit-down count from zhitu market_pool."""
         try:
             provider = self.router.get_provider("zhitu")
             items = provider.get_market_pool(pool_type="limit_down", trade_date=trade_date)
-            self._limit_down_error = None
-            return len(items)
+            return len(items), None
         except Exception as exc:
-            self._limit_down_error = {
+            return None, {
                 "section": "limit_down",
                 "error_code": getattr(exc, "code", "PROVIDER_UNAVAILABLE"),
                 "message": redact_sensitive_text(exc),
                 "retryable": getattr(exc, "retryable", True),
                 "provider": "zhitu",
             }
-            return 0
 
     def execute(self, request) -> dict:
         effective_trade_date, calendar_meta = self._resolve_effective_trade_date(
@@ -71,7 +67,8 @@ class LimitStatUseCase:
         limit_up_items = []
         broken_limit_items = []
         previous_limit_items = []
-        limit_down_count = 0
+        limit_down_count = None
+        limit_down_error = None
 
         if "limit_up" in include or "summary" in include:
             limit_up_items = provider.get_limit_up_pool(effective_trade_date)
@@ -83,11 +80,9 @@ class LimitStatUseCase:
             previous_limit_items = provider.get_previous_day_limit_pool(effective_trade_date)
 
         if "limit_down" in include or "summary" in include:
-            limit_down_count = self._get_limit_down_count(effective_trade_date)
+            limit_down_count, limit_down_error = self._get_limit_down_count(effective_trade_date)
 
-        errors = []
-        if self._limit_down_error is not None:
-            errors.append(self._limit_down_error)
+        errors = [limit_down_error] if limit_down_error is not None else []
 
         summary = build_limit_stat_summary(
             trade_date=effective_trade_date,
@@ -98,6 +93,8 @@ class LimitStatUseCase:
         )
 
         summary_text = build_limit_stat_summary_text(summary)
+        if limit_down_error is not None:
+            summary_text += "；跌停数据不可用"
 
         result: dict = {
             "trade_date": effective_trade_date,

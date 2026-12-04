@@ -258,3 +258,39 @@ def test_limit_stat_request_dedup_include():
 
     req = LimitStatRequest(include=["summary", "summary", "limit_up"])
     assert req.include == ["summary", "limit_up"]
+
+
+def test_limit_stat_limit_down_error_is_unknown_and_request_local(monkeypatch):
+    from unittest.mock import MagicMock
+    from cn_stock_mcp.app.usecases.limit_stat import LimitStatUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import LimitStatRequest
+
+    use_case = LimitStatUseCase()
+    akshare, zhitu = MagicMock(), MagicMock()
+    akshare.get_trading_calendar.return_value = {"is_trading_day": True}
+    akshare.get_limit_up_pool.return_value = []
+    akshare.get_broken_limit_pool.return_value = []
+    zhitu.get_market_pool.side_effect = [
+        ProviderError("PROVIDER_UNAVAILABLE", "fixture downtime", retryable=True),
+        [],
+    ]
+    monkeypatch.setattr(use_case.router, "get_provider", {"akshare": akshare, "zhitu": zhitu}.__getitem__)
+
+    def call(include):
+        return use_case.execute(LimitStatRequest(include=include, trade_date="2026-05-13"))
+
+    failed = call(["summary", "limit_down"])
+    assert failed["partial_failure"]
+    assert failed["limit_down_count"] is None and failed["stat"].limit_down_count is None
+    assert failed["errors"][0]["section"] == "limit_down"
+    assert "跌停数据不可用" in failed["summary_text"]
+
+    omitted = call(["limit_up"])
+    assert not omitted["partial_failure"] and omitted["errors"] == []
+    assert "limit_down_count" not in omitted
+
+    observed_zero = call(["summary", "limit_down"])
+    assert not observed_zero["partial_failure"] and observed_zero["errors"] == []
+    assert observed_zero["limit_down_count"] == observed_zero["stat"].limit_down_count == 0
+    assert zhitu.get_market_pool.call_count == 2

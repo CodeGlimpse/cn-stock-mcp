@@ -112,7 +112,7 @@ def build_limit_stat_summary(
     limit_up_items: list[LimitUpItem],
     broken_limit_items: list[BrokenLimitItem],
     previous_limit_items: list[PreviousDayLimitItem],
-    limit_down_count: int = 0,
+    limit_down_count: int | None = None,
 ) -> LimitStatSummary:
     """Build aggregated limit statistics from raw pool items."""
     limit_up_count = len(limit_up_items)
@@ -183,7 +183,7 @@ def build_limit_stat_summary_text(summary: LimitStatSummary) -> str:
         parts.append(f"炸板{summary.broken_limit_count}只")
     if summary.seal_rate is not None:
         parts.append(f"封板率{summary.seal_rate:.1f}%")
-    if summary.limit_down_count > 0:
+    if summary.limit_down_count is not None and summary.limit_down_count > 0:
         parts.append(f"跌停{summary.limit_down_count}只")
 
     # Consecutive boards

@@ -69,7 +69,7 @@ class LimitStatSummary(BaseModel):
     trade_date: str
     limit_up_count: int = 0
     broken_limit_count: int = 0
-    limit_down_count: int = 0
+    limit_down_count: int | None = None
     seal_rate: float | None = None  # 封板率 = limit_up / (limit_up + broken_limit)
     avg_consecutive_boards: float | None = None
     max_consecutive_boards: int = 0
