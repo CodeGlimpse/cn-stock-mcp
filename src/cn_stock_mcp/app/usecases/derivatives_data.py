@@ -49,10 +49,8 @@ class DerivativesDataUseCase:
                 option_list.extend(adapt_option_szse_row(r) for r in rows)
 
             # Filter by option type
-            if option_type_filter == "call":
-                option_list = [o for o in option_list if o.option_type and "购" in o.option_type]
-            elif option_type_filter == "put":
-                option_list = [o for o in option_list if o.option_type and "沽" in o.option_type]
+            if option_type_filter in {"call", "put"}:
+                option_list = [o for o in option_list if o.side == option_type_filter]
 
         if "qvix" in include:
             rows = provider.get_qvix(underlying=qvix_underlying)

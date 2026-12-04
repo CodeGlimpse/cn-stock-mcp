@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, computed_field
 
 
 class FuturesSpotItem(BaseModel):
@@ -43,7 +45,7 @@ class OptionContractItem(BaseModel):
     contract_code: str | None = None                  # 合约交易代码
     name: str | None = None                           # 合约简称
     underlying: str | None = None                     # 标的
-    option_type: str | None = None                    # 认购/认沽
+    option_type: str | None = None                    # Provider label/code
     strike: float | None = None                       # 行权价
     unit: int | None = None                           # 合约单位
     expire_date: str | None = None                    # 到期日
@@ -53,6 +55,17 @@ class OptionContractItem(BaseModel):
     lower_limit: float | None = None                  # 跌停价格
     prev_settle: float | None = None                  # 前结算价
     total_position: float | None = None               # 合约总持仓
+
+
+    @computed_field
+    @property
+    def side(self) -> Literal["call", "put"] | None:
+        label = (self.option_type or "").strip().upper()
+        if label in {"C", "认购", "认购期权"}:
+            return "call"
+        if label in {"P", "认沽", "认沽期权"}:
+            return "put"
+        return None
 
 
 class QVIXItem(BaseModel):

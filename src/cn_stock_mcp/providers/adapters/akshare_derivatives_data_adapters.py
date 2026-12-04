@@ -71,6 +71,13 @@ def adapt_futures_hist_row(row: dict) -> FuturesHistItem:
 
 # ── Option List (SSE) ─────────────────────────────────────────────
 
+def _option_label(value) -> str | None:
+    if value is None:
+        return None
+    label = str(value).strip()
+    return label if label and label.lower() not in {"nan", "nat", "none", "--", "-"} else None
+
+
 def adapt_option_sse_row(row: dict) -> OptionContractItem:
     """Adapt a row from ak.option_current_day_sse()."""
     return OptionContractItem(
@@ -78,7 +85,7 @@ def adapt_option_sse_row(row: dict) -> OptionContractItem:
         contract_code=str(row.get("合约交易代码", "")) or None,
         name=str(row.get("合约简称", "")) or None,
         underlying=str(row.get("标的券名称及代码", "")) or None,
-        option_type=str(row.get("类型", "")) or None,
+        option_type=_option_label(row.get("类型")),
         strike=_to_float(row.get("行权价")),
         unit=_to_int(row.get("合约单位")),
         expire_date=str(row.get("到期日", ""))[:10] or None,
@@ -95,7 +102,7 @@ def adapt_option_szse_row(row: dict) -> OptionContractItem:
         contract_code=str(row.get("合约代码", "")) or None,
         name=str(row.get("合约简称", "")) or None,
         underlying=str(row.get("标的证券简称(代码)", "")) or None,
-        option_type=str(row.get("合约类型", "")) or None,
+        option_type=_option_label(row.get("合约类型")),
         strike=_to_float(row.get("行权价")),
         unit=_to_int(row.get("合约单位")),
         expire_date=str(row.get("到期日", ""))[:10] or None,
@@ -142,9 +149,13 @@ def build_derivatives_summary_text(
             parts.append(f"最新收盘{latest.close}")
 
     if option_list:
-        call = [o for o in option_list if o.option_type and "购" in o.option_type]
-        put = [o for o in option_list if o.option_type and "沽" in o.option_type]
-        parts.append(f"期权合约{len(option_list)}只(购{len(call)}/沽{len(put)})")
+        call = sum(o.side == "call" for o in option_list)
+        put = sum(o.side == "put" for o in option_list)
+        unknown = len(option_list) - call - put
+        counts = f"购{call}/沽{put}"
+        if unknown:
+            counts += f"/未知{unknown}"
+        parts.append(f"期权合约{len(option_list)}只({counts})")
 
     if qvix:
         latest = qvix[-1]

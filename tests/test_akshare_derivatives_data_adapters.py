@@ -200,3 +200,32 @@ def test_derivatives_tool_supports_same_sina_pta_spot_on_both_akshare_versions(m
     assert result["futures_spot_count"] == 1
     row, = result["futures_spot"]
     assert (row["symbol"], row["price"], row["position"]) == ("TA0", 5000, 12)
+
+
+def test_derivatives_option_side_filters_exchange_codes_and_chinese_labels(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.derivatives_data import DerivativesDataUseCase
+    from cn_stock_mcp.server.schemas import DerivativesDataRequest
+
+    uc = DerivativesDataUseCase()
+    provider = SimpleNamespace(
+        get_option_list_sse=lambda: [
+            {"合约编码": "SSE-C", "类型":"C"}, {"合约编码": "SSE-P", "类型":"P"},
+            {"合约编码": "SSE-unknown", "类型": None},
+        ],
+        get_option_list_szse=lambda: [
+            {"合约编码": "SZSE-C", "合约类型":"认购期权"},
+            {"合约编码": "SZSE-P", "合约类型":"认沽"},
+            {"合约编码": "SZSE-unknown", "合约类型":"非认购"},
+        ],
+    )
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: provider)
+    for side, expected in [("call", ["SSE-C","SZSE-C"]),("put",["SSE-P","SZSE-P"])]:
+        result = uc.execute(DerivativesDataRequest(include=["option_list"], option_exchange="both", option_type_filter=side))
+        assert [row["code"] for row in result["option_list"]] == expected
+        assert {row["side"] for row in result["option_list"]} == {side}
+    all_rows = uc.execute(DerivativesDataRequest(include=["option_list"], option_exchange="both"))
+    assert all_rows["option_list"][0]["option_type"] == "C"
+    assert all_rows["option_list"][2]["option_type"] is None
+    assert [row["side"] for row in all_rows["option_list"]] == ["call","put",None,"call","put",None]
+    assert "购2/沽2/未知2" in all_rows["summary"]
