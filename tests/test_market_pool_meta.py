@@ -173,3 +173,25 @@ def test_market_pool_reuses_rows_without_reusing_other_requests_calendar(monkeyp
 
     assert len(uc.router.providers["akshare"].pool_calls) == 1
     assert len(uc.router.providers["akshare"].calendar_calls) == 2
+
+
+def test_market_pool_does_not_treat_an_uncovered_day_as_closed(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    usecase = MarketPoolUseCase()
+    usecase.router = _Router()
+    provider = usecase.router.providers["akshare"]
+    monkeypatch.setattr(provider, "get_trading_calendar", lambda **kw: {
+        "is_trading_day": None, "previous_trading_day": "2026-05-08",
+        "coverage": {"query_covered": False},
+    })
+
+    with pytest.raises(ProviderError, match="2026-05-11") as exc:
+        usecase.execute(SimpleNamespace(pool_type="limit_up", trade_date="2026-05-11", limit=1, provider="zhitu"))
+    assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
+    assert not provider.pool_calls
