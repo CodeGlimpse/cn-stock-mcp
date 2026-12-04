@@ -195,7 +195,7 @@ Last Updated: 2026-09-05
   - fund：`akshare` 本地派生（基于基金历史 K 线计算）
 - market_pool / stock_orderbook / stock_profile：`zhitu`
 - capital_flow / stock_financial / limit_stat / northbound / index_compose：`akshare`
-- earnings_quality：`akshare`（复用 `stock_financial` 快照）
+- earnings_quality：`akshare`（复用 `stock_financial` 快照）。缺失或非有限指标不参与计算；没有可评分指标时返回 `score: null`、`label: "unknown"`。
 - macro_indicator：`akshare`
 - dragon_tiger：`akshare`
 - etf_snapshot：`akshare`

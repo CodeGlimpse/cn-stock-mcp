@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.earnings_quality import EarningsQualityMetrics, EarningsQualityResult
 from cn_stock_mcp.app.models.financial import FinancialSnapshot
 
@@ -8,37 +10,40 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def _finite(value: float | None) -> float | None:
+    return value if value is not None and isfinite(value) else None
+
+
+def _ratio(numerator: float | None, denominator: float | None) -> float | None:
+    if numerator is None or denominator in (None, 0):
+        return None
+    return _finite(numerator / denominator)
+
+
 def build_metrics(snapshot: FinancialSnapshot, symbol: str) -> EarningsQualityMetrics:
-    deduct_ratio = None
-    if snapshot.net_profit and snapshot.deduct_net_profit is not None and snapshot.net_profit != 0:
-        deduct_ratio = snapshot.deduct_net_profit / snapshot.net_profit
-
-    growth_gap = None
-    if snapshot.net_profit_yoy is not None and snapshot.deduct_net_profit_yoy is not None:
-        growth_gap = snapshot.net_profit_yoy - snapshot.deduct_net_profit_yoy
-
-    cash_eps_ratio = None
-    if snapshot.basic_eps and snapshot.per_operating_cash_flow is not None and snapshot.basic_eps != 0:
-        cash_eps_ratio = snapshot.per_operating_cash_flow / snapshot.basic_eps
+    # Pandas represents some missing upstream numeric cells as NaN. Treat
+    # them as absent before calculating or scoring any financial evidence.
+    observed = {
+        name: _finite(getattr(snapshot, name))
+        for name in (
+            "net_profit", "deduct_net_profit", "net_profit_yoy", "deduct_net_profit_yoy",
+            "operating_revenue", "revenue_yoy", "basic_eps", "per_operating_cash_flow",
+            "roe_weighted", "sale_net_margin", "assets_debt_ratio",
+        )
+    }
+    profit_growth, deduct_growth = observed["net_profit_yoy"], observed["deduct_net_profit_yoy"]
+    growth_gap = (
+        _finite(profit_growth - deduct_growth) if profit_growth is not None and deduct_growth is not None else None
+    )
 
     return EarningsQualityMetrics(
         symbol=symbol,
         report_date=snapshot.report_date,
         quarter_name=snapshot.quarter_name,
-        net_profit=snapshot.net_profit,
-        deduct_net_profit=snapshot.deduct_net_profit,
-        net_profit_yoy=snapshot.net_profit_yoy,
-        deduct_net_profit_yoy=snapshot.deduct_net_profit_yoy,
-        operating_revenue=snapshot.operating_revenue,
-        revenue_yoy=snapshot.revenue_yoy,
-        basic_eps=snapshot.basic_eps,
-        per_operating_cash_flow=snapshot.per_operating_cash_flow,
-        cash_eps_ratio=cash_eps_ratio,
-        roe_weighted=snapshot.roe_weighted,
-        sale_net_margin=snapshot.sale_net_margin,
-        assets_debt_ratio=snapshot.assets_debt_ratio,
-        deduct_profit_ratio=deduct_ratio,
+        deduct_profit_ratio=_ratio(observed["deduct_net_profit"], observed["net_profit"]),
         profit_growth_gap=growth_gap,
+        cash_eps_ratio=_ratio(observed["per_operating_cash_flow"], observed["basic_eps"]),
+        **observed,
     )
 
 
@@ -49,6 +54,12 @@ def score_earnings_quality(metrics: EarningsQualityMetrics) -> tuple[float | Non
 
     if metrics.net_profit is None and metrics.deduct_net_profit is None:
         return None, "unknown", ["missing_profit_data"], {"reason": "missing net/deduct profit"}
+
+    if all(value is None for value in (
+        metrics.deduct_profit_ratio, metrics.profit_growth_gap, metrics.cash_eps_ratio,
+        metrics.roe_weighted, metrics.assets_debt_ratio,
+    )):
+        return None, "unknown", ["missing_score_inputs"], {"reason": "no usable scoring metrics"}
 
     score = 50.0
 

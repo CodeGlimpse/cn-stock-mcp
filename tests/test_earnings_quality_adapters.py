@@ -81,3 +81,23 @@ def test_earnings_quality_request_schema():
 
     req = EarningsQualityRequest(symbol="000001.SZ")
     assert req.symbol == "000001.SZ"
+
+
+def test_nonfinite_metrics_do_not_turn_into_negative_quality_evidence():
+    snap = FinancialSnapshot(symbol="A", net_profit=100, deduct_net_profit=90,
+                             basic_eps=1, per_operating_cash_flow=float("nan"),
+                             roe_weighted=float("nan"), assets_debt_ratio=float("inf"))
+    metrics = build_metrics(snap, "A")
+    score, label, tags, diagnostics = score_earnings_quality(metrics)
+    assert (score, label, tags) == (62, "fair", ["good_deduct_ratio"])
+    assert metrics.cash_eps_ratio is None and metrics.roe_weighted is None
+    assert diagnostics == {"deduct_profit_ratio": 0.9}
+
+
+@pytest.mark.parametrize("profit", [100.0, 0.0, float("nan")])
+def test_missing_all_score_inputs_does_not_fabricate_baseline_quality(profit):
+    snap = FinancialSnapshot(symbol="A", net_profit=profit, assets_debt_ratio=float("nan"))
+    metrics = build_metrics(snap, "A")
+    score, label, tags, _ = score_earnings_quality(metrics)
+    assert score is None and label == "unknown"
+    assert "high_leverage" not in tags
