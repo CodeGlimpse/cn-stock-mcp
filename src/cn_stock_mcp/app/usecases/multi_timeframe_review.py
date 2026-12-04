@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import date, datetime
 from statistics import median, pstdev
 from types import SimpleNamespace
 
+from cn_stock_mcp.app.services.market_session import SHANGHAI
 from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     REVIEW_METRIC_SCHEMA,
@@ -97,20 +99,36 @@ class MultiTimeframeReviewUseCase:
             },
         }
 
+    @staticmethod
+    def _observed_by(value, cutoff: date) -> bool:
+        if not isinstance(value, str):
+            return False
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            return False
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(SHANGHAI)
+        return stamp.date() <= cutoff
+
     def _build_timeframe_card(self, request, interval: str) -> dict:
+        cutoff = date.fromisoformat(request.trade_date) if request.trade_date else None
+        end_date = cutoff.isoformat() if cutoff else request.end_date
         history_resp = self.stock_history.execute(
             SimpleNamespace(
                 symbol=request.symbol,
                 sec_type=request.sec_type,
                 interval=interval,
                 start_date=request.start_date,
-                end_date=request.end_date,
+                end_date=end_date,
                 limit=request.limit,
                 adjust="none",
                 provider=None,
             )
         )
         items = history_resp.get("items", [])
+        if cutoff:
+            items = [bar for bar in items if self._observed_by(getattr(bar, "time", None), cutoff)]
         if len(items) < 2:
             raise ProviderError("EMPTY_RESULT", f"Not enough bars for interval {interval}", retryable=False)
 
@@ -132,11 +150,17 @@ class MultiTimeframeReviewUseCase:
                         interval=interval,
                         indicator=indicator,
                         start_date=request.start_date,
-                        end_date=request.end_date,
+                        end_date=end_date,
                         limit=min(request.limit, 120),
                         provider=None,
                     )
                 )
+                if cutoff:
+                    points = [
+                        point for point in series.get("items", [])
+                        if self._observed_by(point.get("time"), cutoff)
+                    ]
+                    series = {**series, "items": points}
                 indicator_payloads[indicator] = series
             except Exception as exc:
                 indicator_errors.append({
