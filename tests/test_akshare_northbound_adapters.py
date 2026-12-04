@@ -153,7 +153,7 @@ def test_build_daily_summary_north_only():
     ]
     summary = build_daily_summary_from_flow_summary(rows)
     assert summary.sh_north_net_buy == pytest.approx(10.5)
-    assert summary.total_north_net_buy == pytest.approx(10.5)
+    assert summary.total_north_net_buy is None
 
 
 # ---- build_northbound_summary_text ----
@@ -169,7 +169,7 @@ def test_summary_text_inflow():
     )
     history = [NorthboundFlowRecord(date="2026-05-08", hold_market_cap=2.1e12, leading_stock="贵州茅台")]
     text = build_northbound_summary_text(daily, history)
-    assert "净流入24.00亿" in text
+    assert "成交净买入24.00亿" in text
     assert "沪股通15.30亿" in text
     assert "深股通8.70亿" in text
     assert "持股市值" in text
@@ -183,7 +183,7 @@ def test_summary_text_outflow():
         total_north_net_buy=-8.38,
     )
     text = build_northbound_summary_text(daily, [])
-    assert "净流出" in text
+    assert "成交净卖出8.38亿" in text
 
 
 def test_summary_text_empty():
@@ -221,3 +221,24 @@ def test_northbound_request_dedup_include():
 
     req = NorthboundRequest(include=["daily_summary", "daily_summary", "history"])
     assert req.include == ["daily_summary", "history"]
+
+
+def test_northbound_totals_use_same_northbound_session_and_preserve_zero():
+    rows = [
+        {"交易日": "2026-05-11", "板块": "港股通(沪)", "资金方向": "南向", "成交净买额": 99},
+        {"交易日": "2026-05-08", "板块": "沪股通", "资金方向": "北向", "成交净买额": 10},
+        {"交易日": "2026-05-07", "板块": "深股通", "资金方向": "北向", "成交净买额": 20},
+    ]
+    summary = build_daily_summary_from_flow_summary(rows)
+    assert summary.trade_date == "2026-05-08"
+    assert summary.sh_north_net_buy == 10
+    assert summary.sz_north_net_buy is None
+    assert summary.total_north_net_buy is None
+    assert "沪股通10.00亿" in build_northbound_summary_text(summary, [])
+
+    rows += [{"交易日": "2026-05-08", "板块": "深股通", "资金方向": "北向", "成交净买额": -10}]
+    summary = build_daily_summary_from_flow_summary(rows)
+    assert summary.total_north_net_buy == 0.0
+    text = build_northbound_summary_text(summary, [])
+    assert "成交净买额0.00亿" in text
+    assert "净流入" not in text and "净流出" not in text

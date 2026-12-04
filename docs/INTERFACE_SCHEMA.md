@@ -235,6 +235,7 @@ Last Updated: 2026-09-05
 - `stock_profile`：公司基本面（profile/dividends/unlocks/quarter_profits/valuation/dividend_summary/unlock_risk）
 - `sector_rotation_review`：跨板块比较（rankings/buckets/rotation）
 - `capital_flow`：资金流向（`flow_type=market/individual/industry/concept`）；其中 `flow_type=market` 返回 `records`（历史序列）和 `market_summary`（指定 trade_date 的当日摘要）。注意 `market_summary.avg_main_net_inflow_pct` 虽字段名带 `avg`，当前实际语义是 **当日主力资金净流入占比**，不是区间平均值。`flow_type=industry/concept` 返回榜单型 `items`，其中 `rank` 表示**上游原始涨跌幅排名**，不是当前按 `net_amount` 重排后的序号。资金流结果带有进程内缓存：新鲜缓存直接返回；上游失败时默认 `allow_stale=false`，不返回旧缓存，只有显式传 `allow_stale=true` 且缓存未超过允许年龄时才返回，并在 `data.meta` 标记 `stale=true` 与 `stale_age_seconds`。板块资金流会在主 endpoint 返回空结果或失败时尝试备用 `stock_sector_fund_flow_rank`，并在 `data.meta` 记录 `endpoint_used` 与 `used_fallback_endpoint`。
+- `northbound`：日摘要采用源数据中有沪股通或深股通记录的最新北向交易日。仅在该日两路成交净买额均已知时返回两路合计；缺一路为 `null`，抵销为 `0`。摘要中的成交净买卖额不等同于资金净流入。
 - `stock_financial`：财务数据三层视图（snapshot/history/details）
 - `limit_stat`：短线情绪统计（封板率/连板分布/炸板/昨涨停今继续率；返回 `partial_failure` + `errors` 标记跌停数据获取失败）
 - `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。
