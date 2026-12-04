@@ -209,7 +209,7 @@ class InsiderTradeRequest(BaseModel):
     symbol: str
     sec_type: str = "stock"
     quarter: Literal["auto", "20261", "20254", "20253", "20252", "20251", "20244", "20243", "20242", "20241"] = "auto"
-    top_n: int | None = Field(default=None, ge=1, le=50)
+    top_n: int | None = Field(default=None, ge=1, le=50, description="Maximum rows per section; change records are newest announcement first, unknown dates last")
     provider: Literal["akshare"] | None = "akshare"
 
 

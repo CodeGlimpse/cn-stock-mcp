@@ -45,6 +45,8 @@ class InsiderTradeUseCase:
         if "change" in include:
             rows = provider.get_insider_change(symbol=code)
             change = [adapt_change_row(r) for r in rows]
+            # THS supplies oldest-first rows; cap only after ranking known dates.
+            change.sort(key=lambda row: row.announce_date or "", reverse=True)
             if top_n:
                 change = change[:top_n]
 

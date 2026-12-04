@@ -136,3 +136,22 @@ def test_insider_trade_top10_unchanged():
     item3 = result["top10"][2]
     assert item3["change"] == "不变"
     assert item3["change_ratio"] is None  # "NaN" → None
+
+
+def test_insider_change_latest_announcements_before_top_n():
+    use_case = InsiderTradeUseCase()
+    provider = MagicMock()
+    provider.get_insider_change.return_value = [
+        {"公告日期": date, "变动股东": name}
+        for date, name in [
+            ("2023-12-12", "旧公告"), ("2024-06-15", "同日首条"), ("2024-06-15", "同日次条"),
+            ("2026-08-01", "最新公告"), ("NaT", "日期未知"), ("not-a-date", "无效日期"),
+        ]
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        args = {"include": ["change"], "symbol": "600519.SH", "quarter": "20254"}
+        capped = use_case.execute(InsiderTradeRequest(**args, top_n=2))
+        full = use_case.execute(InsiderTradeRequest(**args))
+    assert [i["shareholder_name"] for i in capped["change"]] == ["最新公告", "同日首条"]
+    assert [i["shareholder_name"] for i in full["change"]] == ["最新公告", "同日首条", "同日次条", "旧公告", "日期未知", "无效日期"]
+    assert [i["announce_date"] for i in full["change"][-2:]] == [None, None]

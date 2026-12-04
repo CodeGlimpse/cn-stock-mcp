@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import math
 
 from cn_stock_mcp.app.models.insider_trade import InsiderChangeItem, InsiderTop10Item
@@ -45,8 +47,13 @@ def adapt_top10_row(row: dict) -> InsiderTop10Item:
 
 
 def adapt_change_row(row: dict) -> InsiderChangeItem:
+    raw_date = _clean_str(row.get("公告日期"))
+    try:
+        announce_date = date.fromisoformat(raw_date).isoformat() if raw_date else None
+    except ValueError:
+        announce_date = None
     return InsiderChangeItem(
-        announce_date=_clean_str(row.get("公告日期")),
+        announce_date=announce_date,
         shareholder_name=_clean_str(row.get("变动股东")),
         change_count=_clean_str(row.get("变动数量")),
         avg_price=_clean_str(row.get("交易均价")),
