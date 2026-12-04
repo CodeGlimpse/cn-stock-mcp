@@ -87,7 +87,7 @@ def test_repurchase_summary():
         req = StockRepurchaseRequest()
         result = uc.execute(req)
     assert "回购明细" in result["summary"]
-    assert "已回购总额" in result["summary"]
+    assert "金额未知" in result["summary"]
 
 
 def test_repurchase_date_sort_does_not_spend_top_n_on_unknown_dates(monkeypatch):
@@ -110,3 +110,25 @@ def test_repurchase_date_sort_does_not_spend_top_n_on_unknown_dates(monkeypatch)
             assert [item["start_date"] for item in all_rows["items"][-2:]] == [None, None]
             assert [item["latest_announce_date"] for item in all_rows["items"][-2:]] == [None, None]
             assert all_rows["total_count"] == 5
+
+
+def test_repurchase_total_requires_complete_amounts_in_returned_rows():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = StockRepurchaseUseCase()
+    uc.cache = CacheService(maxsize=4, ttl=60)
+    source = MagicMock()
+    source.get_stock_repurchase.return_value = [
+        {"股票代码": "600001", "股票简称": "sample known", "已回购金额": 500000000},
+        {"股票代码": "600002", "股票简称": "sample zero", "已回购金额": 0},
+        {"股票代码": "600003", "股票简称": "sample unknown", "已回购金额": None},
+    ]
+    with patch.object(uc.router, "get_provider", return_value=source):
+        full = uc.execute(StockRepurchaseRequest())
+        shown = uc.execute(StockRepurchaseRequest(top_n=1))
+        known_zero = uc.execute(StockRepurchaseRequest(symbol="600002.SH"))
+    assert "已回购总额" not in full["summary"] and "1条金额未知" in full["summary"]
+    assert full["returned_done_amount"] is None and full["returned_done_amount_missing_count"] == 1
+    assert shown["total_count"] == 1 and shown["matched_count"] == 3
+    assert shown["returned_done_amount"] == 500000000 and "返回明细已回购总额" in shown["summary"]
+    assert known_zero["returned_done_amount"] == 0 and known_zero["returned_done_amount_missing_count"] == 0

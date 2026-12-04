@@ -52,10 +52,22 @@ def adapt_repurchase_row(row: dict) -> RepurchaseItem:
     )
 
 
-def build_repurchase_summary(items: list, status: str) -> str:
+def summarize_returned_done_amount(items: list[RepurchaseItem]) -> tuple[float | None, int]:
+    missing = sum(item.done_amount is None for item in items)
+    if not items or missing:
+        return None, missing
+    amount = sum(item.done_amount for item in items if item.done_amount is not None)
+    return (amount if math.isfinite(amount) else None), missing
+
+
+def build_repurchase_summary(
+    items: list[RepurchaseItem], status: str, matched_count: int, amount: float | None, missing: int,
+) -> str:
     if not items:
         return "无回购数据"
     parts = [f"回购明细 {len(items)} 条"]
+    if matched_count != len(items):
+        parts.append(f"匹配{matched_count}条，仅统计返回明细")
     if status != "all":
         parts.append(f"筛选: {status}")
     by_progress = {}
@@ -64,7 +76,10 @@ def build_repurchase_summary(items: list, status: str) -> str:
         by_progress[p] = by_progress.get(p, 0) + 1
     progress_str = "、".join(f"{k} {v}条" for k, v in sorted(by_progress.items(), key=lambda x: -x[1]))
     parts.append(progress_str)
-    total_amount = sum(i.done_amount or 0 for i in items)
-    if total_amount > 0:
-        parts.append(f"已回购总额 {total_amount/1e8:.2f} 亿")
+    if missing:
+        parts.append(f"{missing}条金额未知，不提供金额合计")
+    elif amount is not None:
+        parts.append(f"返回明细已回购总额 {amount/1e8:.2f} 亿")
+    else:
+        parts.append("返回明细金额合计不可用")
     return "；".join(parts)

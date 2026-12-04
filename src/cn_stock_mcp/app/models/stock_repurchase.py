@@ -28,4 +28,7 @@ class RepurchaseItem(BaseModel):
 class RepurchaseResult(BaseModel):
     items: list[RepurchaseItem] = []
     total_count: int = 0
+    matched_count: int = 0
+    returned_done_amount: float | None = None
+    returned_done_amount_missing_count: int = 0
     summary: str = ""

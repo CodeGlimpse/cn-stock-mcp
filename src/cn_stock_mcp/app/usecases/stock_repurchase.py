@@ -7,6 +7,7 @@ from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.adapters.akshare_stock_repurchase_adapters import (
     adapt_repurchase_row,
     build_repurchase_summary,
+    summarize_returned_done_amount,
 )
 
 
@@ -50,15 +51,20 @@ class StockRepurchaseUseCase:
             items = [i for i in items if i.symbol == resolved.symbol]
 
         # Sort
+        matched_count = len(items)
         items = self._sort_items(items, sort_by, descending)
         if top_n:
             items = items[:top_n]
 
-        summary = build_repurchase_summary(items, status)
+        amount, missing = summarize_returned_done_amount(items)
+        summary = build_repurchase_summary(items, status, matched_count, amount, missing)
 
         result = RepurchaseResult(
             items=items,
             total_count=len(items),
+            matched_count=matched_count,
+            returned_done_amount=amount,
+            returned_done_amount_missing_count=missing,
             summary=summary,
         )
         return result.model_dump()
