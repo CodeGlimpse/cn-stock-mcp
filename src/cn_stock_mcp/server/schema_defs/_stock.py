@@ -153,7 +153,7 @@ class StockFinancialRequest(BaseModel):
     symbol: str = Field(min_length=1)
     include: list[Literal["snapshot", "history", "details"]] = Field(default=["snapshot", "history"])
     statement: Literal["income", "balance", "cashflow"] = "income"
-    report_date: str | None = None
+    report_date: str | None = Field(default=None, description="Filter snapshot and details to this report date; history remains a separate recent series")
     history_n: int = Field(default=8, ge=1, le=30)
     provider: Literal["akshare"] | None = "akshare"
 
@@ -162,7 +162,7 @@ class StockFinancialRequest(BaseModel):
         from ._helpers import dedupe_include
         if self.report_date:
             from datetime import date as dt_date
-            dt_date.fromisoformat(self.report_date)
+            self.report_date = dt_date.fromisoformat(self.report_date).isoformat()
         if not self.include:
             raise ValueError("include must contain at least one of: snapshot, history, details")
         self.include = dedupe_include(self.include)  # type: ignore[assignment]

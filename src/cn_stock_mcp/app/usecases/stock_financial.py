@@ -27,7 +27,7 @@ class StockFinancialUseCase:
             raw_rows, snapshot, history = provider.get_financial_abstract(symbol, history_n=history_n)
 
             # If a specific report_date is requested and differs from snapshot, rebuild
-            if report_date and snapshot and snapshot.report_date != report_date:
+            if "snapshot" in include and report_date and snapshot.report_date != report_date:
                 from cn_stock_mcp.providers.adapters.akshare_financial_adapters import build_financial_snapshot_from_abstract
                 snapshot = build_financial_snapshot_from_abstract(symbol, raw_rows, report_date=report_date)
 
@@ -38,6 +38,8 @@ class StockFinancialUseCase:
 
         if "details" in include:
             details = provider.get_financial_detail(symbol, statement=statement)
+            if report_date:
+                details = [item for item in details if item.report_date == report_date]
             detail_statement = statement
 
         summary_text = build_financial_summary_text(snapshot, symbol)

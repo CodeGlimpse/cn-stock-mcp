@@ -358,3 +358,33 @@ def test_stock_financial_honors_history_window_above_eight(monkeypatch):
         ))
         assert [point["report_date"] for point in result["history"]] == dates[::-1][:limit]
         assert result["snapshot"] is None
+
+
+@pytest.mark.parametrize("requested,matched", [
+    ("2025-12-31", True), ("2024-12-31", False), ("20251231", True),
+])
+def test_financial_requested_report_date_requires_matching_snapshot_and_details(monkeypatch, requested, matched):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import StockFinancialRequest
+
+    rows = _make_abstract_rows() + _make_abstract_rows(report_date="20251231")
+    endpoints = SimpleNamespace(
+        stock_financial_abstract_new_ths=lambda **_: SimpleNamespace(to_dict=lambda *, orient: rows),
+        stock_financial_debt_new_ths=lambda **_: SimpleNamespace(to_dict=lambda *, orient: rows),
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: endpoints)
+    uc = StockFinancialUseCase()
+    result = uc.execute(StockFinancialRequest(symbol="600519.SH", statement="balance",
+        include=["snapshot", "history", "details"], report_date=requested))
+    if matched:
+        assert result["snapshot"]["report_date"] == "2025-12-31"
+        assert result["snapshot"]["operating_revenue"] is not None
+        assert {item["report_date"] for item in result["details"]} == {"2025-12-31"}
+    else:
+        assert result["snapshot"]["report_date"] is None
+        assert result["details"] == []
+        assert "财务数据暂无" in result["summary"]
+    assert [point["report_date"] for point in result["history"]] == ["2026-03-31", "2025-12-31"]

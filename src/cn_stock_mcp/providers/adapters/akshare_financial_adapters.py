@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from cn_stock_mcp.app.models.financial import (
     FinancialDetailItem,
     FinancialHistoryPoint,
@@ -45,6 +47,13 @@ def _to_float(value) -> float | None:
         return None
 
 
+def normalize_report_date(value) -> str | None:
+    try:
+        return date.fromisoformat(str(value).strip()[:10]).isoformat()
+    except ValueError:
+        return None
+
+
 def build_financial_snapshot_from_abstract(
     symbol: str,
     abstract_rows: list[dict],
@@ -59,11 +68,15 @@ def build_financial_snapshot_from_abstract(
 
     # Determine target report_date
     if report_date is None:
-        dates = sorted({str(r.get("report_date", ""))[:10] for r in abstract_rows if r.get("report_date")})
+        dates = sorted({d for row in abstract_rows if (d := normalize_report_date(row.get("report_date")))})
         report_date = dates[-1] if dates else None
 
     # Filter rows for the target report_date
-    target_rows = [r for r in abstract_rows if str(r.get("report_date", ""))[:10] == report_date]
+    if report_date is None:
+        return FinancialSnapshot(symbol=symbol)
+    target_rows = [row for row in abstract_rows if normalize_report_date(row.get("report_date")) == report_date]
+    if not target_rows:
+        return FinancialSnapshot(symbol=symbol)
 
     # Get quarter_name from first row
     quarter_name = None
@@ -119,7 +132,7 @@ def build_financial_history_from_abstract(
     # Group by report_date
     date_groups: dict[str, list[dict]] = {}
     for row in abstract_rows:
-        rd = str(row.get("report_date", ""))[:10]
+        rd = normalize_report_date(row.get("report_date"))
         if not rd:
             continue
         date_groups.setdefault(rd, []).append(row)
@@ -169,7 +182,7 @@ def build_financial_history_from_abstract(
 def adapt_akshare_financial_detail_row(row: dict) -> FinancialDetailItem:
     """Adapt a single row from debt_new_ths / cash_new_ths / benefit_ths long-format."""
     return FinancialDetailItem(
-        report_date=str(row.get("report_date", ""))[:10],
+        report_date=normalize_report_date(row.get("report_date")) or "",
         report_name=str(row.get("report_name", "")),
         quarter_name=str(row.get("quarter_name", "")),
         metric_name=str(row.get("metric_name", "")),

@@ -40,6 +40,7 @@ from cn_stock_mcp.providers.adapters.akshare_financial_adapters import (
     adapt_akshare_financial_detail_row,
     build_financial_history_from_abstract,
     build_financial_snapshot_from_abstract,
+    normalize_report_date,
 )
 from cn_stock_mcp.providers.adapters.akshare_limit_stat_adapters import (
     adapt_em_broken_limit_item,
@@ -1010,7 +1011,7 @@ class AKShareProvider:
             rows = df.to_dict(orient="records")
             items: list[FinancialDetailItem] = []
             for row in rows:
-                report_date_raw = str(row.get("报告期", ""))[:10]
+                report_date_raw = normalize_report_date(row.get("报告期"))
                 if not report_date_raw:
                     continue
                 for col_name, cell_value in row.items():
