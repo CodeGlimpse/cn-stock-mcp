@@ -279,6 +279,12 @@ class StockReviewUseCase:
             return cached
         provider = self.router.get_provider("akshare")
         result = provider.get_trading_calendar(market=market, date=date, recent_limit=recent_limit)
+        if not isinstance(result.get("is_trading_day"), bool):
+            raise ProviderError(
+                "PROVIDER_UNAVAILABLE",
+                f"Trading calendar does not cover {date}; no review session selected",
+                retryable=True,
+            )
         self.calendar_cache.set(cache_key, result)
         return result
 

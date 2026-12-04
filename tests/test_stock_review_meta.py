@@ -207,3 +207,42 @@ def test_single_day_review_rejects_previous_session_when_target_bar_is_missing(m
     with pytest.raises(ProviderError, match="2026-05-08") as exc:
         uc.execute(StockReviewRequest(symbol="600519.SH", trade_date="2026-05-08"))
     assert exc.value.code == "PROVIDER_EMPTY"
+
+
+def test_stock_review_refuses_uncovered_day_and_range_bounds(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    for date_args in (
+        {"trade_date": "2026-05-04"},
+        {"start_date": "2026-04-28", "end_date": "2026-05-04"},
+        {"start_date": "2026-05-04", "end_date": "2026-05-08"},
+    ):
+        monkeypatch.setattr(StockReviewUseCase, "_shared_calendar_cache", None)
+        uc = StockReviewUseCase()
+        uc.router = _CountingRouter()
+        uc.resolver = _Resolver()
+        provider = uc.router.provider
+        original = provider.get_trading_calendar
+
+        def calendar(**kwargs):
+            record = original(**kwargs)
+            if kwargs["date"] == "2026-05-04":
+                record.update(is_trading_day=None, previous_trading_day="2026-04-30",
+                              next_trading_day="2026-05-06")
+            return record
+
+        monkeypatch.setattr(provider, "get_trading_calendar", calendar)
+        with pytest.raises(ProviderError, match="does not cover 2026-05-04") as exc:
+            uc.execute(StockReviewRequest(symbol="600519.SH", **date_args))
+        assert exc.value.code == "PROVIDER_UNAVAILABLE"
+        assert exc.value.retryable is True
+        assert all(call[0] == "calendar" for call in provider.calls)
+
+        # An immediate retry can recover if calendar coverage changes.
+        monkeypatch.setattr(provider, "get_trading_calendar", original)
+        assert uc._get_trading_calendar(date="2026-05-04", recent_limit=20 if "trade_date" in date_args else 5)[
+            "is_trading_day"
+        ] is True
