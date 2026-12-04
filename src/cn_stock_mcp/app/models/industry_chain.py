@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class IndustryListItem(BaseModel):
@@ -32,6 +32,7 @@ class ConceptListItem(BaseModel):
 class IndustryChainResult(BaseModel):
     industry_list: list[IndustryListItem] = []
     industry_count: int = 0
+    industry_metric_units: dict[str, str] = Field(default_factory=dict)
     concept_list: list[ConceptListItem] = []
     concept_count: int = 0
     summary: str = ""

@@ -1,24 +1,30 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.industry_chain import ConceptListItem, IndustryListItem
+
+
+# AKShare strips these source header units; the values are not converted.
+THS_INDUSTRY_METRIC_UNITS = {
+    "change_pct": "%", "leader_change_pct": "%",
+    "volume": "万手", "turnover": "亿元", "net_inflow": "亿元",
+}
 
 
 def _to_float(value):
     if value is None or value == "" or value == "NaN" or value == "-":
         return None
     try:
-        return float(value)
+        number = float(value)
+        return number if isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
 
 def _to_int(value):
-    if value is None or value == "" or value == "NaN" or value == "-":
-        return None
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return None
+    number = _to_float(value)
+    return int(number) if number is not None and number.is_integer() and number >= 0 else None
 
 
 def _clean_str(value):

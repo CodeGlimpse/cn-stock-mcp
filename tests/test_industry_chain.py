@@ -101,3 +101,31 @@ def test_industry_chain_summary():
         req = IndustryChainRequest(include=["industry_list"])
         result = uc.execute(req)
     assert "行业" in result["summary"]
+
+
+def test_industry_chain_ranking_preserves_finite_source_values_and_labels_units():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = IndustryChainUseCase()
+    uc.cache = CacheService(maxsize=4, ttl=60)
+    provider = MagicMock()
+    provider.get_industry_summary.return_value = [
+        {"板块":"未知", "净流入": float("nan"), "上涨家数":float("inf")},
+        {"板块":"正数", "净流入": 1.25, "总成交额":2.5, "总成交量":3.75},
+        {"板块":"无限", "净流入": float("inf")},
+        {"板块":"零值", "净流入": 0},
+        {"板块":"负数", "净流入": -2},
+    ]
+
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        args = {"include":["industry_list"], "sort_by":"net_inflow"}
+        desc = uc.execute(IndustryChainRequest(**args, descending=True))
+        asc = uc.execute(IndustryChainRequest(**args, descending=False, top_n=2))
+    assert [(row["name"], row["net_inflow"]) for row in desc["industry_list"]] == [
+        ("正数",1.25),("零值",0),("负数",-2),("未知",None),("无限",None),
+    ]
+    assert [row["name"] for row in asc["industry_list"]] == ["负数","零值"]
+    assert desc["industry_list"][0]["turnover"] == 2.5 and desc["industry_list"][0]["volume"] == 3.75
+    assert desc["industry_list"][-2]["up_count"] is None
+    assert desc["industry_metric_units"]["turnover"] == desc["industry_metric_units"]["net_inflow"] == "亿元"
+    assert desc["industry_metric_units"]["volume"] == "万手"

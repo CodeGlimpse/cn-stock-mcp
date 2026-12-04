@@ -5,6 +5,7 @@ from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.adapters.akshare_industry_chain_adapters import (
+    THS_INDUSTRY_METRIC_UNITS,
     adapt_concept_row,
     adapt_industry_row,
     build_industry_chain_summary,
@@ -58,6 +59,7 @@ class IndustryChainUseCase:
         result = IndustryChainResult(
             industry_list=industry,
             industry_count=len(industry),
+            industry_metric_units=THS_INDUSTRY_METRIC_UNITS if "industry_list" in include else {},
             concept_list=concept,
             concept_count=len(concept),
             summary=summary,
