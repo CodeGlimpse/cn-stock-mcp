@@ -291,3 +291,26 @@ class TestRegistryIntegrity:
         required = [("cn", "cpi"), ("cn", "ppi"), ("cn", "pmi"), ("cn", "gdp"), ("cn", "lpr"), ("cn", "m2")]
         for key in required:
             assert key in INDICATOR_REGISTRY, f"Missing core indicator: {key}"
+
+
+@pytest.mark.parametrize("modern", [True, False])
+def test_lpr_mcp_usecase_preserves_one_year_values_across_akshare_versions(monkeypatch, modern):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases.macro_indicator import MacroIndicatorUseCase
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.schemas import MacroIndicatorRequest
+
+    if modern:
+        name, columns = "interest_rate_lpr_em", ("日期", "1年期LPR", "5年期以上LPR")
+    else:
+        name, columns = "macro_china_lpr", ("TRADE_DATE", "LPR1Y", "LPR5Y")
+
+    frame = pd.DataFrame([("2026-05-20", 3.01, 3.55), ("2026-04-20", 3.0, 3.54)], columns=columns)
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: SimpleNamespace(**{name: lambda: frame}))
+    data = MacroIndicatorUseCase().execute(MacroIndicatorRequest(
+        indicator="lpr", region="cn", include=["latest", "history"],
+    ))
+    assert data["latest"]["date"] == "2026-05-20"
+    assert data["latest"]["actual"] == 3.01
+    assert [point["actual"] for point in data["history"]] == [3.0, 3.01]

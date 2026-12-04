@@ -97,26 +97,18 @@ def normalize_format_b(df, entry: MacroEntry) -> list[MacroDataPoint]:
 # ── Format C: Special (LPR etc.) ─────────────────────────────────
 
 def normalize_format_c(df, entry: MacroEntry) -> list[MacroDataPoint]:
+    # C maps legacy headers to the labeled columns in the modern API.
     col_map = entry.c_col_map or {}
-    date_col = "TRADE_DATE"
-    # Pick the first mapped column as the primary value
-    value_col = list(col_map.keys())[0] if col_map else None
-    if not value_col:
+    if not col_map:
         return []
+    value_col, renamed_value_col = next(iter(col_map.items()))
 
-    rows = df.to_dict("records")
     points: list[MacroDataPoint] = []
-    for row in rows:
-        date_val = str(row.get(date_col, ""))[:10]
-        actual = _to_float(row.get(value_col))
-        points.append(MacroDataPoint(
-            date=date_val,
-            actual=actual,
-            forecast=None,
-            previous=None,
-            surprise=None,
-        ))
-    return points
+    for row in df.to_dict("records"):
+        date_val = str(row.get("TRADE_DATE", row.get("日期", "")))[:10]
+        actual = _to_float(row.get(value_col, row.get(renamed_value_col)))
+        points.append(MacroDataPoint(date=date_val, actual=actual))
+    return sorted(points, key=lambda point: point.date)
 
 
 # ── Dispatch ──────────────────────────────────────────────────────

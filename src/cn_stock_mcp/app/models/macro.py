@@ -97,7 +97,7 @@ INDICATOR_REGISTRY: dict[tuple[str, str], MacroEntry] = {
     ("cn", "pmi_cx_svc"): MacroEntry(func="macro_china_cx_services_pmi_yearly", format=MacroDataFormat.A, name="财新服务业PMI", unit="", freq="monthly"),
     ("cn", "gdp"):        MacroEntry(func="macro_china_gdp_yearly",     format=MacroDataFormat.A,  name="中国GDP年率",            unit="%",    freq="quarterly"),
     ("cn", "lpr"):        MacroEntry(func="macro_china_lpr",            format=MacroDataFormat.C,  name="LPR报价",                unit="%",    freq="monthly",
-                                       c_col_map={"LPR1Y": "1年期", "LPR5Y": "5年期"}),
+                                       c_col_map={"LPR1Y": "1年期LPR", "LPR5Y": "5年期以上LPR"}),
     ("cn", "m2"):         MacroEntry(func="macro_china_m2_yearly",      format=MacroDataFormat.A,  name="M2同比",                unit="%",    freq="monthly"),
     ("cn", "credit"):     MacroEntry(func="macro_china_new_financial_credit", format=MacroDataFormat.B, name="新增信贷",  unit="亿元", freq="monthly",
                                        b_date_col="月份", b_value_col="当月",

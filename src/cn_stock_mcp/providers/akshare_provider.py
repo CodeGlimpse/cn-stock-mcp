@@ -1097,6 +1097,10 @@ class AKShareProvider:
         """Call an AKShare macro function by name and return the raw DataFrame."""
         lib = self._require_ak()
         fn = getattr(lib, func_name, None)
+        if func_name == "macro_china_lpr" and fn is None:
+            fn = getattr(lib, "interest_rate_lpr_em", None)
+            if fn is None:
+                raise ProviderError("PROVIDER_UNAVAILABLE", "AKShare LPR endpoint is unavailable", retryable=True)
         if fn is None:
             raise ProviderError("INVALID_ARGUMENT", f"AKShare has no function: {func_name}", retryable=False)
         try:
