@@ -1631,26 +1631,39 @@ class AKShareProvider:
         etf_name, underlying = underlying_map.get(symbol, ("50ETF", "510050"))
         try:
             months = self._call_ak_quietly(lib.option_sse_list_sina, symbol=etf_name, exchange="null")
+            if hasattr(months, "to_dict"):
+                months = [row["到期月份"] for row in months.to_dict(orient="records")]
             if not months:
                 return []
             trade_month = str(months[0])
-            codes: list[str] = []
-            for option_type in ("认购", "认沽"):
+            codes_by_side: list[list[str]] = []
+            for option_type in ("看涨期权", "看跌期权"):
                 frame = self._call_ak_quietly(
                     lib.option_sse_codes_sina,
                     symbol=option_type,
                     trade_date=trade_month,
                     underlying=underlying,
                 )
-                if frame is None:
-                    continue
-                for row in frame.to_dict(orient="records"):
-                    code = row.get("期权代码") or row.get("期权 代码")
-                    if code and str(code) not in codes:
-                        codes.append(str(code))
+                codes: list[str] = []
+                if frame is not None:
+                    for row in frame.to_dict(orient="records"):
+                        code = row.get("期权代码") or row.get("期权 代码")
+                        if code and str(code) not in codes:
+                            codes.append(str(code))
+                codes_by_side.append(codes)
+            # Keep the bounded fan-out without allowing one side to consume
+            # the entire limit when both calls and puts are available.
+            combined_codes: dict[str, None] = {}
+            for i in range(20):
+                for codes in codes_by_side:
+                    if i < len(codes):
+                        combined_codes.setdefault(codes[i], None)
+            endpoint = self._renamed_market_data_api(
+                lib, "option_sse_realtime_sina", "option_sse_spot_price_sina",
+            )
             rows: list[dict] = []
-            for code in codes[:20]:
-                frame = self._call_ak_quietly(lib.option_sse_spot_price_sina, symbol=code)
+            for code in list(combined_codes)[:20]:
+                frame = self._call_ak_quietly(endpoint, symbol=code)
                 if frame is None:
                     continue
                 row: dict[str, object] = {"代码": code, "合约代码": code}

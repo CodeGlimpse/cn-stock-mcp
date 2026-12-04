@@ -95,3 +95,31 @@ def test_stock_warrant_summary():
         req = StockWarrantRequest(include=["etf_option"])
         result = uc.execute(req)
     assert "ETF期权" in result["summary"]
+
+
+def test_etf_option_modern_sina_contract_reads_both_sides(monkeypatch):
+    from types import SimpleNamespace
+    import pandas as pd
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    monkeypatch.setattr(StockWarrantUseCase, "_shared_cache", None)
+    calls = []
+    def codes(*, symbol, trade_date, underlying):
+        calls.append((symbol, trade_date, underlying))
+        return pd.DataFrame({"期权代码": [{"看涨期权": "10000001", "看跌期权": "10000002"}[symbol]]})
+
+    def quote(*, symbol):
+        return pd.DataFrame({"字段": ["期权合约简称", "最新价"], "值": [
+            {"10000001": "模拟购", "10000002": "模拟沽"}[symbol], "0.125",
+        ]})
+
+    endpoints = SimpleNamespace(
+        option_sse_list_sina=lambda **_: pd.DataFrame({"到期月份": ["202612"]}),
+        option_sse_codes_sina=codes, option_sse_realtime_sina=quote,
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: endpoints)
+    data = StockWarrantUseCase().execute(StockWarrantRequest(include=["etf_option"], etf_type="500ETF期权"))
+    assert calls == [("看涨期权", "202612", "510500"), ("看跌期权", "202612", "510500")]
+    assert [(x["symbol"], x["option_type"], x["latest_price"]) for x in data["etf_option"]] == [
+        ("10000001", "认购", 0.125), ("10000002", "认沽", 0.125),
+    ]
