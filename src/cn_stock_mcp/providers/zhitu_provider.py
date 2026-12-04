@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from math import isfinite
 from datetime import date
 from threading import RLock
 from typing import Any
@@ -665,6 +666,22 @@ class ZhituProvider:
 
         raise ProviderError("INVALID_ARGUMENT", f"Unsupported mode: {mode}", retryable=False)
 
+    @staticmethod
+    def _has_quote_values(quote: Quote) -> bool:
+        # A symbol, name or response timestamp alone is not market data.
+        return any(value is not None and isfinite(value) for value in (
+            quote.price, quote.open, quote.high, quote.low, quote.prev_close,
+            quote.change, quote.change_percent, quote.amplitude, quote.volume,
+            quote.turnover, quote.turnover_rate, quote.pe, quote.pb,
+            quote.market_cap, quote.float_market_cap,
+        ))
+
+    def _checked_single_quote(self, raw, symbol, sec_type, *, exchange, board):
+        quote = adapt_zhitu_quote(raw, symbol, sec_type, exchange=exchange, board=board)
+        if not self._has_quote_values(quote):
+            raise ProviderError("PROVIDER_EMPTY", f"Zhitu quote has no usable market values for {symbol}", retryable=True)
+        return self._fill_quote_name(quote, sec_type, symbol)
+
     def get_quote(self, symbol: str, sec_type: str):
         normalized = normalize_symbol(symbol)
         code = normalized.split(".", 1)[0]
@@ -673,33 +690,27 @@ class ZhituProvider:
 
         if sec_type == "index" and normalized.endswith(".BJ"):
             raw = self._unwrap_record(self._get_json(f"/bj/index/real/ssjy/{code}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange="BJ", board="index")
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange="BJ", board="index")
 
         if sec_type == "index":
             raw = self._unwrap_record(self._get_json(f"/hz/real/ssjy/{normalized}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange=exchange, board=board)
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange=exchange, board=board)
 
         if sec_type == "fund":
             raw = self._unwrap_record(self._get_json(f"/fund/real/ssjy/{code}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange=exchange, board="fund")
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange=exchange, board="fund")
 
         if sec_type == "stock" and normalized.endswith(".BJ"):
             raw = self._unwrap_record(self._get_json(f"/bj/stock/real/ssjy/{code}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange="BJ", board="beijing")
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange="BJ", board="beijing")
 
         if sec_type == "stock" and code.startswith("688"):
             raw = self._unwrap_record(self._get_json(f"/tech/real/ssjy/{code}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange="SH", board="star")
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange="SH", board="star")
 
         if sec_type == "stock" and exchange in {"SH", "SZ"}:
             raw = self._unwrap_record(self._get_json(f"/hs/real/ssjy/{code}"), "quote")
-            quote = adapt_zhitu_quote(raw, normalized, sec_type, exchange=exchange, board=board)
-            return self._fill_quote_name(quote, sec_type, normalized)
+            return self._checked_single_quote(raw, normalized, sec_type, exchange=exchange, board=board)
 
         raise ProviderError("UNSUPPORTED_MARKET", f"Zhitu quote route not implemented for {symbol}/{sec_type}", retryable=False)
 
@@ -783,6 +794,8 @@ class ZhituProvider:
                             continue
                         exchange = exchange_map.get(code, "SH" if dm.startswith("sh") else "SZ")
                         quote = adapt_zhitu_batch_quote(raw, code, exchange)
+                        if not self._has_quote_values(quote):
+                            continue
                         orig_sym = code_to_orig.get(code, quote.symbol)
                         returned_in_batch.add(orig_sym)
                         results[orig_sym] = quote

@@ -47,3 +47,36 @@ def test_zhitu_stock_main_quote_route_uses_hs_real_ssjy():
     assert quote.board == "main"
     assert quote.price == 1384.79
     assert quote.source == "zhitu"
+
+
+def test_zhitu_rejects_metadata_only_single_quote_instead_of_reporting_success(monkeypatch):
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = _Zhitu()
+    monkeypatch.setattr(provider, "_get_json", lambda *a, **kw: {"data": {"t": "2026-04-30 15:05:05", "p": "nan"}})
+    with pytest.raises(ProviderError) as exc:
+        provider.get_quote("600519.SH", "stock")
+    assert exc.value.code == "PROVIDER_EMPTY" and exc.value.retryable
+
+
+def test_metadata_only_batch_row_uses_single_quote_and_preserves_zero(monkeypatch):
+    provider = _Zhitu()
+    paths = []
+
+    def response(path, **kwargs):
+        paths.append(path)
+        if path == "/hs/public/ssjymore":
+            return [{"dm": "sh600519", "mc": "A"}, {"dm": "sz000001", "mc": "B", "pc": 0}]
+        if path == "/hs/real/ssjy/600519":
+            return {"p": 10}
+        if path == "/hs/list/all":
+            return [{"dm": "600519", "mc": "A", "jys": "sh"}]
+        raise AssertionError(path)
+
+    monkeypatch.setattr(provider, "_get_json", response)
+    quotes, meta = provider.get_quotes_with_meta(["600519.SH", "000001.SZ"], "stock")
+    assert [quote.price for quote in quotes] == [10, None]
+    assert quotes[1].change_percent == 0
+    assert "/hs/real/ssjy/600519" in paths and "/hs/real/ssjy/000001" not in paths
+    assert meta["per_symbol"]["600519.SH"]["batch_fallback_used"] is True
