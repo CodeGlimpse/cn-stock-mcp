@@ -1403,7 +1403,8 @@ class AKShareProvider:
         """Fetch SHIBOR full-term curve from ak.macro_china_shibor_all()."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.macro_china_shibor_all)
+            endpoint = self._renamed_market_data_api(lib, "interest_rate_shibor_js", "macro_china_shibor_all")
+            df = self._call_ak_quietly(endpoint)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare shibor_all failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
@@ -1415,8 +1416,9 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         try:
+            endpoint = self._renamed_market_data_api(lib, "interest_rate_interbank_em", "rate_interbank")
             df = self._call_ak_quietly(
-                lib.rate_interbank,
+                endpoint,
                 market="上海银行同业拆借市场",
                 symbol="Shibor人民币",
                 indicator=indicator,
@@ -1429,7 +1431,8 @@ class AKShareProvider:
         """Fetch latest repo fixing rates from ak.repo_rate_query()."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.repo_rate_query, symbol="回购定盘利率")
+            endpoint = self._renamed_market_data_api(lib, "interest_rate_repo_query_cm", "repo_rate_query")
+            df = self._call_ak_quietly(endpoint, symbol="回购定盘利率")
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare repo_rate_latest failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
@@ -1441,8 +1444,9 @@ class AKShareProvider:
         """
         lib = self._require_ak()
         try:
+            endpoint = self._renamed_market_data_api(lib, "interest_rate_repo_hist_cm", "repo_rate_hist")
             df = self._call_ak_quietly(
-                lib.repo_rate_hist,
+                endpoint,
                 start_date=start_date.replace("-", ""),
                 end_date=end_date.replace("-", ""),
             )

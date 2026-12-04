@@ -116,3 +116,33 @@ def test_money_rate_summary():
         result = uc.execute(req)
     assert "SHIBOR" in result["summary"]
     assert "FR007" in result["summary"]
+
+
+def test_money_rate_accepts_renamed_akshare_endpoints(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    calls = []
+    def endpoint(name, row):
+        def fetch(**kwargs):
+            calls.append((name, kwargs))
+            return SimpleNamespace(to_dict=lambda *, orient: [row])
+        return fetch
+
+    endpoints = SimpleNamespace(
+        interest_rate_shibor_js=endpoint("shibor", {"日期": "2026-10-16", "O/N-定价": 1.2}),
+        interest_rate_interbank_em=endpoint("interbank", {"报告日": "2026-10-16", "利率": 1.3}),
+        interest_rate_repo_query_cm=endpoint("repo", {"date": "2026-10-16", "FR007": 1.4}),
+        interest_rate_repo_hist_cm=endpoint("history", {"date": "2026-10-16", "FDR007": 1.5}),
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda self: endpoints)
+    uc = MoneyRateUseCase()
+    data = uc.execute(MoneyRateRequest(include=["shibor", "interbank", "repo"], interbank_indicator="1周"))
+    assert (data["shibor"][0]["overnight"], data["interbank"][0]["rate"], data["repo"][0]["FR007"]) == (1.2, 1.3, 1.4)
+    assert calls == [("shibor", {}), ("interbank", {
+        "market": "上海银行同业拆借市场", "symbol": "Shibor人民币", "indicator": "1周",
+    }), ("repo", {"symbol": "回购定盘利率"})]
+    data = uc.execute(MoneyRateRequest(include=["repo"], repo_mode="hist",
+                                       start_date="2026-10-01", end_date="2026-10-20"))
+    assert data["repo"][0]["FDR007"] == 1.5
+    assert calls[-1] == ("history", {"start_date": "20261001", "end_date": "20261020"})
