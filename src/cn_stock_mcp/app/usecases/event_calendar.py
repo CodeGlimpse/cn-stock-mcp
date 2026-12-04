@@ -5,15 +5,18 @@ from typing import Callable
 
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 
 
 class EventCalendarUseCase:
+    _SCHEDULE_DATES = {"ex_dividend_date", "record_date", "unlock_date"}
+
     def __init__(self, today_provider: Callable[[], dt_date] | None = None) -> None:
         self.router = ProviderRouter()
         self.resolver = SymbolResolver()
-        self._today_provider = today_provider or dt_date.today
+        self._today_provider = today_provider or (lambda: as_shanghai_time().date())
 
     @staticmethod
     def _priority_rank(event_type: str, event_priority: list[str]) -> int:
@@ -42,7 +45,8 @@ class EventCalendarUseCase:
         event_types = set(getattr(request, "event_types", None) or ["dividend", "unlock", "profit"])
         next_event_only = bool(getattr(request, "next_event_only", False))
         event_priority = list(getattr(request, "event_priority", None) or ["unlock", "dividend", "profit"])
-        today_iso = self._today_provider().isoformat()
+        today = self._today_provider()
+        today_iso = today.isoformat()
         errors = []
         items = []
         per_symbol = []
@@ -73,20 +77,32 @@ class EventCalendarUseCase:
                 symbol_events = []
                 if "dividend" in event_types:
                     for d in detail.dividends:
-                        date_val = d.ex_dividend_date or d.record_date or d.announce_date
-                        if self._in_range(date_val, request.start_date, request.end_date):
-                            symbol_events.append(
-                                {
-                                    "symbol": resolved.symbol,
-                                    "name": detail.profile.name,
-                                    "event_type": "dividend",
-                                    "event_date": date_val,
-                                    "announce_date": d.announce_date,
-                                    "record_date": d.record_date,
-                                    "progress": d.progress,
-                                    "payload": d.model_dump(),
-                                }
+                        if next_event_only:
+                            dates = (
+                                (d.ex_dividend_date, "ex_dividend_date"),
+                                (d.record_date, "record_date"),
                             )
+                        elif d.ex_dividend_date:
+                            dates = ((d.ex_dividend_date, "ex_dividend_date"),)
+                        elif d.record_date:
+                            dates = ((d.record_date, "record_date"),)
+                        else:
+                            dates = ((d.announce_date, "announcement"),)
+                        for date_val, date_kind in dates:
+                            if self._in_range(date_val, request.start_date, request.end_date):
+                                symbol_events.append(
+                                    {
+                                        "symbol": resolved.symbol,
+                                        "name": detail.profile.name,
+                                        "event_type": "dividend",
+                                        "event_date": date_val,
+                                        "event_date_kind": date_kind,
+                                        "announce_date": d.announce_date,
+                                        "record_date": d.record_date,
+                                        "progress": d.progress,
+                                        "payload": d.model_dump(),
+                                    }
+                                )
 
                 if "unlock" in event_types:
                     for u in detail.unlocks:
@@ -97,6 +113,7 @@ class EventCalendarUseCase:
                                     "name": detail.profile.name,
                                     "event_type": "unlock",
                                     "event_date": u.unlock_date,
+                                    "event_date_kind": "unlock_date",
                                     "announce_date": u.announce_date,
                                     "record_date": None,
                                     "progress": None,
@@ -113,6 +130,7 @@ class EventCalendarUseCase:
                                     "name": detail.profile.name,
                                     "event_type": "profit",
                                     "event_date": p.period,
+                                    "event_date_kind": "report_period",
                                     "announce_date": None,
                                     "record_date": None,
                                     "progress": None,
@@ -122,10 +140,14 @@ class EventCalendarUseCase:
 
                 symbol_events.sort(key=lambda x: x.get("event_date") or "")
                 if next_event_only:
-                    future_events = [e for e in symbol_events if (e.get("event_date") or "") >= today_iso]
+                    future_events = [
+                        e for e in symbol_events
+                        if e["event_date_kind"] in self._SCHEDULE_DATES
+                        and dt_date.fromisoformat(e["event_date"]) >= today
+                    ]
                     if future_events:
-                        nearest_date = min((e.get("event_date") or "") for e in future_events)
-                        nearest_same_day = [e for e in future_events if (e.get("event_date") or "") == nearest_date]
+                        nearest_date = min(dt_date.fromisoformat(e["event_date"]) for e in future_events)
+                        nearest_same_day = [e for e in future_events if dt_date.fromisoformat(e["event_date"]) == nearest_date]
                         nearest_same_day.sort(key=lambda e: self._priority_rank(e.get("event_type") or "", event_priority))
                         symbol_events = nearest_same_day[:1]
                     else:

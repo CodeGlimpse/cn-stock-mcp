@@ -217,7 +217,7 @@ class EventCalendarRequest(BaseModel):
     event_types: list[Literal["dividend", "unlock", "profit"]] | None = None
     start_date: str | None = None
     end_date: str | None = None
-    next_event_only: bool = False
+    next_event_only: bool = Field(default=False, description="Return the nearest reported dividend or unlock schedule per stock; reporting periods and announcement-only dates are not schedules")
     event_priority: list[Literal["dividend", "unlock", "profit"]] | None = None
     provider: Literal["zhitu"] | None = "zhitu"
 

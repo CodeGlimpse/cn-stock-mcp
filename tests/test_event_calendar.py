@@ -21,7 +21,7 @@ class _Profile:
 
     def __init__(self):
         self.profile = self._P()
-        self.dividends = [_Record(announce_date="2026-05-20", ex_dividend_date="2026-06-01", record_date="2026-05-31", progress="实施")]
+        self.dividends = [_Record(announce_date="2026-05-20", ex_dividend_date="2026-06-01", record_date="2026-06-01", progress="实施")]
         self.unlocks = [_Record(unlock_date="2026-06-01", unlock_amount=100.0, unlock_value=200.0, batch=1, announce_date="2026-05-20")]
         self.quarter_profits = [_Record(period="2026-03-31", revenue=1.0, net_profit=2.0, eps=0.1)]
 
@@ -125,3 +125,64 @@ def test_event_calendar_next_event_priority():
     assert result["count"] == 1
     assert result["items"][0]["event_date"] == "2026-06-01"
     assert result["items"][0]["event_type"] == "dividend"
+
+
+def test_event_calendar_next_event_does_not_treat_profit_period_as_disclosure(monkeypatch):
+    from cn_stock_mcp.server.schemas import EventCalendarRequest
+
+    profile = _Profile()
+    profile.quarter_profits = [
+        _Record(period="2026-05-05", revenue=3, net_profit=2, eps=0),
+    ]
+    profile.dividends = [
+        _Record(announce_date="2026-05-08", ex_dividend_date=None, record_date=None, progress="预案"),
+    ]
+    monkeypatch.setattr(_Provider, "get_profile", lambda self, symbol, include=None: profile)
+    uc = EventCalendarUseCase(today_provider=_today)
+    uc.router = _Router()
+    uc.resolver = _Resolver()
+    req = EventCalendarRequest(symbols=["600519.SH"], next_event_only=True)
+    next_event = uc.execute(req)
+    assert len(next_event["items"]) == 1 and next_event["items"][0]["event_type"] == "unlock"
+    assert next_event["items"][0]["event_date_kind"] == "unlock_date"
+
+    timeline = uc.execute(req.model_copy(update={"next_event_only": False}))
+    assert [(item["event_type"], item.get("event_date_kind")) for item in timeline["items"]] == [
+        ("profit", "report_period"), ("dividend", "announcement"), ("unlock", "unlock_date"),
+    ]
+    optional_period = uc.execute(req.model_copy(update={"event_types":["profit"]}))
+    assert optional_period["items"] == [] and not optional_period["partial_failure"]
+
+
+def test_event_calendar_next_dividend_uses_record_date_even_when_ex_date_exists(monkeypatch):
+    from cn_stock_mcp.server.schemas import EventCalendarRequest
+
+    detail = _Profile()
+    monkeypatch.setattr(_Provider, "get_profile", lambda self, symbol, include=None: detail)
+    uc = EventCalendarUseCase(today_provider=_today)
+    uc.router = _Router()
+    uc.resolver = _Resolver()
+    args = {"symbols": ["600519.SH"], "event_types": ["dividend"], "next_event_only": True}
+    detail.dividends[0].record_date = "2026-05-31"
+
+    for ex_date, bounds in [
+        ("2026-06-01", {}), ("2026-06-01", {"end_date": "2026-05-31"}),
+        ("bad", {"start_date":"2026-05-31", "end_date":"2026-05-31"}),
+    ]:
+        detail.dividends[0].ex_dividend_date = ex_date
+        result = uc.execute(EventCalendarRequest(**args, **bounds))
+        assert [(item["event_date"], item["event_date_kind"]) for item in result["items"]] == [
+            ("2026-05-31", "record_date"),
+        ]
+
+    detail.dividends[0].ex_dividend_date = "2026-06-01"
+    full = uc.execute(EventCalendarRequest(**{**args, "next_event_only":False}))
+    assert [(item["event_date"], item["event_date_kind"]) for item in full["items"]] == [
+        ("2026-06-01","ex_dividend_date"),
+    ]
+
+    detail.dividends[0].record_date = "2026-06-01"
+    same_day = uc.execute(EventCalendarRequest(**args))
+    assert [(item["event_date"], item["event_date_kind"]) for item in same_day["items"]] == [
+        ("2026-06-01","ex_dividend_date"),
+    ]
