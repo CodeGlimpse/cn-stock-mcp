@@ -11,6 +11,8 @@ class BlockTradeDailyItem(BaseModel):
     price: float | None
     volume: float | None
     turnover: float | None
+    discount_rate: float | None = None
+    turnover_to_float_cap: float | None = None
     buyer_broker: str | None
     seller_broker: str | None
     source: str = "akshare"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.block_trade import (
     BlockTradeActiveStockItem,
     BlockTradeBrokerRankItem,
@@ -17,6 +19,11 @@ def _to_float(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _finite_float(value) -> float | None:
+    number = _to_float(value)
+    return number if number is not None and isfinite(number) else None
 
 
 def _to_int(value):
@@ -38,6 +45,8 @@ def adapt_block_trade_daily_row(row: dict) -> BlockTradeDailyItem:
         price=_to_float(row.get("成交价")),
         volume=_to_float(row.get("成交量")),
         turnover=_to_float(row.get("成交额")),
+        discount_rate=_finite_float(row.get("折溢率")),
+        turnover_to_float_cap=_finite_float(row.get("成交额/流通市值")),
         buyer_broker=str(row.get("买方营业部", "")).strip() or None,
         seller_broker=str(row.get("卖方营业部", "")).strip() or None,
     )

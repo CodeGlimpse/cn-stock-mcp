@@ -1,5 +1,6 @@
 """Tests for block_trade usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
+import pytest
 
 from cn_stock_mcp.app.usecases.block_trade import BlockTradeUseCase
 from cn_stock_mcp.server.schemas import BlockTradeRequest
@@ -208,3 +209,33 @@ def test_block_trade_daily_detail_selects_stocks_not_akshare_fund_default(monkey
     data = BlockTradeUseCase().execute(request)
     assert requests == [("A股", "20260429", "20260430")]
     assert [item["symbol"] for item in data["daily_detail"]] == ["600519.SH"]
+
+
+@pytest.mark.parametrize(("sort_by", "descending", "expected"), [
+    ("discount_rate", False, [("负值", -6), ("零值", 0), ("正值", 2), ("缺失", None)]),
+    ("discount_rate", True, [("正值", 2), ("零值", 0), ("负值", -6), ("缺失", None)]),
+    ("turnover_to_float_cap", False, [("零值", 0), ("正值", .3), ("负值", .7), ("缺失", 1.1)]),
+    ("turnover_to_float_cap", True, [("缺失", 1.1), ("负值", .7), ("正值", .3), ("零值", 0)]),
+])
+def test_block_trade_daily_rank_before_top_n(sort_by, descending, expected):
+    use_case = BlockTradeUseCase()
+    provider = MagicMock()
+    provider.get_block_trade_daily.return_value = [
+        {"证券简称": name, "折溢率": discount, "成交额/流通市值": ratio}
+        for name, discount, ratio in [
+            ("缺失", None, 1.1), ("零值", "0", "0"), ("正值", 2, .3),
+            ("负值", -6, .7), ("非有限", float("nan"), float("inf")),
+        ]
+    ]
+    provider.get_block_trade_daily_stat.return_value = [
+        {"证券简称": "汇总", "折溢率": -9, "成交总额/流通市值": 2.5},
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        args = {"include": ["daily_detail", "daily_stat"], "trade_date": "2026-12-01",
+                "sort_by": sort_by, "descending": descending}
+        full = use_case.execute(BlockTradeRequest(**args))
+        capped = use_case.execute(BlockTradeRequest(**args, top_n=2))
+    assert [(row["name"], row.get(sort_by)) for row in full["daily_detail"]] == [*expected, ("非有限", None)]
+    assert [row["name"] for row in capped["daily_detail"]] == [name for name, _ in expected[:2]]
+    assert full["daily_stat"][0]["discount_rate"] == -9
+    assert full["daily_stat"][0]["turnover_to_float_cap"] == 2.5
