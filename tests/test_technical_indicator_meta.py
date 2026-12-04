@@ -140,3 +140,42 @@ def test_indicator_cache_isolates_historical_window_and_provider(monkeypatch):
         ("akshare", "2026-04-01", "2026-04-30"),
         ("zhitu", "2026-04-01", "2026-04-30"),
     ]
+
+
+def test_indicator_placeholders_trigger_fallback_and_true_zero_is_usable(monkeypatch):
+    from cn_stock_mcp.server.schemas import TechnicalIndicatorRequest
+
+    class Fixture:
+        def __init__(self, points):
+            self.points = points
+            self.calls = 0
+
+        def get_indicator(self, **_):
+            self.calls += 1
+            return {"items": self.points}
+
+    primary = Fixture([
+        {"time": "2026-05-01", "values": {"macd": None}},
+        {"time": "2026-05-02", "values": {"macd": float("nan")}},
+        {"time": "", "values": {"macd": 5}},
+    ])
+    alternative = Fixture([{"time": "2026-05-01", "values": {"macd": 0}}])
+    router = _Router()
+    router.providers = {"zhitu": primary, "akshare": alternative}
+    monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", None)
+    uc = TechnicalIndicatorUseCase()
+    uc.router = router
+    uc.resolver = _Resolver()
+    req = TechnicalIndicatorRequest(symbol="000001.SH", sec_type="index", interval="1d", indicator="macd", limit=7)
+    first = uc.execute(req)
+    assert first["meta"]["final_provider"] == "akshare" and first["items"][0]["values"]["macd"] == 0
+    assert uc.execute(req) == first
+    assert primary.calls == alternative.calls == 1
+
+    empty_req = req.model_copy(update={"limit": 8})
+    alternative.points = []
+    empty = uc.execute(empty_req)
+    assert empty["items"] == [] and empty["meta"]["provider_empty_result"]
+    primary.points = [{"time": "2026-05-03", "values": {"macd": 1}}]
+    recovered = uc.execute(empty_req)
+    assert recovered["meta"]["final_provider"] == "zhitu" and recovered["items"][0]["values"]["macd"] == 1

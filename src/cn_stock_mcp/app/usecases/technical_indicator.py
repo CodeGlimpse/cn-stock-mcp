@@ -1,4 +1,6 @@
+from datetime import datetime
 from json import dumps
+from math import isfinite
 
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
@@ -64,8 +66,10 @@ class TechnicalIndicatorUseCase:
                     "used_fallback": fallback_meta.used_fallback,
                 }
             )
-            if not self._has_indicator_items(result):
+            if not self._has_indicator_items(payload):
+                payload["items"] = []
                 payload["meta"]["provider_empty_result"] = True
+                return payload
         self.indicator_cache.set(cache_key, payload)
         return payload
 
@@ -73,6 +77,23 @@ class TechnicalIndicatorUseCase:
     def _has_indicator_items(value) -> bool:
         if hasattr(value, "model_dump"):
             value = value.model_dump()
-        if isinstance(value, dict):
-            return bool(value.get("items"))
-        return bool(getattr(value, "items", None))
+        items = value.get("items") if isinstance(value, dict) else None
+        if not isinstance(items, list):
+            return False
+        for point in items:
+            if not isinstance(point, dict):
+                continue
+            time = point.get("time")
+            if not isinstance(time, str):
+                continue
+            try:
+                datetime.fromisoformat(time)
+            except ValueError:
+                continue
+            values = point.get("values")
+            if isinstance(values, dict) and any(
+                not isinstance(number, bool) and isinstance(number, (int, float)) and isfinite(number)
+                for number in values.values()
+            ):
+                return True
+        return False

@@ -138,7 +138,7 @@ def test_technical_indicator_uses_cache_on_second_call(monkeypatch):
 
     monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", None)
     calls = []
-    fake_payload = {"items": [{"time": "2026-05-01"}]}
+    fake_payload = {"items": [{"time": "2026-05-01", "values": {"macd": 0}}]}
 
     def load(*args, **kwargs):
         calls.append(True)
