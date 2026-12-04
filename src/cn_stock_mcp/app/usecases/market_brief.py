@@ -408,7 +408,7 @@ class MarketBriefUseCase:
             "strong_count": strong_count,
             "limit_up_down_spread": spread,
             "limit_up_down_ratio": ratio,
-            "limit_up_down_ratio_defined": bool(limit_down_count),
+            "limit_up_down_ratio_defined": ratio is not None,
         }
 
     def _build_sentiment(self, index_ranking: list[dict], breadth: dict) -> dict:
@@ -451,14 +451,11 @@ class MarketBriefUseCase:
         known = [item for item in index_ranking if item.get("change_percent") is not None]
         strongest = known[0] if known else None
         weakest = known[-1] if known else None
+        spread = breadth.get("limit_up_down_spread")
         return {
             "strongest_index": strongest,
             "weakest_index": weakest,
-            "limit_up_leads_limit_down": (
-                breadth.get("limit_up_count") is not None
-                and breadth.get("limit_down_count") is not None
-                and breadth.get("limit_up_count") > breadth.get("limit_down_count")
-            ),
+            "limit_up_leads_limit_down": spread > 0 if spread is not None else None,
         }
 
     def _build_structure(self, index_ranking: list[dict], breadth: dict) -> dict:

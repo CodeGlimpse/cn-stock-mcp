@@ -309,3 +309,36 @@ def test_historical_market_brief_distinguishes_calendar_gap_from_confirmed_closu
     assert result["meta"]["calendar"]["adjusted_to_previous_trading_day"] is True
     assert history_dates and set(history_dates) == {"2026-04-30"}
     assert {quote.timestamp for quote in result["overview"]["indices"]} == {"2026-04-30"}
+
+
+def test_market_brief_preserves_unknown_and_zero_in_breadth_comparisons(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    uc = MarketBriefUseCase()
+    uc.router = _Router()
+    provider = uc.router.get_provider("akshare")
+    up_count, down_count = None, 2
+
+    def get_pool(pool_type, trade_date):
+        count = {"limit_up": up_count, "limit_down": down_count, "strong": 0}[pool_type]
+        if count is None:
+            raise ProviderError("PROVIDER_UNAVAILABLE", "pool unavailable", retryable=True)
+        return [{"symbol": "600001.SH"}] * count
+
+    monkeypatch.setattr(provider, "get_market_pool", get_pool)
+    request = MarketBriefRequest(include_pools=True)
+
+    for up_count, down_count, ratio, leads in (
+        (None, 2, None, None),
+        (2, None, None, None),
+        (0, 2, 0.0, False),
+        (2, 0, None, True),
+        (2, 2, 1.0, False),
+    ):
+        result = uc.execute(request)
+        breadth = result["breadth"]
+        assert (breadth["limit_up_count"], breadth["limit_down_count"]) == (up_count, down_count)
+        assert breadth["limit_up_down_ratio"] == ratio
+        assert breadth["limit_up_down_ratio_defined"] is (ratio is not None)
+        assert result["highlights"]["limit_up_leads_limit_down"] is leads
