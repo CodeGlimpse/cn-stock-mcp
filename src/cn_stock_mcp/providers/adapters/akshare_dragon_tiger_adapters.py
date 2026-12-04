@@ -8,6 +8,8 @@ from cn_stock_mcp.app.models.dragon_tiger import (
     StockStatItem,
 )
 
+from cn_stock_mcp.infra.time_utils import normalize_symbol
+
 
 def _to_float(value) -> float | None:
     if value is None or value == "" or value is False:
@@ -33,11 +35,13 @@ def _to_int(value) -> int | None:
 
 def _format_symbol(code: str) -> str:
     code = str(code).strip()
-    if len(code) != 6:
-        return code
-    if code.startswith("6"):
-        return f"{code}.SH"
-    return f"{code}.SZ"
+    # The Eastmoney board can include B shares, unlike A-share-only tools.
+    if len(code) == 6 and code.isdigit():
+        if code.startswith("900"):
+            return normalize_symbol(code, "SH")
+        if code.startswith("200"):
+            return normalize_symbol(code, "SZ")
+    return normalize_symbol(code)
 
 
 def adapt_daily_detail_row(row: dict) -> DailyDetailItem:

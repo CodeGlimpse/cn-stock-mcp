@@ -270,3 +270,17 @@ def test_dragon_tiger_summary_extrema_do_not_follow_table_order(monkeypatch):
     ))
     assert result["institution"][0]["name"] == "买入第一"
     assert "机构净买入净买入第一" in result["summary"]
+
+
+@pytest.mark.parametrize("adapt", [adapt_daily_detail_row, adapt_institution_row, adapt_stock_stat_row])
+@pytest.mark.parametrize(("code", "symbol"), [
+    ("920001", "920001.BJ"),
+    ("830001", "830001.BJ"),
+    ("600001", "600001.SH"),
+    ("000001", "000001.SZ"),
+    ("777001", "777001"),
+    ("900901", "900901.SH"),
+    ("200002", "200002.SZ"),
+])
+def test_dragon_tiger_preserves_exchange_identity(adapt, code, symbol):
+    assert adapt({"代码": code, "名称": "样例"}).symbol == symbol
