@@ -119,6 +119,7 @@ class BrokenItem(BaseModel):
 
 class LimitUpPoolSentiment(BaseModel):
     trade_date: str | None = None
+    observed_pools: list[str] = Field(default_factory=list, description="Requested pools returned by the provider, including empty results")
     limit_up_total: int = 0
     limit_down_total: int = 0
     strong_total: int = 0

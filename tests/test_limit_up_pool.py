@@ -168,3 +168,30 @@ def test_limit_up_pool_industry_sentiment_uses_full_data_and_unknown_bucket():
     assert rows["塑料"]["broken_count"] == 1
     assert rows["专用设备"]["limit_down_count"] == 1
     assert result["limit_up_count"] == 1
+
+
+def test_limit_up_pool_broken_rate_requires_both_observed_pools():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    use_case = LimitUpPoolUseCase()
+    use_case.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_limit_up_pool_raw.return_value = _make_limit_up_rows()
+    provider.get_broken_pool.return_value = _make_broken_rows()
+
+    def run(include, date="20260513"):
+        with patch.object(use_case.router, "get_provider", return_value=provider):
+            return use_case.execute(LimitUpPoolRequest(include=include, trade_date=date, top_n=1))["sentiment"]
+
+    assert run(["limit_up"])["broken_rate"] is None
+    assert run(["broken"])["broken_rate"] is None
+    complete = run(["limit_up", "broken"])
+    assert complete["broken_rate"] == .2
+    assert complete["observed_pools"] == ["limit_up", "broken"]
+
+    provider.get_broken_pool.return_value = []
+    empty = run(["limit_up", "broken"], "20260514")
+    assert empty["broken_rate"] == 0 and empty["broken_total"] == 0
+    assert empty["observed_pools"] == ["limit_up", "broken"]
+    provider.get_limit_up_pool_raw.return_value = []
+    assert run(["limit_up", "broken"], "20260515")["broken_rate"] is None

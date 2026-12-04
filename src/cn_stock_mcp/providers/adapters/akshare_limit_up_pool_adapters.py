@@ -163,13 +163,17 @@ def adapt_broken_row(row: dict) -> BrokenItem:
     )
 
 
-def build_limit_up_sentiment(trade_date: str | None, lu, ld, strong, prev, sub, broken) -> LimitUpPoolSentiment:
+def build_limit_up_sentiment(
+    trade_date: str | None, lu, ld, strong, prev, sub, broken, *, observed_pools: list[str],
+) -> LimitUpPoolSentiment:
     multi_limit_total = sum(1 for i in lu if i.consecutive_limit is not None and i.consecutive_limit >= 2)
     highest_consecutive_limit = max((i.consecutive_limit or 0 for i in lu), default=0) or None
     previous_up_count = sum(1 for i in prev if i.change_pct is not None and i.change_pct > 0)
     previous_up_ratio = (previous_up_count / len(prev)) if prev else None
     broken_denominator = len(lu) + len(broken)
-    broken_rate = (len(broken) / broken_denominator) if broken_denominator > 0 else None
+    broken_rate = None
+    if {"limit_up", "broken"}.issubset(observed_pools) and broken_denominator > 0:
+        broken_rate = len(broken) / broken_denominator
 
     seal_amounts_up = [float(i.seal_amount) for i in lu if i.seal_amount is not None]
     seal_amounts_down = [float(i.seal_amount) for i in ld if i.seal_amount is not None]
@@ -186,6 +190,7 @@ def build_limit_up_sentiment(trade_date: str | None, lu, ld, strong, prev, sub, 
 
     return LimitUpPoolSentiment(
         trade_date=trade_date,
+        observed_pools=observed_pools,
         limit_up_total=len(lu),
         limit_down_total=len(ld),
         strong_total=len(strong),

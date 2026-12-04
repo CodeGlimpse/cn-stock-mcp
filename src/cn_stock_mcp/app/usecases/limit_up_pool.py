@@ -102,6 +102,7 @@ class LimitUpPoolUseCase:
             prev=previous_full,
             sub=sub_new_full,
             broken=broken_full,
+            observed_pools=list(dict.fromkeys(include)),
         )
         industry_sentiment = build_limit_up_industry_sentiment(
             lu=limit_up_full,
