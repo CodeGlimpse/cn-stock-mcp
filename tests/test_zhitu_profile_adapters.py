@@ -133,7 +133,12 @@ def test_build_dividend_summary_empty():
     assert summary["dividend_years"] == []
 
 
-def test_build_unlock_risk():
+def test_build_unlock_risk(monkeypatch):
+    from datetime import datetime
+    from cn_stock_mcp.providers.adapters import zhitu_profile_adapters as adapters
+
+    monkeypatch.setattr(adapters, "as_shanghai_time",
+                        lambda: datetime.fromisoformat("2025-06-01T00:00:00+08:00"))
     unlocks = [
         adapt_zhitu_unlock({"rdate": "2025-06-01", "ramount": 1000, "rprice": 50000}),
         adapt_zhitu_unlock({"rdate": "2025-12-01", "ramount": 2000, "rprice": 100000}),
@@ -168,3 +173,51 @@ def test_stock_profile_valuation_snapshot_fields():
     assert profile.valuation.price == 12.3
     assert profile.valuation.pe == 15.6
     assert profile.valuation.source == 'zhitu'
+
+
+def test_unlock_risk_separates_historical_unknown_and_upcoming_evidence(monkeypatch):
+    from datetime import datetime
+    from cn_stock_mcp.providers.adapters import zhitu_profile_adapters as adapters
+
+    monkeypatch.setattr(adapters, "as_shanghai_time",
+                        lambda: datetime.fromisoformat("2026-12-05T00:01:00+08:00"), raising=False)
+    records = [
+        adapt_zhitu_unlock({"rdate": "2026-12-07", "ramount": 20, "rprice": 4}),
+        adapt_zhitu_unlock({"rdate": "2026-12-04", "ramount": 40, "rprice": 5}),
+        adapt_zhitu_unlock({"rdate": "2026-12-05", "ramount": 10, "rprice": 0}),
+        adapt_zhitu_unlock({"rdate": "--", "ramount": 30, "rprice": 6}),
+    ]
+    result = build_unlock_risk(records)
+    assert result["has_future_unlock"] is True
+    assert result["upcoming_count"] == 2
+    assert [row["unlock_date"] for row in result["upcoming_unlocks"]] == ["2026-12-05", "2026-12-07"]
+    assert result["unknown_unlock_date_count"] == 1
+    assert result["total_unlock_value"] == 4
+    assert build_unlock_risk(records[1:2])["has_future_unlock"] is False
+    assert build_unlock_risk(records[-1:])["has_future_unlock"] is None
+    additional = adapt_zhitu_unlock({"rdate": "2026-12-06", "ramount": 100})
+    assert build_unlock_risk([*records, additional])["total_unlock_value"] is None
+
+
+def test_unlock_future_schedule_does_not_require_reported_quantity(monkeypatch):
+    from datetime import datetime
+    from cn_stock_mcp.providers.adapters import zhitu_profile_adapters as adapters
+
+    monkeypatch.setattr(adapters, "as_shanghai_time",
+                        lambda: datetime.fromisoformat("2026-12-05T00:01:00+08:00"))
+    scheduled = [
+        adapt_zhitu_unlock({"rdate": "2026-12-07", "ramount": "NaN", "rprice": 30}),
+        adapt_zhitu_unlock({"rdate": "2026-12-06", "rprice": 20}),
+        adapt_zhitu_unlock({"rdate": "--", "rprice": 90}),
+    ]
+    risk = build_unlock_risk(scheduled)
+    assert risk["has_future_unlock"] is True and risk["upcoming_count"] == 2
+    assert risk["unknown_unlock_date_count"] == 1
+    assert risk["total_unlock_value"] == 50
+    assert risk["total_unlock_value_scope"] == "dated_upcoming_records"
+    assert build_unlock_risk(scheduled[-1:])["has_future_unlock"] is None
+
+    dated_only = adapt_zhitu_unlock({"rdate": "2026-12-05"})
+    date_only_risk = build_unlock_risk([dated_only])
+    assert date_only_risk["has_future_unlock"] is True
+    assert date_only_risk["total_unlock_value"] is None

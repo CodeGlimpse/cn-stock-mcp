@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from datetime import date
+from math import isfinite
+
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
+
 from cn_stock_mcp.app.models.profile import (
     StockProfile,
     DividendRecord,
@@ -60,10 +65,12 @@ def adapt_zhitu_dividend(raw: dict) -> DividendRecord:
 
 
 def adapt_zhitu_unlock(raw: dict) -> UnlockRecord:
+    amount = _to_float(raw.get("ramount"))
+    value = _to_float(raw.get("rprice"))
     return UnlockRecord(
         unlock_date=raw.get("rdate"),
-        unlock_amount=_to_float(raw.get("ramount")),
-        unlock_value=_to_float(raw.get("rprice")),
+        unlock_amount=amount if amount is not None and isfinite(amount) else None,
+        unlock_value=value if value is not None and isfinite(value) else None,
         batch=raw.get("batch"),
         announce_date=raw.get("pdate"),
     )
@@ -97,15 +104,39 @@ def build_dividend_summary(dividends: list[DividendRecord]) -> dict:
 
 
 def build_unlock_risk(unlocks: list[UnlockRecord]) -> dict:
-    if not unlocks:
-        return {"has_future_unlock": False, "total_unlock_value": None, "upcoming_unlocks": []}
+    """Summarize reported schedule rows on or after the Shanghai calendar day.
 
-    upcoming = [u for u in unlocks if u.unlock_amount and u.unlock_amount > 0]
-    total_value = sum(u.unlock_value or 0 for u in upcoming)
+    A dated row evidences a schedule, not proof shares have been released.
+    The value total covers only upcoming rows with known dates.
+    """
+    today = as_shanghai_time().date()
+    dated = []
+    unknown_date_count = 0
+    for item in unlocks:
+        try:
+            release_date = date.fromisoformat(item.unlock_date) if item.unlock_date else None
+        except ValueError:
+            release_date = None
+        if release_date is None:
+            if any(value is not None and isfinite(value) and value > 0
+                   for value in (item.unlock_amount, item.unlock_value)):
+                unknown_date_count += 1
+        elif release_date >= today:
+            dated.append((release_date, item))
+
+    dated.sort(key=lambda pair: pair[0])
+    upcoming = [item for _, item in dated]
+    values = [item.unlock_value for item in upcoming]
+    total_value = None
+    if values and all(value is not None and isfinite(value) and value >= 0 for value in values):
+        summed = sum(values)
+        total_value = summed if isfinite(summed) else None
 
     return {
-        "has_future_unlock": len(upcoming) > 0,
-        "total_unlock_value": total_value if total_value > 0 else None,
+        "has_future_unlock": True if upcoming else (None if unknown_date_count else False),
+        "total_unlock_value": total_value,
+        "total_unlock_value_scope": "dated_upcoming_records",
         "upcoming_count": len(upcoming),
         "upcoming_unlocks": [u.model_dump() for u in upcoming[:5]],
+        "unknown_unlock_date_count": unknown_date_count,
     }
