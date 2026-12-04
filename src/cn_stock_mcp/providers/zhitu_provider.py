@@ -572,19 +572,25 @@ class ZhituProvider:
 
     def _extract_sector_children_items(self, raw):
         if isinstance(raw, dict):
-            stocks = raw.get("stocks")
-            if isinstance(stocks, list):
-                items = [adapt_zhitu_sector_member_item(item) for item in stocks if isinstance(item, dict)]
-                for item in items:
-                    self._cache_instrument_name("stock", item.symbol, item.name)
-                return items
-            return []
-        if isinstance(raw, list):
-            items = [adapt_zhitu_sector_member_item(item) for item in raw if isinstance(item, dict)]
-            for item in items:
-                self._cache_instrument_name("stock", item.symbol, item.name)
-            return items
-        return []
+            if raw.get("error"):
+                raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu sector members reported an upstream error", retryable=True)
+            raw = raw.get("stocks")
+        if not isinstance(raw, list):
+            raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu sector members returned an unexpected payload", retryable=True)
+        items = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            code = str(row.get("dm") or "").strip()
+            bare = len(code) == 6 and code.isascii() and code.isdigit()
+            if not bare and normalize_qualified_search_symbol(code) is None:
+                continue
+            items.append(adapt_zhitu_sector_member_item(row))
+        if raw and not items:
+            raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu sector members returned no usable rows", retryable=True)
+        for item in items:
+            self._cache_instrument_name("stock", item.symbol, item.name)
+        return items
 
     def _get_sector_children_by_raw_name(self, sector_name: str, limit: int) -> list:
         raw = self._get_json(f"/hs/sectors/{sector_name}")
@@ -635,13 +641,13 @@ class ZhituProvider:
                     )
                 try:
                     raw = self._get_json(f"/hs/sectors/{resolved_mc}")
-                    items = self._extract_sector_children_items(raw)
-                    return self._slice_items(items, limit)
                 except ProviderError as exc:
-                    if "404" in str(exc):
-                        # Concept exists in list but has no member data yet
+                    if isinstance(exc.__cause__, httpx.HTTPStatusError) and exc.__cause__.response.status_code == 404:
+                        # Known concept with no published member endpoint.
                         return []
                     raise
+                items = self._extract_sector_children_items(raw)
+                return self._slice_items(items, limit)
 
             # Primary sector: resolve user-friendly name to zhitu-recognized primary identifier
             resolved_primary = self._resolve_primary_sector_name(sector_name)
