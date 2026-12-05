@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel
+
+
+Top10ChangeStatus = Literal["increase", "decrease", "new", "unchanged", "unknown"]
 
 
 class ShareholderTop10Item(BaseModel):
@@ -12,6 +17,7 @@ class ShareholderTop10Item(BaseModel):
     hold_ratio: float | None
     change: str | None
     change_ratio: float | None
+    change_status: Top10ChangeStatus = "unknown"
     source: str = "akshare"
 
 
@@ -32,6 +38,7 @@ class ShareholderChangeItem(BaseModel):
 class ShareholderChangeResult(BaseModel):
     top10: list[ShareholderTop10Item] = []
     top10_count: int = 0
+    top10_change_evidence: dict[Top10ChangeStatus, int] | None = None
     change: list[ShareholderChangeItem] = []
     change_count: int = 0
     symbol: str = ""

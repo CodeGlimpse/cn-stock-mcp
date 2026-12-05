@@ -113,3 +113,37 @@ def test_shareholder_explicit_quarter_routes_both_sections_to_quarter_end(monkey
     provider.get_shareholder_top10.assert_called_once_with(symbol="sh600519", date="20251231")
     provider.get_shareholder_change.assert_called_once_with(date="20251231")
     assert result["quarter"] == "20254" and result["report_date"] == "2025-12-31"
+
+
+def test_top10_summary_uses_observed_share_change_and_separates_unknown(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.shareholder_change import ShareholderChangeUseCase
+    from cn_stock_mcp.server.schemas import ShareholderChangeRequest
+
+    evidence = [
+        ("100", None), (-100, None), ("新进", None), ("不变", None), (0, None),
+        (None, None), ("20", -10), (None, -2.5), (None, 0),
+    ]
+    rows = [
+        {"名次": i, "股东名称": f"样本{i}", "增减": change, "变动比率": ratio}
+        for i, (change, ratio) in enumerate(evidence, 1)
+    ]
+    use_case = ShareholderChangeUseCase()
+    resolver = SimpleNamespace(resolve=lambda *_args: SimpleNamespace(symbol="600519.SH"))
+    monkeypatch.setattr(use_case, "resolver", resolver)
+    monkeypatch.setattr(use_case.router, "get_provider",
+                        lambda _name: SimpleNamespace(get_shareholder_top10=lambda **_kwargs: rows))
+    result = use_case.execute(ShareholderChangeRequest(
+        include=["top10"], symbol="600519.SH", quarter="20261",
+    ))
+    assert "增持 1 减持 2" in result["summary"]
+    assert [row["change_status"] for row in result["top10"]] == [
+        "increase", "decrease", "new", "unchanged", "unchanged",
+        "unknown", "unknown", "decrease", "unknown",
+    ]
+    assert result["top10_change_evidence"] == {
+        "increase": 1, "decrease": 2, "new": 1, "unchanged": 2, "unknown": 3,
+    }
+    assert result["top10"][0]["change_ratio"] is None
+    assert result["top10"][4]["change"] == "0"
+    assert result["top10"][7]["change_ratio"] == -2.5

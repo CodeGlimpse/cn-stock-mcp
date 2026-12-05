@@ -4150,6 +4150,8 @@ Input schema：
 
 ### `shareholder_change`
 
+Top-10 holdings expose each row’s `change_status` and `top10_change_evidence` totals scoped to the returned rows. A reported new/unchanged position is separate from a signed increase/decrease. Missing or conflicting direction remains unknown; the tool does not infer a percentage or classify a zero ratio without share-change evidence as unchanged.
+
 Get shareholder change data (股东变动): top 10 shareholders with holding changes per stock, and market-wide shareholder holding change summary (by shareholder type: fund/SSF/QFII/etc). Quarterly data.
 
 Provider route: `akshare`; fallback: `none`

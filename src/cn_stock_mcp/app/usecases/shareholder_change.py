@@ -10,6 +10,7 @@ from cn_stock_mcp.providers.adapters.akshare_shareholder_change_adapters import 
     adapt_change_row,
     adapt_top10_row,
     build_shareholder_summary,
+    summarize_top10_change,
 )
 
 
@@ -81,6 +82,7 @@ class ShareholderChangeUseCase:
         result = ShareholderChangeResult(
             top10=top10,
             top10_count=len(top10),
+            top10_change_evidence=summarize_top10_change(top10) if "top10" in include and symbol else None,
             change=change,
             change_count=len(change),
             symbol=resolved_symbol,
