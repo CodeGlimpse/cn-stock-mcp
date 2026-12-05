@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,13 @@ def as_shanghai_time(value: datetime | None = None) -> datetime:
     if current.tzinfo is None:
         current = current.replace(tzinfo=SHANGHAI)
     return current.astimezone(SHANGHAI)
+
+
+def last_completed_reporting_quarter() -> date:
+    """Return the previous calendar quarter-end by the Shanghai market day, not publication availability."""
+    today = as_shanghai_time().date()
+    first_month = (today.month - 1) // 3 * 3 + 1
+    return date(today.year, first_month, 1) - timedelta(days=1)
 
 
 def _session_status(current: datetime, is_trading_day: bool) -> tuple[str, bool]:

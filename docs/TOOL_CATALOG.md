@@ -2059,6 +2059,8 @@ Input schema：
 
 ### `insider_trade`
 
+The quarter only selects the top-10 floating holders report. Insider trade announcements still use their independent latest-history endpoint. A completed quarter is a request, not proof of publication.
+
 Get insider/shareholder trade data (高管增减持): top 10 free-float shareholders with holding changes, and historical insider trade records (buy/sell by executives/controlling shareholders). Single-stock query.
 
 Provider route: `akshare`; fallback: `none`
@@ -2109,18 +2111,8 @@ Input schema：
     },
     "quarter": {
       "default": "auto",
-      "enum": [
-        "auto",
-        "20261",
-        "20254",
-        "20253",
-        "20252",
-        "20251",
-        "20244",
-        "20243",
-        "20242",
-        "20241"
-      ],
+      "description": "auto or completed Shanghai reporting quarter YYYYQ from 2024 Q1 onward. A valid date does not guarantee published data.",
+      "pattern": "^(auto|[0-9]{4}[1-4])$",
       "title": "Quarter",
       "type": "string"
     },
@@ -4150,6 +4142,8 @@ Input schema：
 
 ### `shareholder_change`
 
+The quarter selects the top-10 holders report and the existing whole-market holders change report; it does not narrow the latter to the selected security. A completed quarter is a request, not proof of publication.
+
 Top-10 holdings expose each row’s `change_status` and `top10_change_evidence` totals scoped to the returned rows. A reported new/unchanged position is separate from a signed increase/decrease. Missing or conflicting direction remains unknown; the tool does not infer a percentage or classify a zero ratio without share-change evidence as unchanged.
 
 Get shareholder change data (股东变动): top 10 shareholders with holding changes per stock, and market-wide shareholder holding change summary (by shareholder type: fund/SSF/QFII/etc). Quarterly data.
@@ -4212,18 +4206,8 @@ Input schema：
     },
     "quarter": {
       "default": "auto",
-      "enum": [
-        "auto",
-        "20261",
-        "20254",
-        "20253",
-        "20252",
-        "20251",
-        "20244",
-        "20243",
-        "20242",
-        "20241"
-      ],
+      "description": "auto or completed Shanghai reporting quarter YYYYQ from 2024 Q1 onward. A valid date does not guarantee published data.",
+      "pattern": "^(auto|[0-9]{4}[1-4])$",
       "title": "Quarter",
       "type": "string"
     },

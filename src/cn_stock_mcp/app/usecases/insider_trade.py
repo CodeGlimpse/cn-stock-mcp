@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from cn_stock_mcp.app.models.insider_trade import InsiderTradeResult
+from cn_stock_mcp.app.services.market_session import last_completed_reporting_quarter
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.time_utils import report_quarter_end
@@ -80,18 +81,4 @@ class InsiderTradeUseCase:
 
     @staticmethod
     def _latest_quarter() -> str:
-        """Return the most recent quarter that likely has data."""
-        from datetime import date
-        today = date.today()
-        year = today.year
-        month = today.month
-        current_q = (month - 1) // 3 + 1
-        # Data usually 1 quarter behind
-        q = current_q - 1
-        y = year
-        if q <= 0:
-            q += 4
-            y -= 1
-        # Return YYYYMMDD format (quarter-end date)
-        quarter_end_months = {1: "0331", 2: "0630", 3: "0930", 4: "1231"}
-        return f"{y}{quarter_end_months[q]}"
+        return last_completed_reporting_quarter().strftime("%Y%m%d")

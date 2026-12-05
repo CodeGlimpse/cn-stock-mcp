@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from cn_stock_mcp.app.models.shareholder_change import ShareholderChangeResult
 from cn_stock_mcp.app.services.cache_service import CacheService
+from cn_stock_mcp.app.services.market_session import last_completed_reporting_quarter
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
@@ -104,18 +105,7 @@ class ShareholderChangeUseCase:
 
     @staticmethod
     def _latest_quarter() -> str:
-        from datetime import date
-        today = date.today()
-        year = today.year
-        month = today.month
-        current_q = (month - 1) // 3 + 1
-        q = current_q - 1
-        y = year
-        if q <= 0:
-            q += 4
-            y -= 1
-        quarter_end = {1: "0331", 2: "0630", 3: "0930", 4: "1231"}
-        return f"{y}{quarter_end[q]}"
+        return last_completed_reporting_quarter().strftime("%Y%m%d")
 
     @staticmethod
     def _sort_change(items: list, key: str, descending: bool = True) -> list:

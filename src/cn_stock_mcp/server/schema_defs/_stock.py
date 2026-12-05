@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from cn_stock_mcp.app.services.data_freshness import DEFAULT_MAX_QUOTE_AGE_SECONDS, MAX_QUOTE_AGE_SECONDS
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
+from cn_stock_mcp.infra.time_utils import report_quarter_end
 
 from ._helpers import dedupe_str_list, normalize_interval, validate_date_range
 from ._types import AdjustType, ProviderName, SecType
@@ -202,13 +204,27 @@ __all__ = [
 ]
 
 
-class InsiderTradeRequest(BaseModel):
+class _HoldingReportQuarterRequest(BaseModel):
+    quarter: str = Field(
+        default="auto",
+        pattern=r"^(auto|[0-9]{4}[1-4])$",
+        description="auto or completed Shanghai reporting quarter YYYYQ from 2024 Q1 onward. A valid date does not guarantee published data.",
+    )
+
+    @field_validator("quarter")
+    @classmethod
+    def _validate_completed_holding_quarter(cls, value: str) -> str:
+        if value != "auto" and (int(value[:4]) < 2024 or report_quarter_end(value) >= as_shanghai_time().date()):
+            raise ValueError("quarter must be a completed Shanghai reporting quarter from 2024 Q1 onward")
+        return value
+
+
+class InsiderTradeRequest(_HoldingReportQuarterRequest):
     include: list[Literal["top10", "change"]] = Field(
         default=["top10", "change"]
     )
     symbol: str
     sec_type: str = "stock"
-    quarter: Literal["auto", "20261", "20254", "20253", "20252", "20251", "20244", "20243", "20242", "20241"] = "auto"
     top_n: int | None = Field(default=None, ge=1, le=50, description="Maximum rows per section; change records are newest announcement first, unknown dates last")
     provider: Literal["akshare"] | None = "akshare"
 
@@ -232,13 +248,12 @@ class DividendRankRequest(BaseModel):
         return self
 
 
-class ShareholderChangeRequest(BaseModel):
+class ShareholderChangeRequest(_HoldingReportQuarterRequest):
     include: list[Literal["top10", "change"]] = Field(
         default=["top10", "change"]
     )
     symbol: str | None = None
     sec_type: str = "stock"
-    quarter: Literal["auto", "20261", "20254", "20253", "20252", "20251", "20244", "20243", "20242", "20241"] = "auto"
     shareholder_type: Literal["基金", "社保", "QFII", "券商", "保险", "信托", "个人", "其它", None] = None
     sort_by: Literal["total_hold", "new_hold", "increase_hold", "decrease_hold", "float_cap"] = "total_hold"
     descending: bool = True
