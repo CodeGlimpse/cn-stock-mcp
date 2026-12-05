@@ -388,3 +388,41 @@ def test_financial_requested_report_date_requires_matching_snapshot_and_details(
         assert result["details"] == []
         assert "财务数据暂无" in result["summary"]
     assert [point["report_date"] for point in result["history"]] == ["2026-03-31", "2025-12-31"]
+
+
+def test_financial_nan_values_are_unavailable_not_rendered_metrics():
+    import math
+
+    from cn_stock_mcp.providers.adapters.akshare_financial_adapters import (
+        adapt_akshare_financial_detail_row,
+        build_financial_history_from_abstract,
+        build_financial_snapshot_from_abstract,
+    )
+
+    rows = [
+        {"report_date": "2026-03-31", "quarter_name": "2026一季度", "metric_name": key, "value": value}
+        for key, value in (
+            ("operating_income_total", 230000000.0),
+            ("calculate_operating_income_total_yoy_growth_ratio", math.nan),
+            ("parent_holder_net_profit", 0.0),
+            ("calculate_parent_holder_net_profit_yoy_growth_ratio", -0.125),
+            ("index_weighted_avg_roe", math.inf),
+            ("sale_net_interest_ratio", 0.0),
+            ("assets_debt_ratio", -math.inf),
+        )
+    ]
+    snap = build_financial_snapshot_from_abstract("600000.SH", rows)
+    history = build_financial_history_from_abstract(rows)[0]
+    detail = adapt_akshare_financial_detail_row({**rows[1], "single": 0, "yoy": True})
+    for result in (snap, history):
+        assert result.revenue_yoy is None
+        assert result.roe_weighted is None
+        assert result.assets_debt_ratio is None
+        assert result.net_profit == result.sale_net_margin == 0.0
+        assert result.net_profit_yoy == -0.125
+    assert detail.value is None
+    assert detail.single == 0
+    assert detail.yoy is None
+    summary = build_financial_summary_text(snap, "600000.SH")
+    assert "nan" not in summary and "inf" not in summary
+    assert "净利率0.00%" in summary and "同比-12.5%" in summary

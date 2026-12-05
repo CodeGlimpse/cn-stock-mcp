@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 
 from cn_stock_mcp.app.models.financial import (
     FinancialDetailItem,
@@ -39,12 +40,15 @@ _ABSTRACT_METRIC_MAP = {
 
 
 def _to_float(value) -> float | None:
-    if value is None or value == "" or value is False:
+    # AKShare's pandas conversion can yield NaN for a missing THS metric.
+    # Strip it here, before snapshots/history and textual summaries diverge.
+    if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if isfinite(number) else None
 
 
 def normalize_report_date(value) -> str | None:
