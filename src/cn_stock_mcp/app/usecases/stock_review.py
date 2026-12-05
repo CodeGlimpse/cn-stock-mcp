@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from datetime import date as dt_date
+from datetime import date as dt_date, datetime
+from math import isfinite
 from statistics import pstdev
 
 from cn_stock_mcp.app.models.bar import Bar
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA, REVIEW_WINDOWS
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
@@ -107,15 +109,10 @@ class StockReviewUseCase:
             "distance_to_low_pct": self._distance_to_level(latest.close, self._min_field(primary_daily, "low")),
         }
 
-        benchmark_start_date = primary_daily[0].time if primary_daily else effective_trade_date
-        benchmark = self._build_benchmark_context(
-            resolved,
-            start_date=benchmark_start_date,
-            end_date=effective_trade_date,
-            adjust=request.adjust,
-            range_mode=False,
+        benchmark = self._compare_benchmark(resolved, primary_daily, range_mode=False)
+        stats["relative_strength_pct"] = self._relative_strength(
+            benchmark["comparison"]["stock_close_return_pct"], benchmark.get("return_pct"),
         )
-        stats["relative_strength_pct"] = self._relative_strength(stats.get("return_pct"), benchmark.get("return_pct"))
 
         summary = self._build_trade_date_summary(
             symbol=resolved.symbol,
@@ -215,14 +212,10 @@ class StockReviewUseCase:
             "turnover_ratio": self._ratio_to_prev_avg(daily, "turnover", 5),
         }
 
-        benchmark = self._build_benchmark_context(
-            resolved,
-            start_date=effective_start,
-            end_date=effective_end,
-            adjust=request.adjust,
-            range_mode=True,
+        benchmark = self._compare_benchmark(resolved, daily, range_mode=True)
+        stats["relative_strength_pct"] = self._relative_strength(
+            benchmark["comparison"]["stock_close_return_pct"], benchmark.get("return_pct"),
         )
-        stats["relative_strength_pct"] = self._relative_strength(stats.get("return_pct"), benchmark.get("return_pct"))
 
         summary = self._build_range_summary(
             symbol=resolved.symbol,
@@ -373,7 +366,8 @@ class StockReviewUseCase:
                 "interval": "1d",
             },
         )
-        self.history_cache.set(cache_key, result)
+        if self._benchmark_window_return(items, start_date, end_date)[0] is not None:
+            self.history_cache.set(cache_key, result)
         return result
 
     def _derived_history_meta(self, base_meta: dict, interval: str, aggregation: str) -> dict:
@@ -539,37 +533,97 @@ class StockReviewUseCase:
             return {"symbol": "399001.SZ", "name": "深证成指"}
         return {"symbol": "000001.SH", "name": "上证指数"}
 
-    def _build_benchmark_context(self, resolved, start_date: str, end_date: str, adjust: str, range_mode: bool):
+    @staticmethod
+    def _session_date(bar) -> str | None:
+        value = str(bar.time)
+        if len(value) == 10:
+            try:
+                parsed = dt_date.fromisoformat(value).isoformat()
+            except ValueError:
+                return None
+            return parsed if value == parsed else None
+        if len(value) > 10 and value[10] in {"T", " "}:
+            try:
+                return as_shanghai_time(datetime.fromisoformat(value)).date().isoformat()
+            except ValueError:
+                pass
+        return None
+
+    @staticmethod
+    def _close_to_close(first, last) -> float | None:
+        base, close = first.close, last.close
+        if base is None or close is None or not (isfinite(base) and isfinite(close) and base > 0 and close > 0):
+            return None
+        result = ((close - base) / base) * 100
+        return result if isfinite(result) else None
+
+    def _benchmark_window_return(self, bars, start_date: str, end_date: str):
+        observed = sorted(
+            ((day, bar) for bar in bars if (day := self._session_date(bar)) is not None and start_date <= day <= end_date),
+            key=lambda observation: observation[0],
+        )
+        if not observed:
+            return None, "incomplete_endpoints", observed
+        if start_date >= end_date or observed[0][0] != start_date or observed[-1][0] != end_date:
+            return None, "incomplete_endpoints", observed
+        first = [bar for day, bar in observed if day == start_date]
+        last = [bar for day, bar in observed if day == end_date]
+        # Different observations for the same anchor cannot establish a close.
+        if len({bar.close for bar in first}) != 1 or len({bar.close for bar in last}) != 1:
+            return None, "unusable_benchmark_values", observed
+        value = self._close_to_close(first[0], last[-1])
+        return value, "aligned_endpoints" if value is not None else "unusable_benchmark_values", observed
+
+    def _compare_benchmark(self, resolved, stock_bars, range_mode: bool):
+        start = self._session_date(stock_bars[0])
+        end = self._session_date(stock_bars[-1])
+        if not start or not end:
+            return {
+                **self._benchmark_for(resolved), "return_pct": None, "latest_bar": None,
+                "source": None, "range_mode": range_mode,
+                "comparison": {"status": "unusable_stock_endpoints", "basis": "close_to_close",
+                               "start_date": start, "end_date": end, "stock_close_return_pct": None},
+            }
+        benchmark = self._build_benchmark_context(resolved, start, end, range_mode=range_mode)
+        comparison = dict(benchmark["comparison"])
+        stock_return, _, _ = self._benchmark_window_return(stock_bars, start, end)
+        comparison["stock_close_return_pct"] = stock_return
+        if stock_return is None:
+            comparison["status"] = "unusable_stock_endpoints"
+        return {**benchmark, "comparison": comparison,
+                "return_pct": benchmark["return_pct"] if stock_return is not None else None}
+
+    def _build_benchmark_context(self, resolved, start_date: str, end_date: str, range_mode: bool):
         benchmark_ref = self._benchmark_for(resolved)
         cache_key = self._cache_key("benchmark", benchmark_ref["symbol"], start_date, end_date, range_mode)
         cached = self.benchmark_cache.get(cache_key)
         if cached is not None:
             return cached
 
+        comparison = {"basis": "close_to_close", "start_date": start_date, "end_date": end_date,
+                      "observed_start_date": None, "observed_end_date": None}
         try:
             bars, meta = self._fetch_index_history(benchmark_ref["symbol"], start_date=start_date, end_date=end_date)
-            bars = self._bars_in_date_range(bars, start_date, end_date)
-            bench_return = self._window_return(bars, len(bars))
+            bench_return, status, observed = self._benchmark_window_return(bars, start_date, end_date)
+            comparison.update(
+                status=status,
+                observed_start_date=observed[0][0] if observed else None,
+                observed_end_date=observed[-1][0] if observed else None,
+            )
             result = {
-                "symbol": benchmark_ref["symbol"],
-                "name": benchmark_ref["name"],
-                "return_pct": bench_return,
-                "latest_bar": bars[-1] if bars else None,
-                "source": meta["final_provider"],
-                "meta": meta,
-                "range_mode": range_mode,
+                **benchmark_ref, "return_pct": bench_return,
+                "latest_bar": observed[-1][1] if observed else None,
+                "source": meta["final_provider"], "meta": meta, "range_mode": range_mode, "comparison": comparison,
             }
         except Exception as exc:
+            comparison["status"] = "unavailable"
             result = {
-                "symbol": benchmark_ref["symbol"],
-                "name": benchmark_ref["name"],
-                "return_pct": None,
-                "latest_bar": None,
-                "source": None,
-                "meta": {"error": redact_sensitive_text(exc)},
-                "range_mode": range_mode,
+                **benchmark_ref, "return_pct": None, "latest_bar": None,
+                "source": None, "meta": {"error": redact_sensitive_text(exc)},
+                "range_mode": range_mode, "comparison": comparison,
             }
-        self.benchmark_cache.set(cache_key, result)
+        if result["return_pct"] is not None:
+            self.benchmark_cache.set(cache_key, result)
         return result
 
     def _relative_strength(self, stock_return, benchmark_return):

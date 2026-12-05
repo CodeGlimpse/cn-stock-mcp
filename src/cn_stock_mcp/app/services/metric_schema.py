@@ -3,7 +3,7 @@ from __future__ import annotations
 REVIEW_METRIC_SCHEMA = {
     "return_pct": "percentage return over configured window, computed as (last_close-base_price)/base_price*100",
     "max_drawdown_pct": "max peak-to-trough drawdown percentage within window",
-    "relative_strength_pct": "instrument return_pct minus benchmark return_pct over same window",
+    "relative_strength_pct": "difference in close-to-close percentage returns over matching observed endpoints",
     "volatility_pct": "population stddev of daily return percentages within window",
     "volume_ratio": "latest volume / average volume of previous lookback bars",
 }

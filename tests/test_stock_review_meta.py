@@ -279,3 +279,71 @@ def test_range_review_clips_and_sorts_stock_and_benchmark_rows(monkeypatch):
     assert result["benchmark"]["latest_bar"].time == "2026-04-30"
     assert result["benchmark"]["return_pct"] == pytest.approx(5)
     assert result["stats"]["relative_strength_pct"] == pytest.approx(15)
+
+
+def test_review_withholds_relative_strength_for_benchmark_missing_either_end(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    use_case = StockReviewUseCase()
+    use_case.resolver = _Resolver()
+    use_case.benchmark_cache = CacheService(maxsize=8, ttl=60)
+    monkeypatch.setattr(use_case, "_get_trading_calendar", lambda **_kwargs: {"is_trading_day": True})
+    stock = [_Bar("2026-04-29", 10, 10, 10, 10, 10), _Bar("2026-04-30", 12, 12, 12, 12, 10)]
+    bench = [_Bar("2026-04-29", 100, 100, 100, 100, 100), _Bar("2026-04-30", 105, 105, 105, 105, 100)]
+    monkeypatch.setattr(use_case, "_fetch_history", lambda *_a, **_k: (stock, {"final_provider": "akshare"}))
+    request = StockReviewRequest(symbol="600519.SH", start_date="2026-04-29", end_date="2026-04-30")
+    for partial in (bench[:1], bench[1:], [bench[0], _Bar("2026-04-30oops", 1, 1, 1, 1)]):
+        monkeypatch.setattr(use_case, "_fetch_index_history", lambda *_a, **_k: (partial, {"final_provider": "zhitu"}))
+        result = use_case.execute(request)
+        assert result["stats"]["return_pct"] == pytest.approx(20)
+        assert result["stats"]["relative_strength_pct"] is None
+        assert result["benchmark"]["return_pct"] is None
+        assert result["benchmark"]["latest_bar"] is (partial[0] if len(partial) > 1 else partial[-1])
+        assert result["benchmark"]["comparison"]["status"] == "incomplete_endpoints"
+
+    monkeypatch.setattr(use_case, "_fetch_index_history", lambda *_a, **_k: (bench, {"final_provider": "zhitu"}))
+    result = use_case.execute(request)
+    assert result["stats"]["relative_strength_pct"] == pytest.approx(15)
+    assert result["benchmark"]["comparison"]["status"] == "aligned_endpoints"
+
+
+def test_range_comparison_uses_true_stock_sample_closes_not_requested_or_prior_close(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    use_case = StockReviewUseCase()
+    use_case.resolver = _Resolver()
+    use_case.benchmark_cache = CacheService(maxsize=8, ttl=60)
+    monkeypatch.setattr(use_case, "_get_trading_calendar", lambda **_kwargs: {"is_trading_day": True})
+    # The requested session Apr 28 had no stock observation. Its prior-close
+    # stock return basis therefore differs from the comparable observed close.
+    stock = [_Bar("2026-04-29", 9, 10, 9, 10, 8), _Bar("2026-04-30", 12, 12, 12, 12, 10)]
+    monkeypatch.setattr(use_case, "_fetch_history", lambda *_a, **_k: (stock, {"final_provider": "akshare"}))
+    request = StockReviewRequest(symbol="600519.SH", start_date="2026-04-28", end_date="2026-04-30")
+
+    def benchmark(symbol, start_date, end_date):
+        assert (start_date, end_date) == ("2026-04-29", "2026-04-30")
+        return [
+            _Bar("2026-04-29", 90, 100, 90, 100, 90),
+            _Bar("2026-04-30", 105, 105, 105, 105, 100),
+        ], {"final_provider": "zhitu"}
+
+    monkeypatch.setattr(use_case, "_fetch_index_history", benchmark)
+    result = use_case.execute(request)
+    assert result["start_date"] == "2026-04-28"
+    assert result["stats"]["return_pct"] == pytest.approx(50)
+    assert result["benchmark"]["return_pct"] == pytest.approx(5)
+    assert result["benchmark"]["comparison"]["basis"] == "close_to_close"
+    assert result["benchmark"]["comparison"]["stock_close_return_pct"] == pytest.approx(20)
+    assert result["stats"]["relative_strength_pct"] == pytest.approx(15)
+
+    stock[0].close = None
+    result = use_case.execute(request)
+    assert result["stats"]["relative_strength_pct"] is None
+    assert result["benchmark"]["comparison"]["status"] == "unusable_stock_endpoints"
+    assert result["benchmark"]["latest_bar"].time == "2026-04-30"

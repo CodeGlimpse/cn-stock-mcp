@@ -5271,6 +5271,8 @@ Input schema：
 
 ### `stock_review`
 
+Relative strength compares first-to-last observed closing prices for the stock and benchmark over the same observed endpoints, not the stock’s standalone window return basis. `benchmark.comparison` identifies that scope; missing or unusable endpoints leave relative strength unknown. Matching endpoints does not prove a complete trading-session series.
+
 Generate a review summary for a stock on a trade date or over a date range.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
