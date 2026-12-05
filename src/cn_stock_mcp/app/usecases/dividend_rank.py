@@ -10,6 +10,7 @@ from cn_stock_mcp.providers.adapters.akshare_dividend_rank_adapters import (
     adapt_dividend_plan_row,
     adapt_dividend_rank_row,
     build_dividend_summary,
+    summarize_dividend_plan_progress,
 )
 
 
@@ -79,6 +80,7 @@ class DividendRankUseCase:
             rank_count=len(rank),
             plan=plan,
             plan_count=len(plan),
+            plan_progress_evidence=summarize_dividend_plan_progress(plan) if "plan" in include else None,
             detail=detail,
             detail_count=len(detail),
             summary=summary,

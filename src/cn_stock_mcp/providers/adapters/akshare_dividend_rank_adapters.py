@@ -5,6 +5,8 @@ import math
 from cn_stock_mcp.app.models.dividend_rank import (
     DividendDetailItem,
     DividendPlanItem,
+    DividendPlanProgressEvidence,
+    DividendPlanProgressStatus,
     DividendRankItem,
 )
 from cn_stock_mcp.infra.time_utils import normalize_symbol
@@ -51,9 +53,28 @@ def adapt_dividend_rank_row(row: dict) -> DividendRankItem:
     )
 
 
+def _plan_progress_status(progress: str | None) -> DividendPlanProgressStatus:
+    if not progress or progress.casefold() in {"-", "--", "nan", "nat", "<na>", "n/a", "null", "未知"}:
+        return "unknown"
+    if progress == "实施分配":
+        return "implementation_stage"
+    return "other_reported_stage"
+
+
+def summarize_dividend_plan_progress(items: list[DividendPlanItem]) -> DividendPlanProgressEvidence:
+    return DividendPlanProgressEvidence(
+        implementation_stage_count=sum(item.progress_status == "implementation_stage" for item in items),
+        other_reported_stage_count=sum(item.progress_status == "other_reported_stage" for item in items),
+        unknown_stage_count=sum(item.progress_status == "unknown" for item in items),
+    )
+
+
 def adapt_dividend_plan_row(row: dict) -> DividendPlanItem:
     raw_code = str(row.get("代码", "")).strip()
     symbol = normalize_symbol(raw_code) if raw_code else ""
+    progress = _clean_str(row.get("方案进度"))
+    if progress is not None and progress.casefold() in {"nan", "nat", "<na>"}:
+        progress = None
     return DividendPlanItem(
         symbol=symbol,
         name=_clean_str(row.get("名称")),
@@ -70,7 +91,8 @@ def adapt_dividend_plan_row(row: dict) -> DividendPlanItem:
         announce_date=_clean_str(row.get("预案公告日")),
         record_date=_clean_str(row.get("股权登记日")),
         ex_date=_clean_str(row.get("除权除息日")),
-        progress=_clean_str(row.get("方案进度")),
+        progress=progress,
+        progress_status=_plan_progress_status(progress),
     )
 
 
@@ -92,8 +114,11 @@ def build_dividend_summary(rank: list, plan: list, detail: list) -> str:
         high_yield = [r for r in rank if r.avg_annual_dividend is not None and r.avg_annual_dividend >= 3]
         parts.append(f"历史分红排名 {len(rank)} 只（年均≥3%: {len(high_yield)} 只）")
     if plan:
-        implemented = [p for p in plan if p.progress and "实施" in str(p.progress)]
-        parts.append(f"分红方案 {len(plan)} 条（已实施 {len(implemented)}）")
+        progress = summarize_dividend_plan_progress(plan)
+        parts.append(
+            f"分红方案 {len(plan)} 条（源标记实施分配 {progress.implementation_stage_count}，"
+            f"其他进度 {progress.other_reported_stage_count}，进度未知 {progress.unknown_stage_count}；不代表派息已到账）"
+        )
     if detail:
         paid = [d for d in detail if d.cash_dividend is not None and d.cash_dividend > 0]
         parts.append(f"分红明细 {len(detail)} 条（含派息 {len(paid)} 次）")

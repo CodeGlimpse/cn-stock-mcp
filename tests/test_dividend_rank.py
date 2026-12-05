@@ -110,3 +110,36 @@ def test_dividend_summary():
         req = DividendRankRequest(include=["rank"], top_n=3)
         result = uc.execute(req)
     assert "历史分红排名" in result["summary"]
+
+
+def test_dividend_plan_implementation_stage_is_not_a_completed_payout():
+    source = [
+        ("600519", "实施分配", "2099-05-28"),
+        ("600535", "未实施", None),
+        ("600006", "实施中", None),
+        ("600007", None, None),
+        ("600008", "--", None),
+    ]
+    rows = [
+        {"代码": symbol, "名称": symbol, "方案进度": stage, "除权除息日": ex_date,
+         "现金分红-现金分红比例": 10-i}
+        for i, (symbol, stage, ex_date) in enumerate(source)
+    ]
+    use_case = DividendRankUseCase()
+    provider = MagicMock()
+    provider.get_dividend_plan.return_value = rows
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        result = use_case.execute(DividendRankRequest(
+            include=["plan"], report_date="20241231", sort_by="cash_dividend_ratio", top_n=4,
+        ))
+    assert "已实施" not in result["summary"]
+    assert "不代表派息已到账" in result["summary"]
+    assert result["plan_progress_evidence"] == {
+        "scope": "returned_plan_rows",
+        "implementation_stage_count": 1, "other_reported_stage_count": 2, "unknown_stage_count": 1,
+        "payout_verified": False,
+    }
+    assert [row["progress"] for row in result["plan"]] == ["实施分配", "未实施", "实施中", None]
+    assert [row["progress_status"] for row in result["plan"]] == [
+        "implementation_stage", "other_reported_stage", "other_reported_stage", "unknown",
+    ]

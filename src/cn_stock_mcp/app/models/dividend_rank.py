@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -14,6 +16,9 @@ class DividendRankItem(BaseModel):
     total_financing: float | None
     financing_count: int | None
     source: str = "akshare"
+
+
+DividendPlanProgressStatus = Literal["implementation_stage", "other_reported_stage", "unknown"]
 
 
 class DividendPlanItem(BaseModel):
@@ -34,6 +39,7 @@ class DividendPlanItem(BaseModel):
     record_date: str | None
     ex_date: str | None
     progress: str | None
+    progress_status: DividendPlanProgressStatus = "unknown"
     source: str = "akshare"
 
 
@@ -49,11 +55,20 @@ class DividendDetailItem(BaseModel):
     source: str = "akshare"
 
 
+class DividendPlanProgressEvidence(BaseModel):
+    scope: Literal["returned_plan_rows"] = "returned_plan_rows"
+    implementation_stage_count: int
+    other_reported_stage_count: int
+    unknown_stage_count: int
+    payout_verified: Literal[False] = False
+
+
 class DividendRankResult(BaseModel):
     rank: list[DividendRankItem] = []
     rank_count: int = 0
     plan: list[DividendPlanItem] = []
     plan_count: int = 0
+    plan_progress_evidence: DividendPlanProgressEvidence | None = None
     detail: list[DividendDetailItem] = []
     detail_count: int = 0
     summary: str = ""

@@ -764,6 +764,8 @@ Input schema：
 
 ### `dividend_rank`
 
+For the plan section, `progress` is the source label. Exact `实施分配` is a reported implementation stage, not verification of payout or account receipt. `progress_status` distinguishes this label, other reported stages, and unknown; `plan_progress_evidence` covers only the returned plan rows after filters/limits, not payout confirmation.
+
 Get dividend data (股息率/分红排名): market-wide historical dividend ranking by cumulative/average yield, per-report-period dividend plan with yield/EPS/BVPS, and per-stock historical dividend detail. Supports sorting and filtering.
 
 Provider route: `akshare`; fallback: `none`
