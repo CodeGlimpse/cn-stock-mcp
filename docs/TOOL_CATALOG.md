@@ -2758,6 +2758,9 @@ Generate a compact market brief by combining overview and pool data.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+省略 `trade_date` 时，简报标签和可选股池请求使用同一次观测的上海日历日期，不随服务器时区变化。
+此日期不是交易日、收盘完成或报价时效的证明；报价时间仍看来源记录。显式日期沿用已有交易日历复盘规则。
+
 最小示例：
 
 ```json

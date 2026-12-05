@@ -342,3 +342,35 @@ def test_market_brief_preserves_unknown_and_zero_in_breadth_comparisons(monkeypa
         assert breadth["limit_up_down_ratio"] == ratio
         assert breadth["limit_up_down_ratio_defined"] is (ratio is not None)
         assert result["highlights"]["limit_up_leads_limit_down"] is leads
+
+
+def test_undated_market_brief_uses_one_shanghai_day_for_response_and_pool_queries(monkeypatch):
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.app.usecases import market_brief
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    class UTCClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            instant = datetime(2026, 5, 5, 16, 1, tzinfo=timezone.utc)
+            return instant.replace(tzinfo=None) if tz is None else instant.astimezone(tz)
+
+    monkeypatch.setattr(market_brief, "datetime", UTCClock)
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    provider = usecase.router.providers["akshare"]
+    calls = []
+    original = provider.get_market_pool
+
+    def record(pool_type, trade_date):
+        calls.append((pool_type, trade_date))
+        return original(pool_type, trade_date)
+
+    monkeypatch.setattr(provider, "get_market_pool", record)
+    result = usecase.execute(MarketBriefRequest(include_pools=True, top_n=1))
+    assert result["mode"] == "realtime_brief"
+    assert result["trade_date"] == result["requested_trade_date"] == "2026-05-06"
+    assert {item["trade_date"] for item in result["items"]} == {"2026-05-06"}
+    assert calls == [(pool, "2026-05-06") for pool in ("limit_up", "limit_down", "strong")]
+    assert result["meta"]["calendar"] == {}

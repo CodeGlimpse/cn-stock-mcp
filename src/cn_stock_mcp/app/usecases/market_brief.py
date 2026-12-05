@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from cn_stock_mcp.app.models.quote import Quote
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     REVIEW_METRIC_SCHEMA,
@@ -38,7 +39,7 @@ class MarketBriefUseCase:
         return cls._has_index_data(value) and value.get("source_timestamp_status") != "unavailable"
 
     def execute(self, request):
-        requested_trade_date = request.trade_date or datetime.now().strftime("%Y-%m-%d")
+        requested_trade_date = request.trade_date or as_shanghai_time(datetime.now(timezone.utc)).date().isoformat()
         review_mode = request.trade_date is not None
 
         calendar_meta: dict = {}
