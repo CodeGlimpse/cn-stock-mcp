@@ -16,6 +16,8 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
 ```
 
+约束检查会确认当前解释器安装了与随包清单相同的 `cn-stock-mcp` 版本，并校验随包声明和已安装发行包声明的依赖闭包。通过不等于 wheel 哈希匹配；安装前仍应单独校验 SHA256。
+
 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
 
 ## 2. 先展示真实查询计划

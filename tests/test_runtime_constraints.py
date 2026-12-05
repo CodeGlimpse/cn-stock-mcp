@@ -30,13 +30,16 @@ def test_runtime_constraints_reject_unpinned_or_duplicate_entries(tmp_path: Path
         validate(path)
 
 
-def _runtime_fixture(tmp_path, pins, packages, requirements='"root[cli]>=1"'):
+def _runtime_fixture(tmp_path, pins, packages, requirements='"root[cli]>=1"', installed_project=("1", ())):
     project = tmp_path / "pyproject.toml"
-    project.write_text(f"[project]\ndependencies = [{requirements}]\n", encoding="utf-8")
+    project.write_text(f'[project]\nname = "fixture-project"\nversion = "1"\ndependencies = [{requirements}]\n', encoding="utf-8")
     constraints = tmp_path / "constraints.txt"
     constraints.write_text("\n".join(pins), encoding="utf-8")
 
     def lookup(name):
+        if name == "fixture-project" and installed_project is not None:
+            version, requires = installed_project
+            return SimpleNamespace(version=version, requires=requires)
         if name not in packages:
             raise metadata.PackageNotFoundError(name)
         version, requires = packages[name]
@@ -101,3 +104,19 @@ def test_direct_dependency_check_reads_project_declarations(tmp_path):
     constraints, project, _lookup = _runtime_fixture(tmp_path, ["old==1"], {}, requirements='"new-package>=1"')
     with pytest.raises(ValueError, match="missing direct runtime dependency: new-package"):
         validate(constraints, project)
+
+
+@pytest.mark.parametrize(
+    ("installed_project", "error"),
+    [
+        (None, "runtime project is not installed: fixture-project"),
+        (("2", ()), "installed runtime project fixture-project==2 does not match expected 1"),
+        (("1.0", ("unexpected-extra",)), "runtime dependency is not installed: unexpected-extra"),
+    ],
+)
+def test_runtime_check_verifies_project_itself_and_its_metadata(tmp_path, installed_project, error):
+    constraints, project, lookup = _runtime_fixture(
+        tmp_path, ["root==1"], {"root": ("1", [])}, installed_project=installed_project,
+    )
+    with pytest.raises(ValueError, match=error):
+        verify_installed_runtime(constraints, project, distribution=lookup)

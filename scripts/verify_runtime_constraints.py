@@ -2,7 +2,8 @@
 
 The default check uses only the standard library and can run before install.
 Use --installed inside the customer runtime to check the complete dependency
-graph, including extras, platform markers, missing pins and installed versions.
+graph for the expected installed release, including extras, platform markers,
+missing pins and installed versions.
 """
 
 from __future__ import annotations
@@ -24,9 +25,8 @@ def _canonical_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _requirements(project_path: Path) -> list[str]:
-    project = tomllib.loads(project_path.read_text(encoding="utf-8"))
-    return project["project"].get("dependencies", [])
+def _project_table(project_path: Path) -> dict:
+    return tomllib.loads(project_path.read_text(encoding="utf-8"))["project"]
 
 
 def _read_pins(path: Path) -> dict[str, str]:
@@ -57,7 +57,7 @@ def _read_pins(path: Path) -> dict[str, str]:
 def validate(path: Path, project_path: Path = _PROJECT) -> list[str]:
     versions = _read_pins(path)
     required = set()
-    for requirement in _requirements(project_path):
+    for requirement in _project_table(project_path).get("dependencies", []):
         match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)", requirement.strip())
         if not match:
             raise ValueError("invalid project dependency declaration")
@@ -80,16 +80,33 @@ def verify_installed_runtime(
     from packaging.markers import default_environment
     from packaging.requirements import Requirement
     from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
 
     validate(path, project_path)
     pins = _read_pins(path)
+    project = _project_table(project_path)
+    name = _canonical_name(project["name"])
+    expected = Version(project["version"])
+    try:
+        runtime_project = distribution(name)
+    except metadata.PackageNotFoundError:
+        raise ValueError(f"runtime project is not installed: {name}") from None
+    current_version = Version(runtime_project.version)
+    if current_version != expected:
+        raise ValueError(f"installed runtime project {name}=={current_version} does not match expected {expected}")
+
     marker_environment = default_environment()
     marker_environment.update(environment or {})
     queue = deque()
-    for raw in _requirements(project_path):
-        requirement = Requirement(raw)
-        if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
-            queue.append((requirement, "project"))
+    sources = (
+        ("project manifest", project.get("dependencies", [])),
+        (f"installed {name}", runtime_project.requires or []),
+    )
+    for parent, requirements in sources:
+        for raw in requirements:
+            requirement = Requirement(raw)
+            if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
+                queue.append((requirement, parent))
 
     installed = {}
     expanded_extras: dict[str, set[str]] = {}
@@ -137,11 +154,14 @@ def main() -> int:
     parser.add_argument("--project", type=Path, default=_PROJECT)
     parser.add_argument("--installed", action="store_true", help="Inspect this interpreter's runtime dependency graph")
     args = parser.parse_args()
-    names = validate(Path(args.path), args.project)
-    print(f"valid runtime constraints: {len(names)} pinned packages")
-    if args.installed:
-        installed = verify_installed_runtime(Path(args.path), args.project)
-        print(f"verified installed runtime: {len(installed)} dependencies, no missing pins or version conflicts")
+    try:
+        names = validate(Path(args.path), args.project)
+        print(f"valid runtime constraints: {len(names)} pinned packages")
+        if args.installed:
+            installed = verify_installed_runtime(Path(args.path), args.project)
+            print(f"verified installed runtime: {len(installed)} dependencies, no missing pins or version conflicts")
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"runtime constraints check failed: {exc}\n")
     return 0
 
 
