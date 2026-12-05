@@ -5,7 +5,8 @@ import json
 import os
 import sys
 from functools import partial
-from pathlib import Path
+from importlib import metadata
+from pathlib import Path, PureWindowsPath
 
 import anyio
 
@@ -18,13 +19,30 @@ from cn_stock_mcp.infra.json_utils import dumps_json
 
 
 def _installed_docs_path() -> Path | None:
-    """Locate customer documentation in a wheel install or source checkout."""
+    """Find the deployment documents belonging to the actual imported runtime."""
+    module = Path(__file__).resolve()
+    marker = ("share", "cn-stock-mcp", "docs", "CUSTOMER_DEPLOYMENT.md")
+    try:
+        installed = metadata.distribution("cn-stock-mcp")
+    except metadata.PackageNotFoundError:
+        installed = None
+    if installed is not None and installed.locate_file("cn_stock_mcp/main.py").resolve() == module:
+        for record in installed.files or ():
+            if record.anchor or PureWindowsPath(str(record)).anchor:
+                continue
+            if tuple(record.parts[-len(marker):]) == marker:
+                path = installed.locate_file(record).resolve()
+                if path.is_file():
+                    return path.parent
+        # A stray installation in sys.prefix cannot stand in for this wheel.
+        return None
 
-    candidates = [
-        Path(sys.prefix) / "share" / "cn-stock-mcp" / "docs",
-        Path(__file__).resolve().parents[2] / "docs",
-    ]
-    return next((path for path in candidates if (path / "CUSTOMER_DEPLOYMENT.md").is_file()), None)
+    source_root = module.parents[2]
+    if module == source_root / "src" / "cn_stock_mcp" / "main.py":
+        docs = source_root / "docs"
+        if (docs / marker[-1]).is_file():
+            return docs
+    return None
 
 
 def _doctor(include_network: bool = False, json_output: bool = False) -> int:

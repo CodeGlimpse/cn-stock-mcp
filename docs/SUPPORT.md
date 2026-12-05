@@ -16,3 +16,15 @@ with `ZHITU_ENABLED=false`, it does not resolve or require a Zhitu token and can
 AKShare alone. If both market data providers are disabled, the network check
 fails with a configuration message rather than asking for a token. With Zhitu
 enabled, a missing token still fails preflight.
+
+
+Use `cn-stock-mcp --docs-path` to find the deployment guide and neighboring
+verification tools for the runtime that was actually launched. For installed
+wheels, the command follows the wheel installation records, including user
+installations, rather than guessing from the Python prefix. Missing packaged
+documents are reported instead of substituting documentation from a different
+installation. Source checkouts still resolve their own `docs` directory.
+
+The offline `--doctor-stdio` child also preserves `PYTHONUSERBASE` and
+`PYTHONNOUSERSITE` so it starts with the same Python user-site policy; these
+settings are not provider credentials.

@@ -18,6 +18,8 @@ def _server_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
         "PYTHONPATH",
         "PYTHONUTF8",
         "PYTHONIOENCODING",
+        "PYTHONUSERBASE",
+        "PYTHONNOUSERSITE",
     )
     env = {name: os.environ[name] for name in allowed if os.environ.get(name)}
     # Match Pydantic Settings' case-insensitive environment field names,

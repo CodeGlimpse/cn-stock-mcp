@@ -318,3 +318,41 @@ def test_doctor_stdio_cannot_be_combined_with_network_action(monkeypatch, capsys
         cli.main(["--doctor-stdio", "--doctor-network"])
     assert exc.value.code == 2
     assert "cannot be combined" in capsys.readouterr().err
+
+
+def test_docs_path_tracks_active_wheel_records_outside_prefix(monkeypatch, tmp_path):
+    from importlib.metadata import PackagePath
+    from types import SimpleNamespace
+
+    modules = tmp_path / "user" / "lib" / "python3.13" / "site-packages"
+    package = modules / "cn_stock_mcp" / "main.py"
+    package.parent.mkdir(parents=True)
+    package.touch()
+    record = PackagePath("../../../share/cn-stock-mcp/docs/CUSTOMER_DEPLOYMENT.md")
+    delivered = (modules / record).resolve()
+    delivered.parent.mkdir(parents=True)
+    delivered.write_text("# installed from active user wheel", encoding="utf-8")
+    stale = tmp_path / "prefix" / "share" / "cn-stock-mcp" / "docs" / delivered.name
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# wrong runtime prefix", encoding="utf-8")
+    monkeypatch.setattr(cli, "__file__", str(package))
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / "prefix"))
+    monkeypatch.setattr("importlib.metadata.distribution", lambda name: SimpleNamespace(
+        files=[PackagePath("cn_stock_mcp/main.py"), PackagePath(stale.as_posix()), record],
+        locate_file=lambda path: modules / path,
+    ))
+    assert cli._installed_docs_path() == delivered.parent
+    delivered.unlink()
+    assert cli._installed_docs_path() is None
+
+
+def test_stdio_check_preserves_user_python_install_scheme_without_provider_credentials(monkeypatch):
+    from cn_stock_mcp.server.stdio_check import _server_environment
+
+    monkeypatch.setenv("PYTHONUSERBASE", "/fixture/custom-user-root")
+    monkeypatch.setenv("PYTHONNOUSERSITE", "1")
+    monkeypatch.setenv("ZHITU_TOKEN", "never-include-this")
+    env = _server_environment()
+    assert env["PYTHONUSERBASE"] == "/fixture/custom-user-root"
+    assert env["PYTHONNOUSERSITE"] == "1"
+    assert "ZHITU_TOKEN" not in env and "never-include-this" not in env.values()
