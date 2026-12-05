@@ -251,3 +251,51 @@ def test_historical_theme_range_pins_pool_to_range_end():
     assert requested_dates == ["2026-05-09", "2026-05-09"]
     assert result["pool_snapshot"]["strong"]["trade_date"] == "2026-05-08"
     assert result["pool_snapshot"]["strong"]["requested_trade_date"] == "2026-05-09"
+
+
+def test_theme_score_requires_observed_components_and_keeps_real_zero():
+    class MixedRotation(_SectorRotation):
+        def execute(self, request):
+            result = super().execute(request)
+            complete, zero, missing = result["items"]
+            zero.update(avg_return=0, avg_relative_strength=0, positive_ratio=0, stronger_ratio=0,
+                        rotation={"score": 0}, sentiment={"normalized_score": 0})
+            missing.update(avg_relative_strength=None, sentiment={"normalized_score": float("inf")})
+            return result
+
+    uc = HotThemeTrackerUseCase()
+    uc.sector_rotation = MixedRotation()
+    result = uc.execute(HotThemeTrackerRequest(
+        sector_names=["1000信息", "1000工业", "1000医药"], trade_date="2026-05-06",
+        include_pool_snapshot=False, top_n=3,
+    ))
+    complete, zero, missing = result["themes"]
+    assert (complete["theme_score"], zero["theme_score"]) == (100, 30)
+    assert (missing["theme_score"], missing["theme_label"]) == (None, None)
+    assert missing["missing_score_components"] == ["avg_relative_strength", "sentiment_normalized"]
+    assert result["reviewed_count"] == 3
+    assert result["scored_count"] == 2
+    assert all(item["theme_score"] is not None for key in ("leaders", "laggards") for item in result[key])
+    assert all(item["theme_score"] is not None for bucket in result["buckets"].values() for item in bucket)
+
+
+def test_theme_tracker_returns_unranked_cards_when_all_scores_unknown():
+    class UnscoredRotation(_SectorRotation):
+        def execute(self, request):
+            result = super().execute(request)
+            for item in result["items"]:
+                item["avg_return"] = None
+            return result
+
+    uc = HotThemeTrackerUseCase()
+    uc.sector_rotation = UnscoredRotation()
+    result = uc.execute(HotThemeTrackerRequest(
+        sector_names=["1000信息", "1000工业", "1000医药"], trade_date="2026-05-06",
+        include_pool_snapshot=False,
+    ))
+    assert len(result["themes"]) == 3
+    assert result["scored_count"] == 0
+    assert result["leaders"] == result["laggards"] == []
+    assert not any(result["buckets"].values())
+    assert "主线偏向" not in result["summary"]
+    assert "相对偏弱" not in result["summary"]

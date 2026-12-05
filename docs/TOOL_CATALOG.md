@@ -1454,6 +1454,10 @@ Track hot themes by combining sector rotation and pool snapshots.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+主题评分只比较本次返回且六项评分数据均可用的主题。真实的 0 参与计算；缺项或非有限值不会以 0 或中立值补齐。
+这类主题仍保留在 `themes` 的末尾，`theme_score` 和 `theme_label` 为 `null`，`missing_score_components` 列出不可用的评分项。
+`reviewed_count` 包含这些主题，`scored_count` 只统计可评分主题；排名和分组不包含未评分主题。
+
 最小示例：
 
 ```json

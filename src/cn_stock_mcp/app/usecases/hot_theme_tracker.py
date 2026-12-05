@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.metric_schema import (
@@ -60,11 +61,16 @@ class HotThemeTrackerUseCase:
             raise ProviderError("EMPTY_RESULT", "No sector rotation items returned", retryable=False)
 
         theme_items = [self._to_theme_item(it) for it in items]
-        ranked = sorted(theme_items, key=lambda x: x["theme_score"], reverse=True)
+        ranked = sorted(
+            (item for item in theme_items if item["theme_score"] is not None),
+            key=lambda item: item["theme_score"],
+            reverse=True,
+        )
+        unscored = [item for item in theme_items if item["theme_score"] is None]
 
         pools, pool_errors = self._build_pool_snapshot(request)
         leaders = ranked[: request.top_n]
-        laggards = list(reversed(ranked[-request.top_n:])) if ranked else []
+        laggards = list(reversed(ranked[-request.top_n:])) if len(ranked) > 1 else []
 
         return {
             "subject_type": "hot_theme_tracker",
@@ -75,8 +81,9 @@ class HotThemeTrackerUseCase:
             "start_date": rotation.get("start_date"),
             "end_date": rotation.get("end_date"),
             "member_count": len(sector_names),
-            "reviewed_count": len(ranked),
-            "themes": ranked,
+            "reviewed_count": len(theme_items),
+            "scored_count": len(ranked),
+            "themes": [*ranked, *unscored],
             "leaders": leaders,
             "laggards": laggards,
             "buckets": {
@@ -87,7 +94,7 @@ class HotThemeTrackerUseCase:
             "rotation": rotation.get("rotation"),
             "sentiment": rotation.get("sentiment"),
             "pool_snapshot": pools,
-            "summary": self._build_summary(ranked, rotation.get("trade_date"), pools),
+            "summary": self._build_summary(ranked, len(unscored), rotation.get("trade_date"), pools),
             "partial_failure": bool(rotation.get("partial_failure", False)) or bool(pool_errors),
             "errors": [*list(rotation.get("errors", [])), *pool_errors],
             "meta": {
@@ -100,6 +107,8 @@ class HotThemeTrackerUseCase:
                         "higher_is_stronger": True,
                         "unit": "point",
                     },
+                    "ranking_scope": "returned_themes_with_all_score_components",
+                    "missing_component_policy": "unscored",
                     "components": [
                         "avg_return",
                         "avg_relative_strength",
@@ -135,39 +144,48 @@ class HotThemeTrackerUseCase:
         return names[: request.sector_limit]
 
     def _to_theme_item(self, item: dict) -> dict:
-        avg_return = float(item.get("avg_return") or 0.0)
-        avg_rs = float(item.get("avg_relative_strength") or 0.0)
-        positive_ratio = float(item.get("positive_ratio") or 0.0)
-        stronger_ratio = float(item.get("stronger_ratio") or 0.0)
-        rotation_score = float((item.get("rotation") or {}).get("score") or 0.0)
-        sentiment_norm = float((item.get("sentiment") or {}).get("normalized_score") or 50.0)
-
-        score = (
-            40.0
-            + avg_return * 3.0
-            + avg_rs * 4.0
-            + positive_ratio * 20.0
-            + stronger_ratio * 20.0
-            + rotation_score * 2.0
-            + (sentiment_norm - 50.0) * 0.2
-        )
-        score = max(0.0, min(100.0, round(score, 2)))
-
-        if score >= 75:
-            label = "hot"
-        elif score >= 60:
-            label = "warm"
-        elif score >= 45:
-            label = "neutral"
-        elif score >= 30:
-            label = "cool"
-        else:
-            label = "cold"
+        raw_components = {
+            "avg_return": item.get("avg_return"),
+            "avg_relative_strength": item.get("avg_relative_strength"),
+            "positive_ratio": item.get("positive_ratio"),
+            "stronger_ratio": item.get("stronger_ratio"),
+            "rotation_score": (item.get("rotation") or {}).get("score"),
+            "sentiment_normalized": (item.get("sentiment") or {}).get("normalized_score"),
+        }
+        components = {
+            name: float(value)
+            for name, value in raw_components.items()
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+        }
+        missing = [name for name in raw_components if name not in components]
+        score = label = None
+        if not missing:
+            score = (
+                40.0
+                + components["avg_return"] * 3.0
+                + components["avg_relative_strength"] * 4.0
+                + components["positive_ratio"] * 20.0
+                + components["stronger_ratio"] * 20.0
+                + components["rotation_score"] * 2.0
+                + (components["sentiment_normalized"] - 50.0) * 0.2
+            )
+            score = max(0.0, min(100.0, round(score, 2)))
+            if score >= 75:
+                label = "hot"
+            elif score >= 60:
+                label = "warm"
+            elif score >= 45:
+                label = "neutral"
+            elif score >= 30:
+                label = "cool"
+            else:
+                label = "cold"
 
         return {
             "sector_name": item.get("sector_name"),
             "theme_score": score,
             "theme_label": label,
+            "missing_score_components": missing,
             "avg_return": item.get("avg_return"),
             "avg_relative_strength": item.get("avg_relative_strength"),
             "positive_ratio": item.get("positive_ratio"),
@@ -217,14 +235,18 @@ class HotThemeTrackerUseCase:
             }
         return result, errors
 
-    def _build_summary(self, ranked: list[dict], trade_date: str | None, pools: dict | None) -> str:
-        top = ranked[0] if ranked else None
-        weak = ranked[-1] if ranked else None
+    def _build_summary(self, ranked: list[dict], unscored_count: int, trade_date: str | None, pools: dict | None) -> str:
+        top = ranked[0] if len(ranked) > 1 else None
+        weak = ranked[-1] if len(ranked) > 1 else None
         parts = [f"热点跟踪{trade_date or ''}".strip()]
         if top:
             parts.append(f"主线偏向 {top['sector_name']}({top['theme_label']}, {top['theme_score']})")
         if weak:
             parts.append(f"相对偏弱 {weak['sector_name']}({weak['theme_label']}, {weak['theme_score']})")
+        if len(ranked) == 1:
+            parts.append(f"仅 {ranked[0]['sector_name']} 可评分，不作相对比较")
+        if unscored_count:
+            parts.append(f"{unscored_count} 个主题因评分数据不足未参与比较")
         if pools:
             parts.append(f"涨停池{pools.get('limit_up', {}).get('count', 0)}，强势池{pools.get('strong', {}).get('count', 0)}")
         return "；".join(parts)
