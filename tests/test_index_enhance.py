@@ -138,3 +138,72 @@ def test_index_enhance_does_not_compare_historical_index_with_live_member_quotes
     assert all(item["change_percent"] is None and item["excess_vs_index"] is None for item in result["members"])
     assert result["meta"]["constituent_basis"] == "current_provider_snapshot"
     usecase._get_quotes.assert_not_called()
+
+
+def test_index_enhance_does_not_report_equal_returns_as_index_weighted():
+    class UnweightedCompose(_Compose):
+        def execute(self, request):
+            result = super().execute(request)
+            for row in result["items"]:
+                row["weight"] = None
+            result["used_fallback_endpoint"] = True
+            return result
+
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = UnweightedCompose()
+    uc.stock_history = _History()
+    uc._get_quotes = MagicMock(return_value=_quotes())
+    uc._get_industries = MagicMock(return_value={})
+    result = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3, weighting="weight"))
+    summary = result["summary"]
+    assert summary["enhanced_return"] is summary["excess_return"] is None
+    assert summary["total_weight"] is None
+    assert summary["benchmark_return"] == 1.0
+    assert summary["method"] == "weighted_quote_unavailable"
+    assert result["members"][0]["change_percent"] == 2.0
+    assert result["compose_used_fallback_endpoint"] is True
+    assert "未计算" in result["summary_text"]
+    equal = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3, weighting="equal"))
+    assert round(equal["summary"]["enhanced_return"], 4) == 1.3333
+    assert equal["summary"]["method"] == "top_weight_equal_quote"
+
+
+def test_index_weighted_sample_excludes_nonfinite_and_invalid_inputs():
+    from cn_stock_mcp.app.models.index_enhance import IndexEnhanceMemberItem
+    from cn_stock_mcp.providers.adapters.index_enhance_adapters import calc_enhanced_return
+
+    invalid = [
+        IndexEnhanceMemberItem(symbol="A", weight=float("inf"), change_percent=30),
+        IndexEnhanceMemberItem(symbol="B", weight=-1, change_percent=40),
+        IndexEnhanceMemberItem(symbol="C", weight=2, change_percent=float("nan")),
+        IndexEnhanceMemberItem(symbol="D", weight=None, change_percent=90),
+    ]
+    assert calc_enhanced_return(invalid, "weight") == (None, None)
+    assert calc_enhanced_return([
+        *invalid, IndexEnhanceMemberItem(symbol="E", weight=0, change_percent=10),
+    ], "weight") == (None, 0.0)
+    assert calc_enhanced_return([
+        *invalid, IndexEnhanceMemberItem(symbol="E", weight=2, change_percent=0),
+    ], "weight") == (0.0, 2.0)
+
+
+def test_index_enhance_labels_partial_weighted_sample():
+    class PartiallyWeightedCompose(_Compose):
+        def execute(self, request):
+            result = super().execute(request)
+            result["items"][1]["weight"] = None
+            result["items"][2]["weight"] = 0.0
+            return result
+
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = PartiallyWeightedCompose()
+    uc.stock_history = _History()
+    uc._get_quotes = MagicMock(return_value=_quotes())
+    uc._get_industries = MagicMock(return_value={})
+    result = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3))
+    assert result["summary"]["enhanced_return"] == 2.0
+    assert result["summary"]["total_weight"] == 6.0
+    assert result["meta"]["weighting_coverage"] == "partial_sample"
+    assert result["meta"]["weighted_member_count"] == 1
+    assert result["meta"]["returned_member_count"] == 3
+    assert "1/3" in result["summary_text"]

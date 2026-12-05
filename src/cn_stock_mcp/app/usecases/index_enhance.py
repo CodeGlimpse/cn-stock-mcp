@@ -15,6 +15,7 @@ from cn_stock_mcp.providers.adapters.index_enhance_adapters import (
     calc_index_return,
     normalize_index_code,
     normalize_stock_symbol,
+    positive_weight_quote_members,
 )
 from cn_stock_mcp.app.services.fallback import run_with_fallback
 
@@ -89,6 +90,7 @@ class IndexEnhanceUseCase:
         if weighting == "equal":
             total_weight = None
 
+        eligible_count = len(positive_weight_quote_members(members)) if weighting == "weight" else None
         summary_obj = compose.get("summary")
         index_name = summary_obj.get("index_name") if isinstance(summary_obj, dict) else None
         summary = build_index_enhance_summary(
@@ -105,8 +107,13 @@ class IndexEnhanceUseCase:
         if historical:
             summary.method = "historical_benchmark_only"
             summary_text = f"{index_code} 历史基准与当前成分暴露；缺少同期成分收益，不计算超额收益。"
+        elif weighting == "weight" and enhanced_return is None:
+            summary.method = "weighted_quote_unavailable"
+            summary_text = f"{index_code} 未计算指数权重收益：没有同时具备有效涨跌幅和正指数权重的返回成分。"
         else:
             summary_text = build_index_enhance_summary_text(summary)
+            if eligible_count is not None and eligible_count < len(members):
+                summary_text += f"；加权收益仅使用本次返回的 {eligible_count}/{len(members)} 只成分"
 
         result = IndexEnhanceResult(
             summary=summary,
@@ -126,6 +133,15 @@ class IndexEnhanceUseCase:
                 "comparison_unavailable_reason": "no_time_aligned_historical_constituent_returns",
                 "benchmark_start_date": request.start_date,
                 "benchmark_end_date": request.end_date,
+            }
+        elif weighting == "weight":
+            payload["meta"] = {
+                "weighting_scope": "returned_positive_index_weights_with_observed_quote_changes",
+                "weighting_coverage": (
+                    "unavailable" if not eligible_count else "complete_sample" if eligible_count == len(members) else "partial_sample"
+                ),
+                "weighted_member_count": eligible_count,
+                "returned_member_count": len(members),
             }
         return payload
 

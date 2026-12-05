@@ -1778,6 +1778,10 @@ Compare an enhanced top-constituent portfolio against its benchmark index: bench
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+`weighting=weight` 只用本次返回且同时有正指数权重与有效报价涨跌幅的成分计算样本收益，不代表整个指数。
+没有可用权重时，增强收益和超额收益为 `null`，不自动改为等权；需要等权时显式指定 `weighting=equal`。
+`meta.weighting_coverage` 区分不可用、部分返回样本可用及整个返回样本可用，不表示全指数覆盖率。
+
 最小示例：
 
 ```json

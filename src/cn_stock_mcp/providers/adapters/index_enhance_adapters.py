@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from math import isfinite
 
 from cn_stock_mcp.app.models.index_enhance import (
     IndexEnhanceIndustryCoverage,
@@ -97,19 +98,25 @@ def build_enhance_members(constituents: list, quotes: dict[str, object], benchma
     return members
 
 
-def calc_enhanced_return(members: list[IndexEnhanceMemberItem], weighting: str) -> tuple[float | None, float | None]:
-    valid = [m for m in members if m.change_percent is not None]
-    if not valid:
-        return None, None
-    if weighting == "equal":
-        return sum(float(m.change_percent) for m in valid) / len(valid), None
+def _finite_quote_members(members: list[IndexEnhanceMemberItem]) -> list[IndexEnhanceMemberItem]:
+    return [m for m in members if m.change_percent is not None and isfinite(m.change_percent)]
 
-    weighted = [m for m in valid if m.weight is not None]
+
+def positive_weight_quote_members(members: list[IndexEnhanceMemberItem]) -> list[IndexEnhanceMemberItem]:
+    return [m for m in _finite_quote_members(members)
+            if m.weight is not None and isfinite(m.weight) and m.weight > 0]
+
+
+def calc_enhanced_return(members: list[IndexEnhanceMemberItem], weighting: str) -> tuple[float | None, float | None]:
+    if weighting == "equal":
+        valid = _finite_quote_members(members)
+        return (sum(float(m.change_percent) for m in valid) / len(valid), None) if valid else (None, None)
+
+    weighted = positive_weight_quote_members(members)
     if not weighted:
-        return sum(float(m.change_percent) for m in valid) / len(valid), None
+        has_zero = any(m.weight == 0 for m in _finite_quote_members(members))
+        return None, 0.0 if has_zero else None
     total_weight = sum(float(m.weight) for m in weighted)
-    if total_weight <= 0:
-        return None, total_weight
     enhanced = sum(float(m.weight) * float(m.change_percent) for m in weighted) / total_weight
     return enhanced, total_weight
 
