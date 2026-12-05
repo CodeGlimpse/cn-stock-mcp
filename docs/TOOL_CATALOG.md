@@ -18,7 +18,7 @@
 | `earnings_quality` | `akshare` | Evaluate earnings quality from financial snapshot (deduct ratio, growth consistency, cash conversion, ROE, leverage). |
 | `etf_snapshot` | `akshare` | Get ETF market snapshot: real-time quotes with IOPV/discount rate/main net inflow, ETF share/scale, and NAV history. Supports full-market sorting and discount-rate filtering. |
 | `event_calendar` | `zhitu` | Build event timeline (dividend/unlock/profit) for one or more stocks. |
-| `fund_flow` | `akshare` | Get fund flow data (主力资金流向): market-level 120-day trend (主力/超大单/大单/中单/小单), industry 90-sector ranking with net inflow, individual stock 120-day history. Sina source. |
+| `fund_flow` | `akshare` | Get fund flow data (主力资金流向): Shanghai/Shenzhen market and individual stock daily series from Eastmoney, and industry rankings from THS through AKShare. |
 | `hot_theme_tracker` | `composite: zhitu, akshare` | Track hot themes by combining sector rotation and pool snapshots. |
 | `index_compose` | `akshare` | Get index constituents and weights for index benchmarking/enhanced strategy construction. |
 | `index_enhance` | `composite: akshare, zhitu` | Compare an enhanced top-constituent portfolio against its benchmark index: benchmark return, weighted/equal enhanced return, excess return, member contribution and outperform/underperform counts. |
@@ -1326,9 +1326,11 @@ Input schema：
 
 ### `fund_flow`
 
-Get fund flow data (主力资金流向): market-level 120-day trend (主力/超大单/大单/中单/小单), industry 90-sector ranking with net inflow, individual stock 120-day history. Sina source.
+Get fund flow data (主力资金流向): Shanghai/Shenzhen market and individual stock daily series from Eastmoney, and industry rankings from THS through AKShare.
 
 Provider route: `akshare`; fallback: `none`
+
+沪深市场和个股时序按有效日期排序，`top_n` 只选择最近的有日期记录。不设上限时仍返回无日期记录，并在 `meta.unknown_date_count` 中单独计数。市场摘要仅描述最近一个可核验日期的主力净额，不代表多日累计；当天净额缺失不使用旧值，实际零值也不标作净流出。
 
 最小示例：
 

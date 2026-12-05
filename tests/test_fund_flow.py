@@ -121,7 +121,7 @@ def test_fund_flow_summary():
     with patch.object(uc.router, "get_provider", return_value=mock_provider):
         req = FundFlowRequest(include=["market"])
         result = uc.execute(req)
-    assert "全市场" in result["summary"]
+    assert "沪深市场" in result["summary"]
     assert "净流入" in result["summary"] or "净流出" in result["summary"]
 
 
@@ -158,3 +158,42 @@ def test_fund_flow_rejects_unknown_exchange_without_provider_call():
             use_case.execute(FundFlowRequest(include=["stock"], symbol="777001.XY"))
     assert exc.value.code == "INVALID_ARGUMENT"
     provider.get_stock_fund_flow.assert_not_called()
+
+
+def test_fund_flow_limits_to_latest_dated_observation_with_neutral_zero():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = FundFlowUseCase()
+    uc.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    rows = [
+        {"日期": "2026-05-14", "主力净流入-净额": 0},
+        {"日期": "2026-05-13", "主力净流入-净额": 500000000},
+        {"日期": "NaT", "主力净流入-净额": 900000000},
+    ]
+    provider.get_market_fund_flow.return_value = rows
+    provider.get_stock_fund_flow.return_value = rows
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        result = uc.execute(FundFlowRequest(include=["market", "stock"], symbol="600519.SH", top_n=1))
+        full = uc.execute(FundFlowRequest(include=["market", "stock"], symbol="600519.SH"))
+    assert [item["date"] for item in result["market"]] == ["2026-05-14"]
+    assert [item["date"] for item in result["stock"]] == ["2026-05-14"]
+    assert "2026-05-14" in result["summary"]
+    assert "主力净额0" in result["summary"]
+    assert "净流出" not in result["summary"]
+    assert result["meta"]["unknown_date_count"] == {"market": 1, "stock": 1}
+    assert [item["date"] for item in full["market"]] == ["2026-05-13", "2026-05-14", None]
+    assert "2026-05-14" in full["summary"] and "主力净额0" in full["summary"]
+
+
+def test_fund_flow_does_not_substitute_earlier_value_when_latest_is_unknown():
+    from cn_stock_mcp.providers.adapters.akshare_fund_flow_adapters import (
+        adapt_market_fund_flow_row, build_fund_flow_summary,
+    )
+
+    market = [adapt_market_fund_flow_row(row) for row in [
+        {"日期": "2026-05-13", "主力净流入-净额": 100},
+        {"日期": "2026-05-14", "主力净流入-净额": float("nan")},
+    ]]
+    assert market[-1].main_net_inflow is None
+    assert build_fund_flow_summary(market, [], []) == "沪深市场 2026-05-14 主力净额不可用"

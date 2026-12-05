@@ -40,6 +40,7 @@ class FundFlowUseCase:
         market = []
         industry = []
         stock = []
+        unknown_dates = {}
 
         if "market" in include:
             cache_key = "fundflow:market"
@@ -48,8 +49,7 @@ class FundFlowUseCase:
                 raw_rows = provider.get_market_fund_flow()
                 self.cache.set(cache_key, raw_rows)
             market = [adapt_market_fund_flow_row(r) for r in raw_rows]
-            if top_n:
-                market = market[-top_n:]  # market is time-series, return latest N
+            market, unknown_dates["market"] = self._select_time_series(market, top_n)
 
         if "industry" in include:
             cache_key = f"fundflow:industry:{period}"
@@ -69,8 +69,7 @@ class FundFlowUseCase:
                 raw_rows = provider.get_stock_fund_flow(stock=code, market=market_code)
                 self.cache.set(cache_key, raw_rows)
             stock = [adapt_stock_fund_flow_row(r) for r in raw_rows]
-            if top_n:
-                stock = stock[-top_n:]  # stock is time-series, return latest N
+            stock, unknown_dates["stock"] = self._select_time_series(stock, top_n)
 
         summary = build_fund_flow_summary(market, industry, stock)
 
@@ -83,7 +82,16 @@ class FundFlowUseCase:
             stock_count=len(stock),
             summary=summary,
         )
-        return result.model_dump()
+        payload = result.model_dump()
+        if unknown_dates:
+            payload["meta"] = {"unknown_date_count": unknown_dates}
+        return payload
+
+    @staticmethod
+    def _select_time_series(items: list, top_n: int | None) -> tuple[list, int]:
+        dated = sorted((item for item in items if item.date is not None), key=lambda item: item.date)
+        undated = [item for item in items if item.date is None]
+        return (dated[-top_n:] if top_n else [*dated, *undated]), len(undated)
 
     @staticmethod
     def _sort_industry(items: list, request) -> list:
