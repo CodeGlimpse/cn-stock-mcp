@@ -3286,6 +3286,8 @@ Run provider self checks for zhitu and akshare.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+健康探测要求收到可用观测：空结果、无有效指数价格或收盘价、股票搜索未返回预期标的，不会报告成功。禁用的数据源保持 `skipped`。这验证数据是否返回，不保证实时或完整覆盖。
+
 最小示例：
 
 ```json
