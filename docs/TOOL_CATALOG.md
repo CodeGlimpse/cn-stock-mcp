@@ -4810,6 +4810,8 @@ Get historical price bars for an instrument.
 
 Provider route: `zhitu`; fallback: `akshare`
 
+周线、月线通过 `meta.bar_origin` 区分来源。只有实际使用 AKShare 个股日线在本工具内聚合时，才提供 `derived_from`、聚合方式和区间边缘提示。数据源直接返回的周期线不推断其日线组成或边界完整性；发生切换时按最终数据源判断。
+
 最小示例：
 
 ```json

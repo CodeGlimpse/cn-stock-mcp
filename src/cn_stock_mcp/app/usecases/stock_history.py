@@ -66,7 +66,15 @@ class StockHistoryUseCase:
             "latency_ms": latency_ms,
         }
 
-        if resolved.sec_type == "stock" and request.interval in {"1w", "1M"}:
+        if request.interval in {"1w", "1M"}:
+            # Only AKShare's stock route fetches daily bars and aggregates
+            # within this project. Zhitu and AKShare index/fund use interval
+            # endpoints whose constituents or boundary behavior are opaque.
+            locally_aggregated = resolved.sec_type == "stock" and provider_used == "akshare"
+            meta["bar_origin"] = "local_daily_aggregation" if locally_aggregated else "provider_interval"
+        else:
+            locally_aggregated = False
+        if locally_aggregated:
             meta.update(
                 {
                     "derived_from": "1d",
