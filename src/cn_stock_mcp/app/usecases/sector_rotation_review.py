@@ -41,7 +41,16 @@ class SectorRotationReviewUseCase:
             if sector_result is None:
                 continue
             if isinstance(sector_result, Exception):
-                errors.append({"sector_name": sector_name, **serialize_exception(sector_result)})
+                if skip_detail:
+                    error = {
+                        "error_code": sector_result.code if isinstance(sector_result, ProviderError) else "INTERNAL_ERROR",
+                        "message": "Sector membership lookup failed",
+                        "retryable": isinstance(sector_result, ProviderError) and sector_result.retryable,
+                        "provider": None,
+                    }
+                else:
+                    error = serialize_exception(sector_result)
+                errors.append({"sector_name": sector_name, **error})
                 continue
 
             card = self._to_sector_card(sector_result, request.sector_type, request.member_top_n)
@@ -59,27 +68,48 @@ class SectorRotationReviewUseCase:
             items.append(card)
 
         if not items:
+            if skip_detail:
+                for sector_name in request.sector_names:
+                    result = results.get(sector_name)
+                    if isinstance(result, ProviderError):
+                        raise ProviderError(result.code, "Sector membership lookup failed", retryable=result.retryable) from None
+                if errors:
+                    raise ProviderError("INTERNAL_ERROR", "Sector membership lookup failed", retryable=False)
             raise ProviderError("EMPTY_RESULT", "No sector rotation results available", retryable=False)
 
-        sorted_items = self._sort_items(items, request.sort_by, request.descending)
-        breadth = self._build_breadth(sorted_items)
-        stats = self._build_stats(sorted_items)
-        sentiment = self._build_sentiment(stats, breadth)
-        benchmark_summary = self._build_benchmark_summary(sorted_items)
-        continuity = self._build_continuity(sorted_items)
-        rankings = self._build_rankings(sorted_items, request.top_n)
-        rotation = self._build_rotation(
-            sorted_items,
-            stats,
-            breadth,
-            request.start_date is not None and request.end_date is not None,
-            rankings,
-        )
-        structure = self._build_structure(sorted_items, len(request.sector_names), breadth, stats, sentiment, rotation)
-        buckets = self._build_buckets(sorted_items, request.top_n)
-        summary = self._build_summary(sorted_items, request.sector_type, stats, sentiment, rotation, structure, request.top_n)
+        if skip_detail:
+            sorted_items = items
+            breadth = dict.fromkeys(self._build_breadth([]))
+            stats = self._build_stats(items)
+            sentiment = self._unobserved_signal()
+            benchmark_summary = {}
+            continuity = {}
+            rankings = self._build_rankings([], request.top_n)
+            rotation = self._unobserved_signal()
+            structure = {"tags": ["skip_member_detail"]}
+            buckets = self._build_buckets([], request.top_n)
+            summary = f"已查询 {len(items)} 个板块的成员样本；未获取行情，未执行复盘或排名。"
+            effective_mode = "skip_member_detail"
+        else:
+            sorted_items = self._sort_items(items, request.sort_by, request.descending)
+            breadth = self._build_breadth(sorted_items)
+            stats = self._build_stats(sorted_items)
+            sentiment = self._build_sentiment(stats, breadth)
+            benchmark_summary = self._build_benchmark_summary(sorted_items)
+            continuity = self._build_continuity(sorted_items)
+            rankings = self._build_rankings(sorted_items, request.top_n)
+            rotation = self._build_rotation(
+                sorted_items,
+                stats,
+                breadth,
+                request.start_date is not None and request.end_date is not None,
+                rankings,
+            )
+            structure = self._build_structure(sorted_items, len(request.sector_names), breadth, stats, sentiment, rotation)
+            buckets = self._build_buckets(sorted_items, request.top_n)
+            summary = self._build_summary(sorted_items, request.sector_type, stats, sentiment, rotation, structure, request.top_n)
+            effective_mode = sorted_items[0].get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
 
-        effective_mode = sorted_items[0].get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
         partial_failure = bool(errors) or any(item.get("partial_failure") for item in sorted_items)
 
         return {
@@ -91,7 +121,12 @@ class SectorRotationReviewUseCase:
             "start_date": sorted_items[0].get("start_date") if effective_mode == "range_review" else None,
             "end_date": sorted_items[0].get("end_date") if effective_mode == "range_review" else None,
             "member_count": len(request.sector_names),
-            "reviewed_count": len(sorted_items),
+            "reviewed_count": 0 if skip_detail else len(sorted_items),
+            **({
+                "looked_up_count": len(sorted_items),
+                "requested_start_date": request.start_date,
+                "requested_end_date": request.end_date,
+            } if skip_detail else {}),
             "breadth": breadth,
             "stats": stats,
             "sentiment": sentiment,
@@ -147,6 +182,7 @@ class SectorRotationReviewUseCase:
                         "source",
                     ],
                 },
+                **({"observation_scope": "membership_lookup_only", "review_filters_applied": False} if skip_detail else {}),
                 "requested_sector_names": request.sector_names,
                 "sector_type": request.sector_type,
                 "filters": {
@@ -219,46 +255,36 @@ class SectorRotationReviewUseCase:
         except Exception as exc:
             return exc
 
+    @staticmethod
+    def _unobserved_signal() -> dict:
+        return {"label": "unknown", "label_zh": "未知", "score": None}
+
     def _run_sector_lookup_only(self, sector_name: str, request) -> dict:
-        """Lightweight sector result: only lookup members, no per-stock review.
+        """Retrieve only the bounded membership sample, not observations."""
+        from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
 
-        Returns a minimal dict compatible with _to_sector_card() but with
-        all review-derived fields set to None/empty. Used when
-        skip_member_detail=True for fast sector comparison.
-        """
-        try:
-            from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
-            lookup = SectorLookupUseCase()
-            members_resp = lookup.execute(SimpleNamespace(
-                mode="children",
-                sector_type=getattr(request, "sector_type", "primary"),
-                sector_name=sector_name,
-                limit=self._effective_member_limit(request),
-                provider=request.provider,
-            ))
-        except Exception:
-            members_resp = {"items": []}
-
+        members_resp = SectorLookupUseCase().execute(SimpleNamespace(
+            mode="children",
+            sector_type=getattr(request, "sector_type", "primary"),
+            sector_name=sector_name,
+            limit=self._effective_member_limit(request),
+            provider=request.provider,
+        ))
         members = members_resp.get("items", [])
-        symbols = [item.symbol for item in members if getattr(item, "symbol", None)]
-        member_count = len(symbols)
-
-        # Get batch quote for basic breadth estimation (no history/review)
-        breadth = {
-            "positive_count": 0,
-            "negative_count": 0,
-            "flat_count": member_count,
-            "stronger_than_benchmark_count": 0,
-            "high_volume_count": 0,
-        }
+        member_count = sum(bool(getattr(item, "symbol", None)) for item in members)
+        breadth = dict.fromkeys((
+            "positive_count", "negative_count", "flat_count",
+            "stronger_than_benchmark_count", "high_volume_count",
+        ))
 
         return {
             "sector_name": sector_name,
             "subject_name": sector_name,
             "mode": "skip_member_detail",
-            "trade_date": request.trade_date,
-            "start_date": request.start_date,
-            "end_date": request.end_date,
+            "trade_date": None,
+            "requested_trade_date": request.trade_date,
+            "start_date": None,
+            "end_date": None,
             "member_count": member_count,
             "reviewed_count": 0,
             "items": [],
@@ -272,13 +298,13 @@ class SectorRotationReviewUseCase:
                 "max_drawdown_worst": None,
                 "return_stddev": None,
             },
-            "sentiment": {"label": "neutral", "label_zh": "中性", "score": 0.0},
+            "sentiment": self._unobserved_signal(),
             "benchmark_summary": {
                 "dominant_benchmark_symbol": None,
                 "dominant_benchmark_name": None,
             },
             "continuity": {},
-            "rotation": {"label": "unknown", "label_zh": "未知", "score": 0.0},
+            "rotation": self._unobserved_signal(),
             "structure": {"tags": ["skip_member_detail"]},
             "leaders": [],
             "laggards": [],
@@ -298,10 +324,10 @@ class SectorRotationReviewUseCase:
         sentiment = result.get("sentiment", {})
         rotation = result.get("rotation", {})
         structure = result.get("structure", {})
-        positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
-        negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
-        high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
+        positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else None
+        negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else None
+        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else None
+        high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else None
         sources = result.get("meta", {}).get("batch_review", {}).get("sources")
         if sources is None:
             sources = sorted({item["source"] for item in result.get("items", []) if item.get("source")})

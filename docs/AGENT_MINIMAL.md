@@ -40,7 +40,7 @@
 
 ### `sector_rotation_review`
 - 默认先 `limit=3~5`
-- 如果只要板块级结论，优先考虑 `skip_member_detail=true`
+- 只查板块成员样本时用 `skip_member_detail=true`；此模式不获取行情、不做复盘或强弱排名。
 
 ### `stock_candidate_scan`
 - universe 尽量收窄：先 symbols / 少量 sector / 单个 pool

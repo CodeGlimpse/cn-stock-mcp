@@ -4083,7 +4083,7 @@ Input schema：
     },
     "skip_member_detail": {
       "default": false,
-      "description": "When True, skip per-member stock_review expansion and return only sector-level aggregate (sector_lookup + quote-level breadth). Much faster for sector comparison only.",
+      "description": "When true, look up only bounded sector memberships. No quotes, stock reviews, comparison scores, rankings or review filters.",
       "title": "Skip Member Detail",
       "type": "boolean"
     },

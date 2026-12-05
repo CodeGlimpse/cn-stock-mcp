@@ -447,14 +447,24 @@ def test_sector_rotation_review_concept_type():
     assert result["reviewed_count"] == 2
 
 
-def test_sector_rotation_skip_member_detail():
+def test_sector_rotation_skip_member_detail(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    def lookup(self, request):
+        if request.sector_name == "断开的板块":
+            raise ProviderError("PROVIDER_UNAVAILABLE", "Synthetic lookup failed", retryable=True)
+        return {"items": [SimpleNamespace(symbol="600519.SH")] if request.sector_name == "电力设备" else [], "source": "zhitu"}
+
+    monkeypatch.setattr(SectorLookupUseCase, "execute", lookup)
     uc = SectorRotationReviewUseCase()
 
     req = type(
         "Req",
         (),
         {
-            "sector_names": ["电力设备", "通信设备"],
+            "sector_names": ["电力设备", "通信设备", "断开的板块"],
             "sector_type": "primary",
             "trade_date": "2026-05-06",
             "start_date": None,
@@ -477,9 +487,61 @@ def test_sector_rotation_skip_member_detail():
     result = uc.execute(req)
     assert result["subject_type"] == "sector_rotation"
     # skip_member_detail: reviewed_count is 0 (no per-stock review done)
-    assert result["reviewed_count"] == 2
+    assert result["reviewed_count"] == 0
+    assert result["looked_up_count"] == 2
+    assert result["partial_failure"] is True and result["errors"][0]["sector_name"] == "断开的板块"
+    assert result["errors"][0]["message"] == "Sector membership lookup failed"
+    assert result["requested_trade_date"] == "2026-05-06" and result["trade_date"] is None
+    assert result["stats"]["avg_sector_positive_ratio"] is None
+    assert not result["leaders"] and not result["laggards"]
+    assert result["breadth"]["flat_sector_count"] is None
+    assert result["rotation"]["score"] is None and result["sentiment"]["score"] is None
+    assert [item["member_count"] for item in result["items"]] == [1, 0]
+    assert "未获取行情" in result["summary"]
     # Each sector card should have mode "skip_member_detail"
     for item in result["items"]:
         assert item["mode"] == "skip_member_detail"
         assert item["reviewed_count"] == 0
+        assert item["breadth"]["flat_count"] is None
+        assert item["positive_ratio"] is None
+        assert item["rotation"]["score"] is None
         assert "skip_member_detail" in item.get("structure_tags", [])
+
+
+def test_sector_rotation_skip_member_detail_all_outages_are_not_empty(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    def offline(self, request):
+        raise ProviderError("PROVIDER_UNAVAILABLE", "Synthetic lookup outage", retryable=True)
+
+    monkeypatch.setattr(SectorLookupUseCase, "execute", offline)
+    request = SectorRotationReviewRequest(sector_names=["甲", "乙"], skip_member_detail=True)
+    with pytest.raises(ProviderError) as error:
+        SectorRotationReviewUseCase().execute(request)
+    assert error.value.code == "PROVIDER_UNAVAILABLE" and error.value.retryable
+    assert error.value.message == "Sector membership lookup failed"
+
+
+def test_sector_rotation_membership_all_unexpected_errors_are_not_empty(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    def unexpected(self, request):
+        raise ValueError("hidden response body")
+
+    monkeypatch.setattr(SectorLookupUseCase, "execute", unexpected)
+    request = SectorRotationReviewRequest(sector_names=["甲", "乙"], skip_member_detail=True)
+    with pytest.raises(ProviderError) as error:
+        SectorRotationReviewUseCase().execute(request)
+    assert error.value.code == "INTERNAL_ERROR" and not error.value.retryable
+    assert error.value.message == "Sector membership lookup failed"
+
+    monkeypatch.setattr(SectorLookupUseCase, "execute", lambda self, request: {"items": [], "source": "zhitu"})
+    result = SectorRotationReviewUseCase().execute(request)
+    assert not result["partial_failure"] and result["looked_up_count"] == 2
+    assert [item["member_count"] for item in result["items"]] == [0, 0]
