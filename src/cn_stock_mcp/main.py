@@ -11,7 +11,7 @@ from pathlib import Path, PureWindowsPath
 import anyio
 
 from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_json, render_doctor_report
-from cn_stock_mcp.infra.config import get_settings, initialize_user_config
+from cn_stock_mcp.infra.config import ConfigDestinationError, get_settings, initialize_user_config
 from cn_stock_mcp.infra.logging import setup_logging
 from cn_stock_mcp.server.transport import TransportApp
 from cn_stock_mcp.server.stdio_check import verify_stdio
@@ -192,7 +192,14 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.init_config:
-        path, created = initialize_user_config()
+        try:
+            path, created = initialize_user_config()
+        except ConfigDestinationError as exc:
+            print(f"Config initialization failed: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+        except OSError:
+            print("Could not initialize the user config; check the destination filename and folder permissions.", file=sys.stderr)
+            raise SystemExit(1) from None
         state = "created" if created else "already exists"
         print(f"User config {state}: {path}")
         print("Add your Zhitu token to this file manually; it will not be echoed by cn-stock-mcp.")

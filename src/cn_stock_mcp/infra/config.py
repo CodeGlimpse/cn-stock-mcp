@@ -234,19 +234,54 @@ def get_settings() -> Settings:
     return Settings()
 
 
+class ConfigDestinationError(ValueError):
+    """The configured destination is not an ordinary token config file."""
+
+
 def initialize_user_config(path: str | None = None) -> tuple[Path, bool]:
     """Create a token config template without ever accepting a token value."""
     settings = Settings(zhitu_token_config_path=path or "")
     target = settings._resolve_zhitu_token_config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    created = not target.exists()
-    if created:
-        target.write_text(
-            '{\n  "tool_profile": "retail_v1_preview",\n  "zhitu": {\n    "default": "primary",\n    "tokens": {\n      "primary": ""\n    }\n  }\n}\n',
-            encoding="utf-8",
-        )
-    _harden_config_permissions(target)
+    try:
+        with target.open("x", encoding="utf-8") as handle:
+            identity = os.fstat(handle.fileno())
+            if os.name != "nt":
+                _harden_config_descriptor(handle.fileno())
+            handle.write(
+                '{\n  "tool_profile": "retail_v1_preview",\n  "zhitu": {\n    "default": "primary",\n    "tokens": {\n      "primary": ""\n    }\n  }\n}\n'
+            )
+        created = True
+    except FileExistsError:
+        identity = target.lstat()
+        if not stat.S_ISREG(identity.st_mode):
+            raise ConfigDestinationError("The config destination must be a regular file, not a directory or alias.") from None
+        created = False
+        if os.name != "nt":
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            descriptor = os.open(target, flags)
+            try:
+                opened = os.fstat(descriptor)
+                if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(identity, opened):
+                    raise ConfigDestinationError("The config destination changed during initialization.")
+                _harden_config_descriptor(descriptor)
+            finally:
+                os.close(descriptor)
+    if os.name == "nt":
+        current = target.lstat()
+        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(identity, current):
+            raise ConfigDestinationError("The config destination changed during initialization.")
+        _harden_config_permissions(target)
     return target, created
+
+
+def _harden_config_descriptor(descriptor: int) -> None:
+    try:
+        os.fchmod(descriptor, 0o600)
+    except OSError:
+        # Match the pre-existing best-effort hardening behavior; doctor
+        # independently surfaces any permissions it cannot verify.
+        pass
 
 
 def _harden_config_permissions(path: Path) -> None:
@@ -277,10 +312,6 @@ def _harden_config_permissions(path: Path) -> None:
                 )
         except (OSError, subprocess.SubprocessError):
             return
-        return
-    try:
-        path.chmod(0o600)
-    except OSError:
         return
 
 

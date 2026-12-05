@@ -195,3 +195,64 @@ def test_malformed_optional_default_selector_does_not_break_other_config(tmp_pat
             assert "default" in status["message"]
             assert "private-" not in status["message"]
             assert settings.zhitu_token_source_status()["source"] == "config_file"
+
+
+def test_init_config_refuses_directory_without_changing_its_permissions(tmp_path: Path):
+    import stat
+
+    import pytest
+
+    target = tmp_path / "configuration-directory"
+    target.mkdir(mode=0o750)
+    initial = stat.S_IMODE(target.stat().st_mode)
+    try:
+        with pytest.raises(ValueError, match="regular file"):
+            initialize_user_config(str(target))
+        assert stat.S_IMODE(target.stat().st_mode) == initial
+        assert target.is_dir() and list(target.iterdir()) == []
+    finally:
+        target.chmod(initial)
+
+
+def test_init_config_refuses_symlink_without_touching_target(tmp_path: Path):
+    import stat
+
+    import pytest
+
+    existing = tmp_path / "existing.json"
+    existing.write_text("{}", encoding="utf-8")
+    existing.chmod(0o640)
+    before = stat.S_IMODE(existing.stat().st_mode)
+    target = tmp_path / "alias.json"
+    try:
+        target.symlink_to(existing)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available")
+    with pytest.raises(ValueError, match="regular file"):
+        initialize_user_config(str(target))
+    assert stat.S_IMODE(existing.stat().st_mode) == before
+    assert existing.read_text(encoding="utf-8") == "{}"
+
+
+def test_posix_token_config_hardening_uses_open_file_descriptors(tmp_path: Path, monkeypatch):
+    import os
+    import stat
+
+    import pytest
+
+    if os.name == "nt":
+        pytest.skip("POSIX descriptor permissions")
+    calls = []
+    original = os.fchmod
+
+    def record_descriptor(descriptor, mode):
+        calls.append((stat.S_ISREG(os.fstat(descriptor).st_mode), mode))
+        return original(descriptor, mode)
+
+    monkeypatch.setattr(os, "fchmod", record_descriptor)
+    target = tmp_path / "ordinary.json"
+    assert initialize_user_config(str(target)) == (target, True)
+    before = target.read_bytes()
+    assert initialize_user_config(str(target)) == (target, False)
+    assert target.read_bytes() == before
+    assert calls == [(True, 0o600), (True, 0o600)]
