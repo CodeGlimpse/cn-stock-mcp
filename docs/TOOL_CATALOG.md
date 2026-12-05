@@ -2474,12 +2474,20 @@ Get macro economic indicators (CPI/PPI/PMI/GDP/LPR/M2/etc.) for CN/USA/Euro/Glob
 
 Provider route: `akshare`; fallback: `none`
 
+**数据可用性：** AKShare [1.20.42 变更记录](https://github.com/akfamily/akshare/blob/main/docs/changelog.md#12042-fix-remove-84-discontinued-jin10-macro-interfaces-and-rename-66-macro-interfaces)确认下列指标使用的旧金十数据源已停更：
+
+- 中国：`cpi`、`cpi_m`、`ppi`、`pmi`、`pmi_non`、`pmi_cx`、`pmi_cx_svc`、`gdp`、`m2`、`exports`、`imports`、`fx_reserves`。
+- 美国：`core_cpi`、`non_farm`、`pmi`、`jobless`、`rate`、`gdp`、`retail`；美国总体 `cpi` 不受此项变更影响。
+- 欧元区：`cpi`、`pmi`、`rate`。
+
+直接查询上述指标会返回不可重试的 `PROVIDER_DISCONTINUED`，即使较旧 AKShare 仍能调用旧接口也不返回停更记录。概览仍返回可用指标，在 `unavailable` 中按指标标记已停更的数据源；`overview._errors` 仍提供文本说明。其余指标不因这项停更而禁用，但仍取决于实际数据源和 AKShare 版本。
+
 最小示例：
 
 ```json
 {
-  "indicator": "ma",
-  "region": "cn",
+  "indicator": "cpi",
+  "region": "usa",
   "include": [
     "latest"
   ],

@@ -129,6 +129,21 @@ INDICATOR_REGISTRY: dict[tuple[str, str], MacroEntry] = {
     ("global", "gold"):   MacroEntry(func="macro_cons_gold",            format=MacroDataFormat.A,  name="黄金",                  unit="$/oz", freq="daily"),
 }
 
+# Exact intersection of this registry with the stopped Jin10 feeds in the
+# AKShare 1.20.42 changelog. Keep this keyed by function: an indicator restored
+# with a verified different source no longer matches this list.
+DISCONTINUED_MACRO_FUNCTIONS = frozenset({
+    "macro_china_cpi_yearly", "macro_china_cpi_monthly", "macro_china_ppi_yearly",
+    "macro_china_pmi_yearly", "macro_china_non_man_pmi", "macro_china_cx_pmi_yearly",
+    "macro_china_cx_services_pmi_yearly", "macro_china_gdp_yearly", "macro_china_m2_yearly",
+    "macro_china_exports_yoy", "macro_china_imports_yoy", "macro_china_fx_reserves_yearly",
+    "macro_usa_core_cpi_monthly", "macro_usa_non_farm", "macro_usa_ism_pmi",
+    "macro_usa_initial_jobless", "macro_bank_usa_interest_rate", "macro_usa_gdp_monthly",
+    "macro_usa_retail_sales", "macro_euro_cpi_yoy", "macro_euro_manufacturing_pmi",
+    "macro_bank_euro_interest_rate",
+})
+
+
 # Overview presets: which indicators to include for each region
 OVERVIEW_PRESETS: dict[str, list[tuple[str, str]]] = {
     "cn": [

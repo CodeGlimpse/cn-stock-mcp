@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from cn_stock_mcp.app.models.macro import (
+    DISCONTINUED_MACRO_FUNCTIONS,
     INDICATOR_REGISTRY,
     OVERVIEW_PRESETS,
     MacroDataPoint,
+    MacroEntry,
     MacroIndicatorResult,
     MacroOverviewItem,
 )
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.adapters.akshare_macro_adapters import (
     build_calendar_items,
@@ -40,6 +43,7 @@ class MacroIndicatorUseCase:
                 f"Available: {', '.join(available)}"
             )
 
+        self._ensure_source_available(entry)
         provider = self.router.get_provider("akshare")
         df = provider.get_macro_raw(entry.func)
         all_points = normalize_macro_df(df, entry)
@@ -81,7 +85,8 @@ class MacroIndicatorUseCase:
         if not preset:
             raise ValueError(f"No overview preset for region '{region}'")
 
-        provider = self.router.get_provider("akshare")
+        provider = None
+        unavailable = {}
         overview_items: dict[str, MacroOverviewItem] = {}
         errors: list[str] = []
 
@@ -90,12 +95,24 @@ class MacroIndicatorUseCase:
             if not entry:
                 continue
             try:
+                self._ensure_source_available(entry)
+                if provider is None:
+                    provider = self.router.get_provider("akshare")
                 df = provider.get_macro_raw(entry.func)
                 points = normalize_macro_df(df, entry)
                 latest = self._find_latest(points) if points else None
                 overview_items[ind] = build_overview_item(latest, ind, entry, rgn) if latest else MacroOverviewItem(
                     indicator=ind, indicator_name=entry.name, unit=entry.unit, freq=entry.freq,
                 )
+            except ProviderError as exc:
+                if exc.code == "PROVIDER_DISCONTINUED":
+                    unavailable[ind] = {
+                        "error_code": exc.code,
+                        "indicator_name": entry.name,
+                        "message": str(exc),
+                        "retryable": exc.retryable,
+                    }
+                errors.append(f"{entry.name}: {exc}")
             except Exception as exc:
                 errors.append(f"{entry.name}: {exc}")
 
@@ -110,7 +127,19 @@ class MacroIndicatorUseCase:
         )
         if errors:
             result.overview = {**result.overview, "_errors": errors}
-        return result.model_dump()
+        payload = result.model_dump()
+        if unavailable:
+            payload["unavailable"] = unavailable
+        return payload
+
+    @staticmethod
+    def _ensure_source_available(entry: MacroEntry) -> None:
+        if entry.func in DISCONTINUED_MACRO_FUNCTIONS:
+            raise ProviderError(
+                "PROVIDER_DISCONTINUED",
+                f"{entry.name}: the legacy Jin10 feed was discontinued; no equivalent source is configured",
+                retryable=False,
+            )
 
     @staticmethod
     def _find_latest(points: list[MacroDataPoint]) -> MacroDataPoint | None:
