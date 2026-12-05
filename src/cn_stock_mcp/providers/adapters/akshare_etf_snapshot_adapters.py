@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+import re
+from math import isfinite
+
 from cn_stock_mcp.app.models.etf_snapshot import (
     ETFNAVItem,
     ETFScaleItem,
@@ -27,6 +31,27 @@ def _to_int(value) -> int | None:
         return int(float(value))
     except (TypeError, ValueError):
         return None
+
+
+_ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_ISO_STAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?"
+)
+
+
+def _trade_date(value) -> str | None:
+    # AKShare emits an ISO day or a pandas timestamp for 数据日期.
+    text = str(value if value is not None else "").strip()
+    try:
+        if _ISO_DAY.fullmatch(text):
+            return date.fromisoformat(text).isoformat()
+        if _ISO_STAMP.fullmatch(text):
+            # Date as emitted; do not infer or convert the provider day.
+            return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
+        pass
+    return None
 
 
 def format_etf_symbol(code: str) -> str:
@@ -65,7 +90,7 @@ def adapt_etf_spot_row(row: dict) -> ETFSpotItem:
         latest_shares=_to_float(row.get("最新份额")),
         circulating_market_cap=_to_float(row.get("流通市值")),
         total_market_cap=_to_float(row.get("总市值")),
-        trade_date=str(row.get("数据日期", ""))[:10] or None,
+        trade_date=_trade_date(row.get("数据日期")),
     )
 
 
@@ -102,10 +127,22 @@ def build_etf_snapshot_summary_text(
 
     if spot:
         parts.append(f"ETF快照{len(spot)}只")
-        inflow_pos = [s for s in spot if s.main_net_inflow is not None and s.main_net_inflow > 0]
+        inflow_pos = [
+            item for item in spot
+            if item.main_net_inflow is not None and isfinite(item.main_net_inflow) and item.main_net_inflow > 0
+        ]
         if inflow_pos:
-            top = inflow_pos[0]
-            parts.append(f"主力净流入最高{top.name}({top.main_net_inflow / 1e8:.2f}亿)")
+            days = {_trade_date(item.trade_date) for item in inflow_pos}
+            if None in days or len(days) != 1:
+                parts.append("返回ETF的正净流入记录日期不全或不一致，不作最高比较")
+            else:
+                day = next(iter(days))
+                largest = max(item.main_net_inflow for item in inflow_pos)
+                leaders = sorted((item for item in inflow_pos if item.main_net_inflow == largest), key=lambda item: item.symbol)
+                if len(leaders) == 1:
+                    parts.append(f"返回ETF中{day}主力净流入最高{leaders[0].name}({largest / 1e8:.2f}亿)")
+                else:
+                    parts.append(f"返回ETF中{day}有{len(leaders)}只主力净流入并列最高({largest / 1e8:.2f}亿)")
         premium = [s for s in spot if s.discount_rate is not None and s.discount_rate > 0]
         if premium:
             parts.append(f"溢价{len(premium)}只")

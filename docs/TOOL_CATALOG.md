@@ -1076,6 +1076,8 @@ Get ETF market snapshot: real-time quotes with IOPV/discount rate/main net inflo
 
 Provider route: `akshare`; fallback: `none`
 
+摘要中的最高主力净流入仅比较本次实际返回的 ETF，独立于显示排序；不代表全市场最高。正净流入记录的交易日期不同或缺失时，不作最高比较。同一日期并列时会明确标注。
+
 最小示例：
 
 ```json

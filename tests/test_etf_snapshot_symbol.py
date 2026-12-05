@@ -66,3 +66,21 @@ def test_etf_symbol_identity_applies_to_all_sections(monkeypatch, symbol, expect
     assert [item["symbol"] for item in data["scale"]] == target
     assert data["nav_count"] == int(expected)
     assert provider.calls == (["159919"] if expected else [])
+
+
+def test_etf_inflow_summary_is_independent_of_display_sort_and_scoped(monkeypatch):
+    class Spot:
+        def get_etf_spot_em(self):
+            return [
+                {"代码": "510300", "名称": "Turnover leader", "成交额": 300, "主力净流入-净额": 10000000, "数据日期": "2026-05-08"},
+                {"代码": "510500", "名称": "Fund flow leader", "成交额": 200, "主力净流入-净额": 50000000, "数据日期": "2026-05-08"},
+                {"代码": "159919", "名称": "Excluded by top_n", "成交额": 100, "主力净流入-净额": 90000000, "数据日期": "2026-05-08"},
+            ]
+
+    uc = ETFSnapshotUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: Spot())
+    result = uc.execute(ETFSnapshotRequest(include=["spot"], sort_by="turnover", top_n=2))
+    assert [row["name"] for row in result["spot"]] == ["Turnover leader", "Fund flow leader"]
+    assert "主力净流入最高Fund flow leader" in result["summary"]
+    assert "返回ETF" in result["summary"]
+    assert "Excluded by top_n" not in result["summary"]

@@ -152,7 +152,7 @@ class TestAdaptETFNAVRow:
 class TestBuildETFSnapshotSummaryText:
     def test_spot_with_inflow(self):
         items = [
-            ETFSpotItem(symbol="510300.SH", name="沪深300ETF", main_net_inflow=5e7),
+            ETFSpotItem(symbol="510300.SH", name="沪深300ETF", main_net_inflow=5e7, trade_date="2026-05-08"),
             ETFSpotItem(symbol="510500.SH", name="中证500ETF", main_net_inflow=-2e7, discount_rate=0.5),
         ]
         text = build_etf_snapshot_summary_text(items, [], [])
@@ -171,3 +171,32 @@ class TestBuildETFSnapshotSummaryText:
     def test_empty(self):
         text = build_etf_snapshot_summary_text([], [], [])
         assert "暂无" in text
+
+
+
+def test_etf_inflow_summary_does_not_rank_mixed_or_unknown_dates():
+    first = ETFSpotItem(symbol="510300.SH", name="First", main_net_inflow=1e7, trade_date="2026-05-08")
+    for day in (None, "NaT", "2026-05-07", "2026-05-08garbage"):
+        second = ETFSpotItem(symbol="510500.SH", name="Second", main_net_inflow=2e7, trade_date=day)
+        summary = build_etf_snapshot_summary_text([first, second], [], [])
+        assert "不作最高比较" in summary and "主力净流入最高" not in summary
+
+
+def test_etf_inflow_summary_reports_ties_without_false_unique_leader():
+    rows = [
+        ETFSpotItem(symbol="510300.SH", name="First", main_net_inflow=2e7, trade_date="2026-05-08"),
+        ETFSpotItem(symbol="510500.SH", name="Second", main_net_inflow=2e7, trade_date="2026-05-08"),
+    ]
+    assert "2只主力净流入并列最高" in build_etf_snapshot_summary_text(rows, [], [])
+
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("2026-05-08", "2026-05-08"),
+    ("2026-05-08 00:00:00", "2026-05-08"),
+    ("2026-05-08T23:59:59.123456789+08:00", "2026-05-08"),
+    ("2026-05-08garbage", None),
+    ("2026-05-08 99:99:99", None),
+])
+def test_spot_data_date_requires_valid_day_or_timestamp(raw, expected):
+    assert adapt_etf_spot_row({"代码": "510300", "数据日期": raw}).trade_date == expected
