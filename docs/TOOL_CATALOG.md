@@ -2602,6 +2602,8 @@ Get margin trading (融资融券) data: market-level summary with financing/secu
 
 Provider route: `akshare`; fallback: `none`
 
+结构化金额保留数据源原始数值，请结合 `amount_unit` 读取：上交所汇总、两市明细为 `CNY`（元），深交所汇总为 `CNY_100M`（亿元）。深交所汇总的融券数量是 `shares_or_units_100M`（亿股/亿份），明细为 `shares_or_units`，不自动换算。文字摘要分交易所显示，不合并为全市场余额。
+
 最小示例：
 
 ```json

@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import re
+from datetime import date
+from decimal import Decimal
+from math import isfinite
+
 from cn_stock_mcp.app.models.margin_trading import (
     MarginDetailItem,
     MarginSummaryItem,
@@ -39,12 +44,15 @@ def _format_symbol(code: str, exchange: str | None = None) -> str:
 
 def adapt_margin_sse_summary_row(row: dict) -> MarginSummaryItem:
     """Adapt a row from ak.stock_margin_sse()."""
-    date_val = str(row.get("信用交易日期", ""))
-    # SSE dates are like "20250508"
-    if len(date_val) == 8 and date_val.isdigit():
-        date_val = f"{date_val[:4]}-{date_val[4:6]}-{date_val[6:8]}"
+    value = str(row.get("信用交易日期", "")).strip()
+    day = None
+    if re.fullmatch(r"(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})", value):
+        try:
+            day = date.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
     return MarginSummaryItem(
-        trade_date=date_val[:10] or None,
+        trade_date=day,
         financing_balance=_to_float(row.get("融资余额")),
         financing_buy=_to_float(row.get("融资买入额")),
         financing_repay=_to_float(row.get("融资偿还额")) if "融资偿还额" in row else None,
@@ -53,6 +61,7 @@ def adapt_margin_sse_summary_row(row: dict) -> MarginSummaryItem:
         securities_sell=_to_float(row.get("融券卖出量")),
         total_balance=_to_float(row.get("融资融券余额")),
         exchange="SSE",
+        amount_unit="CNY",
     )
 
 
@@ -68,6 +77,8 @@ def adapt_margin_szse_summary_row(row: dict) -> MarginSummaryItem:
         securities_sell=_to_float(row.get("融券卖出量")),
         total_balance=_to_float(row.get("融资融券余额")),
         exchange="SZSE",
+        amount_unit="CNY_100M",
+        volume_unit="shares_or_units_100M",
     )
 
 
@@ -100,7 +111,19 @@ def adapt_margin_szse_detail_row(row: dict) -> MarginDetailItem:
         securities_amount=_to_float(row.get("融券余额")),
         total_balance=_to_float(row.get("融资融券余额")),
         exchange="SZSE",
+        volume_unit="shares_or_units",
     )
+
+
+def _format_amount(value: float, unit: str) -> str:
+    if unit == "CNY":
+        if abs(value) < 1e8:
+            if value == 0:
+                return "0元"
+            fixed = format(Decimal(str(value)), "f")
+            return (fixed.rstrip("0").rstrip(".") if "." in fixed else fixed) + "元"
+        value /= 1e8
+    return f"{value:.0f}亿" if abs(value) >= 100 else f"{value:.6g}亿"
 
 
 def build_margin_summary_text(
@@ -109,20 +132,23 @@ def build_margin_summary_text(
 ) -> str:
     parts: list[str] = []
 
-    if summary:
-        latest = summary[-1]
-        if latest.financing_balance is not None:
-            fb = latest.financing_balance
-            if fb > 1e8:
-                parts.append(f"融资余额{fb / 1e8:.0f}亿")
-            else:
-                parts.append(f"融资余额{fb:.0f}亿")
-        if latest.total_balance is not None:
-            tb = latest.total_balance
-            if tb > 1e8:
-                parts.append(f"两融余额{tb / 1e8:.0f}亿")
-            else:
-                parts.append(f"两融余额{tb:.0f}亿")
+    for exchange, label, source_unit in (("SSE", "上交所", "CNY"), ("SZSE", "深交所", "CNY_100M")):
+        observed = [row for row in summary if row.exchange == exchange]
+        dated = [row for row in observed if row.trade_date is not None]
+        # SSE can return many sessions. SZSE has a single-date request but
+        # does not echo that date, so do not attach a date to its output.
+        if dated:
+            row = max(dated, key=lambda item: item.trade_date)
+        elif len(observed) == 1:
+            row = observed[0]
+        else:
+            continue
+        amounts = []
+        for label_text, value in (("融资余额", row.financing_balance), ("两融余额", row.total_balance)):
+            if value is not None and isfinite(value):
+                amounts.append(label_text + _format_amount(value, row.amount_unit or source_unit))
+        if amounts:
+            parts.append((label + (row.trade_date or "")) + "：" + "，".join(amounts))
 
     if detail:
         buy_top = sorted(

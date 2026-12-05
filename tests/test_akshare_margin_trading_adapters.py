@@ -255,3 +255,42 @@ def test_margin_multiday_range_requires_sse_summary_only():
     for exchange, include in [("both", ["summary", "detail"]), ("SSE", ["detail"]), ("SZSE", ["summary"])]:
         with pytest.raises(ValidationError, match="only supported for SSE summary"):
             MarginTradingRequest(**bounds, exchange=exchange, include=include)
+
+
+def test_margin_summary_uses_source_units_and_preserves_both_market_scopes():
+    summary = [
+        adapt_margin_sse_summary_row({"信用交易日期": "20260508", "融资余额": 50000000, "融资融券余额": 61000000}),
+        adapt_margin_sse_summary_row({"信用交易日期": "20260507", "融资余额": 75000000, "融资融券余额": 79000000}),
+        adapt_margin_szse_summary_row({"融资余额": 0.5, "融资融券余额": 0.61}),
+    ]
+    text = build_margin_summary_text(summary, [])
+    assert "上交所2026-05-08" in text and "融资余额50000000元" in text
+    assert "融资余额75000000元" not in text
+    assert "深交所" in text and "融资余额0.5亿" in text
+    assert summary[0].financing_balance == 50000000
+    assert summary[0].amount_unit == "CNY"
+    assert summary[2].financing_balance == 0.5
+    assert summary[2].amount_unit == "CNY_100M"
+    assert summary[2].volume_unit == "shares_or_units_100M"
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("2026-W19-5", None),
+    ("2026-05-08oops", None),
+    ("2026-02-30", None),
+    ("20260508", "2026-05-08"),
+    ("2026-05-08", "2026-05-08"),
+])
+def test_margin_sse_requires_calendar_date_field(value, expected):
+    assert adapt_margin_sse_summary_row({"信用交易日期": value}).trade_date == expected
+
+
+@pytest.mark.parametrize(("yuan", "expected"), [
+    (0.5, "融资余额0.5元"),
+    (0.000001, "融资余额0.000001元"),
+    (0, "融资余额0元"),
+    (50000000, "融资余额50000000元"),
+])
+def test_margin_sse_small_amounts_do_not_round_to_false_zero(yuan, expected):
+    row = adapt_margin_sse_summary_row({"信用交易日期": "20260508", "融资余额": yuan})
+    assert expected in build_margin_summary_text([row], [])
