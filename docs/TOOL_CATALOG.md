@@ -4992,6 +4992,8 @@ Get company profile including basic info, dividends, unlocks, and quarterly prof
 
 Provider route: `zhitu`; fallback: `none`
 
+各个已请求栏目相互独立。部分失败时保留读到的栏目，返回 `partial_failure: true`、分栏目 `errors`，以及 `meta.sections` 中的 `ok` / `error`。不要把失败栏目的空列表当成确认没有数据；未请求的栏目也不出现在 `meta.sections`。所有请求栏目均失败时返回工具错误。
+
 最小示例：
 
 ```json

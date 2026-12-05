@@ -2,12 +2,46 @@ from __future__ import annotations
 
 import time
 
+from cn_stock_mcp.app.models.profile import StockProfile, StockProfileDetail
+from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 
 
 class StockProfileUseCase:
+    _SECTION_FIELDS = {
+        "profile": ("profile",),
+        "dividends": ("dividends", "dividend_summary"),
+        "unlocks": ("unlocks", "unlock_risk"),
+        "profits": ("quarter_profits",),
+        "valuation": ("valuation",),
+    }
+
+    @classmethod
+    def _load_sections(cls, provider, symbol, include):
+        completed = {}
+        failures = {}
+        for section in include:
+            try:
+                completed[section] = provider.get_profile(symbol, include=[section])
+            except Exception as exc:
+                failures[section] = exc
+        if not completed:
+            raise next(iter(failures.values()))
+        fields = {
+            field: getattr(detail, field)
+            for section, detail in completed.items() for field in cls._SECTION_FIELDS[section]
+        }
+        source = next(iter(completed.values())).source
+        fields.setdefault("profile", StockProfile(symbol=symbol, source=source))
+        assembled = StockProfileDetail(source=source, **fields)
+        errors = [
+            {"section": section, **serialize_exception(exc, provider=assembled.source)}
+            for section, exc in failures.items()
+        ]
+        return assembled, errors, {section: "error" if section in failures else "ok" for section in include}
+
     def __init__(self) -> None:
         self.router = ProviderRouter()
         self.resolver = SymbolResolver()
@@ -22,12 +56,14 @@ class StockProfileUseCase:
             preferred=getattr(request, "provider", None),
         )
 
-        include = getattr(request, "include", None) or ["profile", "dividends", "unlocks", "profits"]
+        include = list(dict.fromkeys(
+            getattr(request, "include", None) or ["profile", "dividends", "unlocks", "profits"]
+        ))
 
-        profile, fallback_meta = run_with_fallback_meta(
+        (profile, errors, sections), fallback_meta = run_with_fallback_meta(
             self.router,
             selection,
-            lambda provider: provider.get_profile(resolved.symbol, include=include),
+            lambda provider: self._load_sections(provider, resolved.symbol, include),
         )
 
         return {
@@ -41,6 +77,8 @@ class StockProfileUseCase:
             "dividend_summary": profile.dividend_summary,
             "unlock_risk": profile.unlock_risk,
             "source": profile.source,
+            "partial_failure": bool(errors),
+            "errors": errors,
             "meta": {
                 "selected_primary": fallback_meta.selected_primary,
                 "selected_fallback": fallback_meta.selected_fallback,
@@ -51,5 +89,6 @@ class StockProfileUseCase:
                 "fallback_chain": [selection.primary, *selection.fallback],
                 "latency_ms": int((time.perf_counter() - started_at) * 1000),
                 "include": include,
+                "sections": sections,
             },
         }
