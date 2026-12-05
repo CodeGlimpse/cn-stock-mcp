@@ -101,6 +101,10 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 }
 ```
 
+`default` 是可选的优先令牌名称，应填 `tokens` 中的名称字符串，例如 `"primary"`，而不是 Token 值、列表或对象。
+填错类型时本地 `--doctor` 会提示，但不会显示设置内容；工具会忽略该优先选择，并按原顺序使用可读的命名 Token。
+
+
 上面的文字只是占位说明，不是有效 token。保存后不要把文件内容复制到聊天、截图、日志或 Host 配置中。服务启动时会自动读取该文件。
 
 ## 4. 安装后的检查

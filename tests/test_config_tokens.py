@@ -171,3 +171,27 @@ def test_utf8_bom_preserves_profile_and_tokens(tmp_path: Path):
     assert settings.zhitu_token_config_status()["status"] == "ok"
     assert settings.resolve_tool_profile() == "full"
     assert settings.resolve_zhitu_tokens() == ["SYNTHETIC_TEST_TOKEN"]
+
+
+def test_malformed_optional_default_selector_does_not_break_other_config(tmp_path: Path):
+    import json
+
+    path = tmp_path / "config.json"
+    for nested in (False, True):
+        for selector in (["private-fixture-selector"], {"private-fixture-selector": 1}, 3):
+            source = {"default": selector, "tokens": {
+                "primary": "private-first-token", "secondary": "private-second-token",
+            }}
+            data = {"tool_profile": "retail_v1_preview", **({"zhitu": source} if nested else source)}
+            path.write_text(json.dumps(data), encoding="utf-8")
+            path.chmod(0o600)
+            settings = Settings(zhitu_token_config_path=str(path), zhitu_token="private-environment-token")
+            assert settings.resolve_zhitu_tokens() == [
+                "private-first-token", "private-second-token", "private-environment-token",
+            ]
+            assert settings.resolve_tool_profile() == "retail_v1_preview"
+            status = settings.zhitu_token_config_status()
+            assert status["status"] == "invalid_default_selector"
+            assert "default" in status["message"]
+            assert "private-" not in status["message"]
+            assert settings.zhitu_token_source_status()["source"] == "config_file"
