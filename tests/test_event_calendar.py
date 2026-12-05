@@ -186,3 +186,47 @@ def test_event_calendar_next_dividend_uses_record_date_even_when_ex_date_exists(
     assert [(item["event_date"], item["event_date_kind"]) for item in same_day["items"]] == [
         ("2026-06-01","ex_dividend_date"),
     ]
+
+
+def test_event_calendar_keeps_available_schedules_when_other_endpoints_fail(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import EventCalendarRequest
+
+    calls = []
+    profile = _Profile()
+
+    def get_profile(self, symbol, include):
+        calls.extend(include)
+        if any(section in include for section in ("profile", "unlocks")):
+            raise ProviderError("PROVIDER_TIMEOUT", "untrusted upstream detail", retryable=True)
+        return profile
+
+    monkeypatch.setattr(_Provider, "get_profile", get_profile)
+    uc = EventCalendarUseCase(today_provider=_today)
+    uc.router = _Router()
+    req = EventCalendarRequest(symbols=["600519.SH"], event_types=["dividend", "unlock"], next_event_only=True)
+    result = uc.execute(req)
+    assert calls == ["profile", "dividends", "unlocks"]
+    assert result["partial_failure"]
+    assert [(row["event_type"], row["name"]) for row in result["items"]] == [("dividend", None)]
+    section = result["meta"]["per_symbol"][0]
+    assert section["sections"] == {"profile": "error", "dividend": "ok", "unlock": "error"}
+    assert section["schedule_coverage"] == "incomplete"
+    assert {err["section"] for err in result["errors"]} == {"profile", "unlock"}
+    assert all(err["error_code"] == "PROVIDER_TIMEOUT" and err["retryable"] for err in result["errors"])
+    assert "untrusted upstream detail" not in str(result)
+
+
+def test_event_calendar_empty_schedule_is_distinct_from_failed_schedule(monkeypatch):
+    from cn_stock_mcp.server.schemas import EventCalendarRequest
+
+    profile = _Profile()
+    profile.dividends = []
+    monkeypatch.setattr(_Provider, "get_profile", lambda self, symbol, include=None: profile)
+    uc = EventCalendarUseCase(today_provider=_today)
+    uc.router = _Router()
+    result = uc.execute(EventCalendarRequest(symbols=["600519.SH"], event_types=["dividend"], next_event_only=True))
+    assert result["items"] == []
+    assert not result["partial_failure"]
+    assert result["meta"]["per_symbol"][0]["sections"]["dividend"] == "empty"
+    assert result["meta"]["per_symbol"][0]["schedule_coverage"] == "complete"

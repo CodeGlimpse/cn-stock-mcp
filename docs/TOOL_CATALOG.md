@@ -1218,6 +1218,11 @@ Build event timeline (dividend/unlock/profit) for one or more stocks.
 
 Provider route: `zhitu`; fallback: `none`
 
+同一证券的公司名称、分红、解禁及利润数据独立获取。单个分项不可用时，其他已取得的事件仍返回，并用
+`partial_failure`、`errors` 和 `meta.per_symbol[].sections` 区分已有数据、上游返回空记录及请求失败。
+`schedule_coverage` 仅表示已请求的分红/解禁来源是否都已响应，不保证发行人全部日程已公布；来源不全时，
+`next_event_only` 返回的只是可用来源中已知的最近事件。
+
 最小示例：
 
 ```json

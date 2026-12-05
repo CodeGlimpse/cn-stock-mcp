@@ -8,6 +8,7 @@ from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class EventCalendarUseCase:
@@ -41,6 +42,37 @@ class EventCalendarUseCase:
                 return False
         return True
 
+    @staticmethod
+    def _load_sections(provider, symbol: str, event_types: set[str]):
+        names = {"dividend": ("dividends", "dividends"),
+                 "unlock": ("unlocks", "unlocks"),
+                 "profit": ("profits", "quarter_profits")}
+        status = {}
+        errors = []
+        name = None
+        events = {}
+        for section in ("profile", *[key for key in names if key in event_types]):
+            endpoint, field = names.get(section, ("profile", "profile"))
+            try:
+                detail = provider.get_profile(symbol, include=[endpoint])
+                value = getattr(detail, field)
+                if section == "profile":
+                    name = value.name
+                    status[section] = "ok" if name else "empty"
+                else:
+                    events[section] = value
+                    status[section] = "ok" if value else "empty"
+            except Exception as exc:
+                status[section] = "error"
+                errors.append({
+                    "section": section,
+                    "error_code": exc.code if isinstance(exc, ProviderError) else "INTERNAL_ERROR",
+                    "message": "Event calendar section could not be loaded",
+                    "retryable": isinstance(exc, ProviderError) and exc.retryable,
+                    "provider": provider.name,
+                })
+        return name, events, status, errors
+
     def execute(self, request):
         event_types = set(getattr(request, "event_types", None) or ["dividend", "unlock", "profit"])
         next_event_only = bool(getattr(request, "next_event_only", False))
@@ -60,23 +92,22 @@ class EventCalendarUseCase:
                     sec_type="stock",
                     preferred=getattr(request, "provider", None),
                 )
-                include = ["profile"]
-                if "dividend" in event_types:
-                    include.append("dividends")
-                if "unlock" in event_types:
-                    include.append("unlocks")
-                if "profit" in event_types:
-                    include.append("profits")
-
-                detail, fallback_meta = run_with_fallback_meta(
+                (name, events, sections, section_errors), fallback_meta = run_with_fallback_meta(
                     self.router,
                     selection,
-                    lambda provider: provider.get_profile(resolved.symbol, include=include),
+                    lambda provider: self._load_sections(provider, resolved.symbol, event_types),
+                )
+                errors.extend({"symbol": raw_symbol, **error} for error in section_errors)
+                schedule_sections = event_types & {"dividend", "unlock"}
+                schedule_coverage = (
+                    "not_requested" if not schedule_sections
+                    else "incomplete" if any(sections[key] == "error" for key in schedule_sections)
+                    else "complete"
                 )
 
                 symbol_events = []
                 if "dividend" in event_types:
-                    for d in detail.dividends:
+                    for d in events.get("dividend", []):
                         if next_event_only:
                             dates = (
                                 (d.ex_dividend_date, "ex_dividend_date"),
@@ -93,7 +124,7 @@ class EventCalendarUseCase:
                                 symbol_events.append(
                                     {
                                         "symbol": resolved.symbol,
-                                        "name": detail.profile.name,
+                                        "name": name,
                                         "event_type": "dividend",
                                         "event_date": date_val,
                                         "event_date_kind": date_kind,
@@ -105,12 +136,12 @@ class EventCalendarUseCase:
                                 )
 
                 if "unlock" in event_types:
-                    for u in detail.unlocks:
+                    for u in events.get("unlock", []):
                         if self._in_range(u.unlock_date, request.start_date, request.end_date):
                             symbol_events.append(
                                 {
                                     "symbol": resolved.symbol,
-                                    "name": detail.profile.name,
+                                    "name": name,
                                     "event_type": "unlock",
                                     "event_date": u.unlock_date,
                                     "event_date_kind": "unlock_date",
@@ -122,12 +153,12 @@ class EventCalendarUseCase:
                             )
 
                 if "profit" in event_types:
-                    for p in detail.quarter_profits:
+                    for p in events.get("profit", []):
                         if self._in_range(p.period, request.start_date, request.end_date):
                             symbol_events.append(
                                 {
                                     "symbol": resolved.symbol,
-                                    "name": detail.profile.name,
+                                    "name": name,
                                     "event_type": "profit",
                                     "event_date": p.period,
                                     "event_date_kind": "report_period",
@@ -163,6 +194,8 @@ class EventCalendarUseCase:
                         "final_provider": fallback_meta.final_provider,
                         "used_fallback": fallback_meta.used_fallback,
                         "provider_used": fallback_meta.final_provider or selection.primary,
+                        "sections": sections,
+                        "schedule_coverage": schedule_coverage,
                     }
                 )
             except Exception as exc:
@@ -177,6 +210,8 @@ class EventCalendarUseCase:
                         "final_provider": None,
                         "used_fallback": False,
                         "provider_used": None,
+                        "sections": {},
+                        "schedule_coverage": "incomplete" if event_types & {"dividend", "unlock"} else "not_requested",
                     }
                 )
 
