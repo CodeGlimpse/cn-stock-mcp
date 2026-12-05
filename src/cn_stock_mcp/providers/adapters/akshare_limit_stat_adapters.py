@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import re
 
 from cn_stock_mcp.app.models.limit_stat import (
     BrokenLimitItem,
@@ -105,13 +106,16 @@ def adapt_em_previous_limit_item(row: dict) -> PreviousDayLimitItem:
     )
 
 
+_POOL_SYMBOL = re.compile(r"[0-9]{6}\.(?:SH|SZ|BJ)")
+
+
 # ---- Aggregation: build LimitStatSummary ----
 
 def build_limit_stat_summary(
     trade_date: str,
     limit_up_items: list[LimitUpItem],
     broken_limit_items: list[BrokenLimitItem],
-    previous_limit_items: list[PreviousDayLimitItem],
+    previous_limit_items: list[PreviousDayLimitItem] | None,
     limit_down_count: int | None = None,
 ) -> LimitStatSummary:
     """Build aggregated limit statistics from raw pool items."""
@@ -134,13 +138,19 @@ def build_limit_stat_summary(
     avg_boards = (sum(all_boards) / len(all_boards)) if all_boards else None
     max_boards = max(all_boards) if all_boards else 0
 
-    # Yesterday continue rate
-    yesterday_count = len(previous_limit_items)
-    yesterday_continue = sum(
-        1 for item in previous_limit_items
-        if item.change_percent is not None and item.change_percent >= 9.5
-    )
-    yesterday_continue_rate = (yesterday_continue / yesterday_count * 100) if yesterday_count > 0 else None
+    # The continuation metric requires membership evidence in both daily pools.
+    # A fixed gain threshold admits stocks that didn't seal and misses stocks
+    # with a different price limit (e.g. certain ST stocks).
+    yesterday_count = yesterday_continue = yesterday_continue_rate = None
+    # AKShare collapses an absent Eastmoney payload and an empty pool to the
+    # same empty list. Do not assert continuation from either opaque pool.
+    if previous_limit_items and all(_POOL_SYMBOL.fullmatch(item.symbol) for item in previous_limit_items):
+        previous_symbols = {item.symbol for item in previous_limit_items}
+        yesterday_count = len(previous_symbols)
+        if limit_up_items and all(_POOL_SYMBOL.fullmatch(item.symbol) for item in limit_up_items):
+            current_symbols = {item.symbol for item in limit_up_items}
+            yesterday_continue = len(previous_symbols & current_symbols)
+            yesterday_continue_rate = yesterday_continue / yesterday_count * 100
 
     # By sector
     limit_up_by_sector: Counter[str] = Counter()
@@ -172,7 +182,7 @@ def build_limit_stat_summary(
 
 def build_limit_stat_summary_text(summary: LimitStatSummary) -> str:
     """Build a readable Chinese summary."""
-    if summary.limit_up_count == 0 and summary.broken_limit_count == 0:
+    if summary.limit_up_count == 0 and summary.broken_limit_count == 0 and summary.yesterday_continue_rate is None:
         return f"{summary.trade_date} 无涨停数据"
 
     parts = [f"{summary.trade_date}"]
@@ -202,7 +212,7 @@ def build_limit_stat_summary_text(summary: LimitStatSummary) -> str:
         parts.append("连板分布:" + "，".join(dist_parts))
 
     # Yesterday continue
-    if summary.yesterday_limit_count > 0 and summary.yesterday_continue_rate is not None:
+    if summary.yesterday_limit_count and summary.yesterday_continue_rate is not None:
         parts.append(f"昨涨停今继续{summary.yesterday_continue_rate:.0f}%({summary.yesterday_continue_limit_count}/{summary.yesterday_limit_count})")
 
     # Hot sectors

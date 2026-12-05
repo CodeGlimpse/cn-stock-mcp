@@ -2280,6 +2280,8 @@ Get limit statistics for a trading day: seal rate, consecutive board distributio
 
 Provider route: `akshare`; fallback: `none`
 
+“昨涨停今继续”只按昨日涨停池与今日涨停池的证券代码交集计算，不使用固定涨幅阈值。在 `include` 中同时请求 `summary` 和 `previous_day` 才能获得该指标；未请求昨日池、返回空池但无法区分数据缺失、或无法匹配代码时，相关未知指标为 `null`。两个都有记录且确定没有交集时才报告 0。未来日期不查询数据。
+
 最小示例：
 
 ```json

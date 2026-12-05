@@ -140,7 +140,7 @@ def test_build_summary_full():
         BrokenLimitItem(symbol="603598.SH", name="G", sector="广告"),
     ]
     previous = [
-        PreviousDayLimitItem(symbol="000967.SZ", name="H", change_percent=9.8, sector="环保"),  # continues
+        PreviousDayLimitItem(symbol="000839.SZ", name="A", change_percent=5.0, sector="通信"),  # observed in today's pool
         PreviousDayLimitItem(symbol="600726.SH", name="I", change_percent=-1.3, sector="电力"),  # doesn't
         PreviousDayLimitItem(symbol="600539.SH", name="J", change_percent=5.2, sector="互联网"),  # doesn't reach 9.5
     ]
@@ -294,3 +294,46 @@ def test_limit_stat_limit_down_error_is_unknown_and_request_local(monkeypatch):
     assert not observed_zero["partial_failure"] and observed_zero["errors"] == []
     assert observed_zero["limit_down_count"] == observed_zero["stat"].limit_down_count == 0
     assert zhitu.get_market_pool.call_count == 2
+
+
+def test_continuation_uses_same_symbol_in_today_pool_not_percent_threshold():
+    previous = [
+        PreviousDayLimitItem(symbol="000001.SZ", name="A", change_percent=5.0),
+        PreviousDayLimitItem(symbol="300750.SZ", name="B", change_percent=9.9),
+        PreviousDayLimitItem(symbol="600519.SH", name="C", change_percent=9.8),
+    ]
+    current = [LimitUpItem(symbol="000001.SZ", name="A")]
+    summary = build_limit_stat_summary("2026-05-08", current, [], previous)
+    assert summary.yesterday_continue_limit_count == 1
+    assert summary.yesterday_continue_rate == pytest.approx(100/3)
+    unknown_today = build_limit_stat_summary("2026-05-08", [], [], previous)
+    assert unknown_today.yesterday_continue_limit_count is None
+    disjoint_today = [LimitUpItem(symbol="600001.SH", name="another")]
+    disjoint = build_limit_stat_summary("2026-05-08", disjoint_today, [], previous)
+    assert disjoint.yesterday_continue_limit_count == 0
+    assert "昨涨停今继续0%" in build_limit_stat_summary_text(disjoint)
+    unknown_id = build_limit_stat_summary("2026-05-08", [LimitUpItem(symbol="", name="unknown")], [], previous)
+    assert unknown_id.yesterday_limit_count == 3
+    assert unknown_id.yesterday_continue_limit_count is None
+    omitted = build_limit_stat_summary("2026-05-08", current, [], None)
+    assert omitted.yesterday_limit_count is None
+    assert omitted.yesterday_continue_limit_count is None
+    assert omitted.yesterday_continue_rate is None
+
+
+
+def test_limit_stat_future_request_avoids_calendar_and_pools(monkeypatch):
+    from datetime import datetime
+    from unittest.mock import MagicMock
+
+    from cn_stock_mcp.app.usecases import limit_stat
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import LimitStatRequest
+
+    monkeypatch.setattr(limit_stat, "as_shanghai_time", lambda: datetime.fromisoformat("2026-05-08T15:00:00+08:00"))
+    use_case = limit_stat.LimitStatUseCase()
+    source = MagicMock()
+    monkeypatch.setattr(use_case.router, "get_provider", source)
+    with pytest.raises(ProviderError, match="future date"):
+        use_case.execute(LimitStatRequest(trade_date="2026-05-09"))
+    source.assert_not_called()

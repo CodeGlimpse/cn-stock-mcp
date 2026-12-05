@@ -1,5 +1,7 @@
 from __future__ import annotations
+from datetime import date
 
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.security import redact_sensitive_text
 from cn_stock_mcp.providers.adapters.akshare_limit_stat_adapters import (
@@ -14,10 +16,13 @@ class LimitStatUseCase:
         self.router = ProviderRouter()
 
     def _resolve_effective_trade_date(self, requested_trade_date: str | None) -> tuple[str, dict]:
-        from datetime import datetime
-
+        today = as_shanghai_time().date().isoformat()
+        resolved_requested_trade_date = date.fromisoformat(requested_trade_date).isoformat() if requested_trade_date else today
+        if resolved_requested_trade_date > today:
+            raise ProviderError(
+                "INVALID_ARGUMENT", "Limit statistics cannot be queried for a future date", retryable=False,
+            )
         calendar_provider = self.router.get_provider("akshare")
-        resolved_requested_trade_date = requested_trade_date or datetime.now().strftime("%Y-%m-%d")
         calendar = calendar_provider.get_trading_calendar(
             market="CN",
             date=resolved_requested_trade_date,
@@ -66,7 +71,7 @@ class LimitStatUseCase:
 
         limit_up_items = []
         broken_limit_items = []
-        previous_limit_items = []
+        previous_limit_items = None
         limit_down_count = None
         limit_down_error = None
 

@@ -74,8 +74,8 @@ class LimitStatSummary(BaseModel):
     avg_consecutive_boards: float | None = None
     max_consecutive_boards: int = 0
     board_distribution: dict[int, int] = Field(default_factory=dict)  # {连板数: 个数}
-    yesterday_limit_count: int = 0
-    yesterday_continue_limit_count: int = 0  # 昨日涨停今日继续涨停
+    yesterday_limit_count: int | None = None
+    yesterday_continue_limit_count: int | None = None  # 昨日涨停今日继续涨停
     yesterday_continue_rate: float | None = None  # 昨涨停今继续率
     limit_up_by_sector: dict[str, int] = Field(default_factory=dict)  # {行业: 涨停个数}
     broken_limit_by_sector: dict[str, int] = Field(default_factory=dict)
