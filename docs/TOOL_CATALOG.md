@@ -5307,6 +5307,9 @@ Generate a review summary for a stock on a trade date or over a date range.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+收益窗口若只有一个收盘观测且没有可用的前收或开盘价，则收益为 `null`（未知），不把同一个收盘价同时作为起点和终点。
+同一交易日的重复记录不能替代另一交易日的收盘观测。源数据确实提供相同起止价格时，收益仍可为 0。
+
 最小示例：
 
 ```json

@@ -188,11 +188,8 @@ class StockReviewUseCase:
         weekly_meta = self._derived_history_meta(daily_meta, "1w", "natural_week")
         monthly_meta = self._derived_history_meta(daily_meta, "1M", "natural_month")
 
-        base = self._period_base(daily[0])
         latest = daily[-1]
-        total_return = None
-        if base not in (None, 0) and latest.close is not None:
-            total_return = ((latest.close - base) / base) * 100
+        total_return = self._window_return(daily, None)
 
         streaks = self._streaks(daily)
         stats = {
@@ -450,20 +447,22 @@ class StockReviewUseCase:
 
         return self._fill_prev_close(aggregated)
 
-    def _period_base(self, bar):
-        return bar.prev_close if bar.prev_close is not None else (bar.open if bar.open is not None else bar.close)
-
     def _window_return(self, bars, window: int | None):
         if not bars:
             return None
         subset = bars if not window or len(bars) <= window else bars[-window:]
-        if not subset:
+        first, last = subset[0], subset[-1]
+        base = first.prev_close if first.prev_close is not None else first.open
+        if base is None:
+            # A close can be a baseline only when it precedes a distinct
+            # closing observation, not when it is the closing observation.
+            # Multiple rows for one session are not independent periods.
+            if str(first.time)[:10] == str(last.time)[:10]:
+                return None
+            base = first.close
+        if base in (None, 0) or last.close is None:
             return None
-        base = self._period_base(subset[0])
-        last_close = subset[-1].close
-        if base in (None, 0) or last_close is None:
-            return None
-        return ((last_close - base) / base) * 100
+        return ((last.close - base) / base) * 100
 
     def _volatility(self, bars):
         returns = []

@@ -347,3 +347,16 @@ def test_range_comparison_uses_true_stock_sample_closes_not_requested_or_prior_c
     assert result["stats"]["relative_strength_pct"] is None
     assert result["benchmark"]["comparison"]["status"] == "unusable_stock_endpoints"
     assert result["benchmark"]["latest_bar"].time == "2026-04-30"
+
+
+def test_stock_review_window_return_requires_independent_start_and_end_prices():
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.usecases.stock_review import StockReviewUseCase
+
+    uc = StockReviewUseCase()
+    first = Bar(time="2026-05-06", close=10.0)
+    assert uc._window_return([first], 5) is None
+    assert uc._window_return([first, first.model_copy()], 5) is None
+    assert uc._window_return([first.model_copy(update={"open": 10.0})], 5) == 0
+    assert uc._window_return([first.model_copy(update={"prev_close": 8.0, "open": 10.0})], 5) == 25
+    assert uc._window_return([first, Bar(time="2026-05-07", close=10.0)], 5) == 0
