@@ -76,3 +76,46 @@ def test_zhitu_orderbook_retains_single_sided_quote(monkeypatch):
     book = provider.get_orderbook("000001.SZ", "stock")
     assert book.bids[0].price == 10
     assert book.asks == []
+
+
+def test_zhitu_orderbook_does_not_return_placeholder_levels(monkeypatch):
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    monkeypatch.setattr(provider, "_get_json", lambda _: {
+        "t": "2026-05-13 15:00:00", "pb": [0, None, "NaN"], "vb": [0, 20, 30],
+        "ps": [11, 12, 13], "vs": [0, -1, "inf"],
+    })
+    with pytest.raises(ProviderError) as exc:
+        provider.get_orderbook("000001.SZ", "stock")
+    assert exc.value.code == "PROVIDER_EMPTY"
+    assert exc.value.retryable
+
+
+def test_zhitu_orderbook_preserves_valid_one_sided_level_after_placeholders(monkeypatch):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    monkeypatch.setattr(provider, "_get_json", lambda _: {
+        "pb": [0, 9.8], "vb": [0, 100],
+        "ps": [10], "vs": [0],
+    })
+    result = provider.get_orderbook("000001.SZ", "stock")
+    assert [(level.price, level.volume) for level in result.bids] == [(9.8, 100)]
+    assert result.asks == []
+    assert result.timestamp is None
+
+
+
+def test_zhitu_orderbook_decodes_independent_formats_per_side(monkeypatch):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    monkeypatch.setattr(provider, "_get_json", lambda _: {
+        "pb": ["9.8"], "vb": [100], "ps": [0], "vs": [0], "ps_1": 10, "vs_1": 120,
+    })
+    book = provider.get_orderbook("000001.SZ", "stock")
+    assert [(level.price, level.volume) for level in book.bids] == [(9.8, 100)]
+    assert [(level.price, level.volume) for level in book.asks] == [(10, 120)]

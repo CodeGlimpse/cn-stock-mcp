@@ -4941,6 +4941,8 @@ Get order book data for supported instruments.
 
 Provider route: `zhitu`; fallback: `none`
 
+五档只返回价格和挂单量均为正且有限的档位。空档占位和缺少有效价格或数量的记录不会当成报价；只有一侧有有效档位时仍返回该侧。两侧均无有效档位返回可重试的 `PROVIDER_EMPTY`，不等同于确认停牌或无成交。
+
 最小示例：
 
 ```json

@@ -949,11 +949,10 @@ class ZhituProvider:
         else:
             raise ProviderError("UNSUPPORTED_MARKET", f"Zhitu orderbook route not implemented for {symbol}", retryable=False)
 
-        if isinstance(raw, list):
-            if not raw:
-                raise ProviderError("PROVIDER_EMPTY", f"Zhitu returned no orderbook for {normalized}", retryable=True)
-            raw = raw[0]
-        return adapt_zhitu_orderbook(raw, normalized)
+        book = adapt_zhitu_orderbook(self._unwrap_record(raw, "orderbook"), normalized)
+        if not book.bids and not book.asks:
+            raise ProviderError("PROVIDER_EMPTY", f"Zhitu returned no usable orderbook levels for {normalized}", retryable=True)
+        return book
 
     def get_indicator(self, symbol: str, sec_type: str, interval: str, indicator: str, start=None, end=None, limit=None):
         normalized = normalize_symbol(symbol)

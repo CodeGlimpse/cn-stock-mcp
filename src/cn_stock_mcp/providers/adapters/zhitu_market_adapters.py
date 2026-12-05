@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.orderbook import OrderBook, OrderBookLevel
 from cn_stock_mcp.app.models.quote import Quote
 from cn_stock_mcp.infra.time_utils import detect_board, normalize_time_string
@@ -82,55 +84,37 @@ def adapt_zhitu_batch_quote(raw: dict, code: str, exchange: str) -> Quote:
     )
 
 
+def _orderbook_levels(raw: dict, price_key: str, volume_key: str) -> list[OrderBookLevel]:
+    def usable(pairs):
+        result = []
+        for raw_price, raw_volume in pairs:
+            if isinstance(raw_price, bool) or isinstance(raw_volume, bool):
+                continue
+            price, volume = _to_float(raw_price), _to_float(raw_volume)
+            if price is not None and volume is not None and isfinite(price) and isfinite(volume) and price > 0 and volume > 0:
+                result.append(OrderBookLevel(price=price, volume=volume))
+        return result
+
+    prices, volumes = raw.get(price_key), raw.get(volume_key)
+    if isinstance(prices, list) and isinstance(volumes, list):
+        levels = usable(zip(prices, volumes))
+        if levels:
+            return levels
+    for separator in ("", "_"):
+        levels = usable(
+            (raw.get(f"{price_key}{separator}{rank}"), raw.get(f"{volume_key}{separator}{rank}"))
+            for rank in range(1, 6)
+        )
+        if levels:
+            return levels
+    return []
+
+
 def adapt_zhitu_orderbook(raw: dict, symbol: str) -> OrderBook:
-    bids: list[OrderBookLevel] = []
-    asks: list[OrderBookLevel] = []
-
-    pb = raw.get("pb")
-    vb = raw.get("vb")
-    ps = raw.get("ps")
-    vs = raw.get("vs")
-
-    if isinstance(pb, list) and isinstance(vb, list):
-        for price, volume in zip(pb, vb):
-            bid_price = _to_float(price)
-            bid_volume = _to_float(volume)
-            if bid_price is not None or bid_volume is not None:
-                bids.append(OrderBookLevel(price=bid_price, volume=bid_volume))
-
-    if isinstance(ps, list) and isinstance(vs, list):
-        for price, volume in zip(ps, vs):
-            ask_price = _to_float(price)
-            ask_volume = _to_float(volume)
-            if ask_price is not None or ask_volume is not None:
-                asks.append(OrderBookLevel(price=ask_price, volume=ask_volume))
-
-    if not bids and not asks:
-        for i in range(5):
-            bid_price = _to_float(raw.get(f"pb{i+1}"))
-            bid_volume = _to_float(raw.get(f"vb{i+1}"))
-            ask_price = _to_float(raw.get(f"ps{i+1}"))
-            ask_volume = _to_float(raw.get(f"vs{i+1}"))
-            if bid_price is not None or bid_volume is not None:
-                bids.append(OrderBookLevel(price=bid_price, volume=bid_volume))
-            if ask_price is not None or ask_volume is not None:
-                asks.append(OrderBookLevel(price=ask_price, volume=ask_volume))
-
-    if not bids and not asks:
-        for i in range(5):
-            bid_price = _to_float(raw.get(f"pb_{i+1}"))
-            bid_volume = _to_float(raw.get(f"vb_{i+1}"))
-            ask_price = _to_float(raw.get(f"ps_{i+1}"))
-            ask_volume = _to_float(raw.get(f"vs_{i+1}"))
-            if bid_price is not None or bid_volume is not None:
-                bids.append(OrderBookLevel(price=bid_price, volume=bid_volume))
-            if ask_price is not None or ask_volume is not None:
-                asks.append(OrderBookLevel(price=ask_price, volume=ask_volume))
-
     return OrderBook(
         symbol=symbol,
         timestamp=normalize_time_string(raw.get("t")),
-        bids=bids,
-        asks=asks,
+        bids=_orderbook_levels(raw, "pb", "vb"),
+        asks=_orderbook_levels(raw, "ps", "vs"),
         source="zhitu",
     )
