@@ -774,8 +774,10 @@ class ZhituProvider:
             for batch in batch_groups:
                 batch_attempted = True
                 codes = [code for _, code, _ in batch]
-                code_to_orig = {code: orig for orig, code, _ in batch}
-                exchange_map = {code: ex for _, code, ex in batch}
+                original_by_symbol = {f"{code}.{exchange}": orig for orig, code, exchange in batch}
+                requested_by_code: dict[str, set[str]] = {}
+                for _, code, exchange in batch:
+                    requested_by_code.setdefault(code, set()).add(f"{code}.{exchange}")
                 requested_batch_symbols = [orig for orig, _, _ in batch]
                 for orig_sym in requested_batch_symbols:
                     per_symbol_meta[orig_sym].update({
@@ -791,18 +793,30 @@ class ZhituProvider:
                     if not isinstance(raw_list, list):
                         raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu batch quote returned unexpected payload", retryable=True)
                     returned_in_batch: set[str] = set()
+                    mismatched_codes: set[str] = set()
                     for raw in raw_list:
-                        if not isinstance(raw, dict):
+                        if not isinstance(raw, dict) or not isinstance(identifier := raw.get("dm"), str):
                             continue
-                        dm = raw.get("dm", "")
-                        code = dm[2:] if dm.startswith(("sh", "sz")) else dm
-                        if not code:
-                            continue
-                        exchange = exchange_map.get(code, "SH" if dm.startswith("sh") else "SZ")
+                        dm = identifier.strip()
+                        qualified = normalize_qualified_search_symbol(dm)
+                        if qualified is not None:
+                            code, exchange = qualified.split(".", 1)
+                            if qualified not in original_by_symbol:
+                                if code in requested_by_code:
+                                    mismatched_codes.add(code)
+                                continue
+                        else:
+                            candidates = requested_by_code.get(dm)
+                            if not candidates or len(candidates) != 1:
+                                continue
+                            # A bare code can only inherit an exchange when
+                            # this batch has one requested identity for it.
+                            qualified = next(iter(candidates))
+                            code, exchange = qualified.split(".", 1)
                         quote = adapt_zhitu_batch_quote(raw, code, exchange)
                         if not self._has_quote_values(quote):
                             continue
-                        orig_sym = code_to_orig.get(code, quote.symbol)
+                        orig_sym = original_by_symbol[qualified]
                         returned_in_batch.add(orig_sym)
                         results[orig_sym] = quote
                         self._cache_instrument_name("stock", quote.symbol, quote.name)
@@ -811,13 +825,15 @@ class ZhituProvider:
                         batch_failed = True
                         batch_fallback_used = True
                         for orig_sym in missing_after_batch:
+                            code = normalize_symbol(orig_sym).split(".", 1)[0]
                             per_symbol_meta[orig_sym].update({
                                 "batch_failed": True,
                                 "batch_fallback_used": True,
                                 "batch_fallback_mode": "single_quote",
                                 "batch_error": {
                                     "error_code": "PARTIAL_RESULT",
-                                    "message": "symbol missing from batch response",
+                                    "message": "batch source identity did not match the requested security"
+                                    if code in mismatched_codes else "symbol missing from batch response",
                                     "retryable": True,
                                 },
                             })

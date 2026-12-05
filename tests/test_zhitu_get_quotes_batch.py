@@ -101,3 +101,31 @@ def test_zhitu_get_quotes_falls_back_to_single_for_bj():
     assert quotes[1].symbol == "899050.BJ"
     assert "/hs/public/ssjymore" in provider.paths
     assert "/bj/stock/real/ssjy/899050" in provider.paths
+
+
+def test_zhitu_batch_never_relabels_explicit_wrong_exchange_or_off_request_rows():
+    from cn_stock_mcp.app.models.quote import Quote
+
+    class ConflictingBatch(_MockZhitu):
+        def _get_json(self, path, params=None):
+            self.paths.append(path)
+            assert path == "/hs/public/ssjymore"
+            return [
+                {"dm": "sz600519", "mc": "wrong", "p": 999},
+                {"dm": "000001.SZ", "mc": "exact suffix", "p": 22},
+                {"dm": "000858", "mc": "unambiguous bare code", "p": 33},
+                {"dm": "sh600008", "mc": "unsolicited", "p": 88},
+            ]
+
+        def get_quote(self, symbol, sec_type):
+            self.paths.append(symbol)
+            return Quote(symbol=symbol, sec_type=sec_type, price=11, source="zhitu")
+
+    provider = ConflictingBatch()
+    rows, meta = provider.get_quotes_with_meta(["600519.SH", "000001.SZ", "000858.SZ"], "stock")
+    assert [(row.symbol, row.price) for row in rows] == [("600519.SH", 11), ("000001.SZ", 22), ("000858.SZ", 33)]
+    assert provider.paths == ["/hs/public/ssjymore", "600519.SH"]
+    assert meta["per_symbol"]["600519.SH"]["batch_fallback_used"]
+    assert "identity" in meta["per_symbol"]["600519.SH"]["batch_error"]["message"]
+    assert not meta["per_symbol"]["000001.SZ"]["batch_fallback_used"]
+    assert "unsolicited" not in str(provider._instrument_name_cache)

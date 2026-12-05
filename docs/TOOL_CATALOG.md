@@ -5100,6 +5100,9 @@ Get real-time quotes for one or more instruments.
 
 Provider route: `zhitu`; fallback: `akshare`
 
+智兔批量行情带有明确交易所标识时，须与请求证券匹配；不会把不同交易所的返回记录改贴为请求证券。
+不匹配的记录不用于行情或名称；该证券仍按原有单股查询及回退规则处理。
+
 最小示例：
 
 ```json
