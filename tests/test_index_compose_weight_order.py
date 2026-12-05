@@ -17,10 +17,10 @@ class Fixture:
 
     def to_dict(self, orient):
         return [
-            {"成分券代码": "600001", "成分券名称": "Small", "权重": 1.0},
-            {"成分券代码": "600002", "成分券名称": "Largest", "权重": 3.0},
-            {"成分券代码": "600003", "成分券名称": "Unknown"},
-            {"成分券代码": "600004", "成分券名称": "Nonfinite", "权重": float("nan")},
+            {"指数代码": "000300", "成分券代码": "600001", "成分券名称": "Small", "权重": 1.0},
+            {"指数代码": "000300", "成分券代码": "600002", "成分券名称": "Largest", "权重": 3.0},
+            {"指数代码": "000300", "成分券代码": "600003", "成分券名称": "Unknown"},
+            {"指数代码": "000300", "成分券代码": "600004", "成分券名称": "Nonfinite", "权重": float("nan")},
         ]
 
 
@@ -40,3 +40,76 @@ def test_index_compose_orders_by_known_weight_before_display_projection(
     assert [row["symbol"] for row in result["items"]] == [expected_symbol]
     assert result["items"][0]["weight"] == weight
     assert result["summary"]["total_weight"] == weight
+
+
+@pytest.mark.parametrize("primary", [
+    [],
+    [{"指数代码": "000905", "成分券代码": "600999", "权重": 97.0}],
+    [{"指数代码": "000300", "成分券代码": "000nan", "权重": 97.0}],
+])
+def test_index_compose_uses_constituent_fallback_after_unusable_weight_rows(monkeypatch, primary):
+    from types import SimpleNamespace
+
+    calls = []
+    class WorkbookFixture(Fixture):
+        def index_stock_cons_weight_csindex(self, symbol):
+            calls.append(("weights", symbol))
+            return SimpleNamespace(to_dict=lambda **_kwargs: primary)
+
+        def index_stock_cons_csindex(self, symbol):
+            calls.append(("members", symbol))
+            return SimpleNamespace(to_dict=lambda **_kwargs: [
+                {"指数代码": "0300.0", "成分券代码": "0001.0"},
+                {"指数代码": "000905", "成分券代码": "600999"},
+            ])
+
+    use_case = IndexComposeUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: WorkbookFixture())
+    result = use_case.execute(IndexComposeRequest(index_code="000300.SH"))
+    assert [row["symbol"] for row in result["items"]] == ["000001.SZ"]
+    assert result["items"][0]["index_code"] == "000300" and result["items"][0]["weight"] is None
+    assert result["used_fallback_endpoint"] is True
+    weight_evidence, member_evidence = result["endpoint_evidence"]
+    assert weight_evidence["status"] == ("no_matching_rows" if primary else "empty_rows")
+    assert member_evidence["matched_rows"] == 1 and member_evidence["discarded_rows"] == 1
+    assert calls == [("weights", "000300"), ("members", "000300")]
+
+
+def test_index_compose_rejects_all_unbound_rows_without_claiming_zero_members(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Unbound(Fixture):
+        def index_stock_cons_csindex(self, symbol):
+            return SimpleNamespace(to_dict=lambda **_kwargs: [{"成分券代码": "600001"}])
+
+        index_stock_cons_weight_csindex = index_stock_cons_csindex
+
+    use_case = IndexComposeUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: Unbound())
+    with pytest.raises(ProviderError) as error:
+        use_case.execute(IndexComposeRequest(index_code="000300"))
+    assert error.value.code == "PROVIDER_UNAVAILABLE" and error.value.retryable
+
+
+def test_index_compose_preserves_valid_weight_rows_in_mixed_workbook(monkeypatch):
+    from types import SimpleNamespace
+
+    class Mixed(Fixture):
+        def index_stock_cons_weight_csindex(self, symbol):
+            assert symbol == "H30033"
+            return SimpleNamespace(to_dict=lambda **_kwargs: [
+                {"指数代码": "H30033", "成分券代码": "000002", "权重": 0.0},
+                {"指数代码": "000905", "成分券代码": "600999", "权重": 97.0},
+                {"指数代码": "H30033", "成分券代码": "000nan", "权重": 1000.0},
+            ])
+
+        def index_stock_cons_csindex(self, symbol):
+            pytest.fail("usable weighted workbook should not trigger fallback")
+
+    use_case = IndexComposeUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: Mixed())
+    result = use_case.execute(IndexComposeRequest(index_code="H30033", top_n=1))
+    assert [row["symbol"] for row in result["items"]] == ["000002.SZ"]
+    assert result["items"][0]["weight"] == 0.0 and not result["used_fallback_endpoint"]
+    assert result["endpoint_evidence"][0]["discarded_rows"] == 2

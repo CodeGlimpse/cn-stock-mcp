@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from math import isfinite
+import re
 
 from cn_stock_mcp.app.models.index_compose import IndexComposeSummary, IndexConstituentItem
 
 
 def _normalize_symbol(code: str) -> str:
     code = str(code or "").strip()
-    if len(code) == 6:
+    if len(code) == 6 and code.isascii() and code.isdigit():
         if code.startswith("6"):
             return f"{code}.SH"
         return f"{code}.SZ"
@@ -22,6 +23,36 @@ def _to_float(v):
         return value if isfinite(value) else None
     except Exception:
         return None
+
+
+def normalize_csindex_code(value: object) -> str | None:
+    """Unpad Excel integer-like values while preserving genuine CSI alphanumeric index IDs."""
+    if value is None:
+        return None
+    raw = str(value).strip().upper()
+    numeric = re.fullmatch(r"([0-9]{1,6})(?:\.0+)?", raw)
+    if numeric:
+        code = numeric.group(1).zfill(6)
+        return code if code != "000000" else None
+    if re.fullmatch(r"[A-Z][A-Z0-9]{5}", raw) and any(ch.isdigit() for ch in raw):
+        return raw
+    return None
+
+
+def matching_csindex_rows(rows: list[dict], index_code: str) -> list[dict]:
+    """A workbook URL selects a request; only row identity establishes its data."""
+    expected = normalize_csindex_code(index_code)
+    if expected is None:
+        return []
+    matched: list[dict] = []
+    for row in rows:
+        if normalize_csindex_code(row.get("指数代码")) != expected:
+            continue
+        member = normalize_csindex_code(row.get("成分券代码"))
+        if member is None:
+            continue
+        matched.append({**row, "成分券代码": member, "指数代码": expected})
+    return matched
 
 
 def adapt_index_compose_rows(rows: list[dict], include_weight: bool = True) -> list[IndexConstituentItem]:

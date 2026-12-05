@@ -1683,7 +1683,7 @@ Input schema：
 
 ### `index_compose`
 
-Get index constituents and weights for index benchmarking/enhanced strategy construction.
+Get index constituents and weights for index benchmarking/enhanced strategy construction. CSI rows must identify the requested index. If the weight workbook is unavailable or has no matching members, the same CSI index may fall back to the constituents-only workbook without weights. `endpoint_evidence` reports which workbooks were used and which rows were discarded; it does not establish whole-index or historical completeness.
 
 Provider route: `akshare`; fallback: `none`
 
