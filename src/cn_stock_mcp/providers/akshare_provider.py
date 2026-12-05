@@ -29,7 +29,13 @@ from cn_stock_mcp.providers.adapters.akshare_adapters import (
     adapt_akshare_index_list_row,
     adapt_akshare_stock_list_row,
 )
-from cn_stock_mcp.providers.adapters.akshare_market_adapters import adapt_akshare_bar_row, adapt_akshare_market_pool_row, adapt_akshare_quote_row, adapt_akshare_tx_bar_row
+from cn_stock_mcp.providers.adapters.akshare_market_adapters import (
+    adapt_akshare_bar_row,
+    adapt_akshare_market_pool_row,
+    adapt_akshare_quote_row,
+    adapt_akshare_tx_bar_row,
+    akshare_history_trade_total,
+)
 from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import (
     adapt_akshare_individual_fund_flow,
     adapt_akshare_market_fund_flow,
@@ -586,17 +592,11 @@ class AKShareProvider:
                 if not row:
                     continue
                 if bar.volume is None:
-                    try:
-                        v = row.get("volume") or row.get("成交量")
-                        bar.volume = float(v) if v is not None else None
-                    except Exception:
-                        pass
-                try:
-                    amt = row.get("amount") or row.get("成交额")
-                    if amt is not None:
-                        bar.turnover = float(amt)
-                except Exception:
-                    pass
+                    bar.volume = akshare_history_trade_total(row, "volume", "成交量")
+                # Preserve existing Sina amount enrichment only for measured values.
+                amount = akshare_history_trade_total(row, "amount", "成交额")
+                if amount is not None:
+                    bar.turnover = amount
         except Exception:
             pass
 

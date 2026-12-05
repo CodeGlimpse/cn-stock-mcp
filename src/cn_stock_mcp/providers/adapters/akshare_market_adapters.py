@@ -81,6 +81,21 @@ def adapt_akshare_bar_row(row: dict) -> Bar:
     )
 
 
+def akshare_history_trade_total(row: dict, *keys: str) -> float | None:
+    """Return the first measured nonnegative total, including zero."""
+    for key in keys:
+        value = row.get(key)
+        if isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isfinite(number) and number >= 0:
+            return number
+    return None
+
+
 def adapt_akshare_tx_bar_row(row: dict) -> Bar:
     return Bar(
         time=normalize_time_string(row.get("date") or row.get("日期") or row.get("time") or row.get("时间")) or "",
@@ -88,8 +103,8 @@ def adapt_akshare_tx_bar_row(row: dict) -> Bar:
         high=_to_float(row.get("high") or row.get("最高")),
         low=_to_float(row.get("low") or row.get("最低")),
         close=_to_float(row.get("close") or row.get("收盘")),
-        volume=_to_float(row.get("volume") or row.get("成交量")),
-        turnover=_to_float(row.get("amount") or row.get("成交额")),
+        volume=akshare_history_trade_total(row, "volume", "成交量"),
+        turnover=akshare_history_trade_total(row, "amount", "成交额"),
         prev_close=_to_float(row.get("prev_close") or row.get("前收")),
     )
 
