@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from itertools import groupby
+from math import isfinite
+from operator import itemgetter
 from statistics import median
 
 from cn_stock_mcp.app.models.industry_valuation_rank import (
@@ -12,9 +15,24 @@ def _safe_mean(vals: list[float]) -> float | None:
     return (sum(vals) / len(vals)) if vals else None
 
 
+def _finite_observations(quotes: list, field: str) -> list[float]:
+    values = []
+    for quote in quotes:
+        raw = getattr(quote, field, None)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            number = float(raw)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if isfinite(number):
+            values.append(number)
+    return values
+
+
 def build_sector_item(sector_name: str, symbols: list[str], quotes: list) -> IndustryValuationItem:
-    pe_vals = [float(q.pe) for q in quotes if q.pe is not None]
-    pb_vals = [float(q.pb) for q in quotes if q.pb is not None]
+    pe_vals = _finite_observations(quotes, "pe")
+    pb_vals = _finite_observations(quotes, "pb")
     pe_positive_vals = [v for v in pe_vals if v > 0]
     pb_below_one_vals = [v for v in pb_vals if v < 1]
 
@@ -34,20 +52,36 @@ def build_sector_item(sector_name: str, symbols: list[str], quotes: list) -> Ind
     return item
 
 
+def _rank_metric(items: list[IndustryValuationItem], field: str, rank_field: str) -> dict[int, float]:
+    """Competition ranks and shared midpoint percentiles, independent of tie order."""
+    observed = []
+    for i, item in enumerate(items):
+        setattr(item, rank_field, None)
+        value = getattr(item, field)
+        if value is not None and isfinite(value):
+            observed.append((value, i))
+    observed.sort()
+    count = len(observed)
+    offset = 0
+    percentiles = {}
+    for _, ties in groupby(observed, key=itemgetter(0)):
+        group = list(ties)
+        rank = offset + 1
+        midpoint = offset + (len(group) - 1) / 2
+        for _, i in group:
+            setattr(items[i], rank_field, rank)
+            if count > 1:
+                percentiles[i] = midpoint / (count - 1)
+        offset += len(group)
+    return percentiles
+
+
 def rank_items(items: list[IndustryValuationItem], sort_by: str = "pe_median", descending: bool = False) -> list[IndustryValuationItem]:
-    pe_sorted = sorted([x for x in items if x.pe_median is not None], key=lambda x: x.pe_median)
-    for i, x in enumerate(pe_sorted, 1):
-        x.pe_rank = i
-
-    pb_sorted = sorted([x for x in items if x.pb_median is not None], key=lambda x: x.pb_median)
-    for i, x in enumerate(pb_sorted, 1):
-        x.pb_rank = i
-
-    pe_count = len(pe_sorted)
-    pb_count = len(pb_sorted)
-    for x in items:
-        pe_pct = ((x.pe_rank - 1) / (pe_count - 1)) if (x.pe_rank and pe_count > 1) else None
-        pb_pct = ((x.pb_rank - 1) / (pb_count - 1)) if (x.pb_rank and pb_count > 1) else None
+    pe_percentiles = _rank_metric(items, "pe_median", "pe_rank")
+    pb_percentiles = _rank_metric(items, "pb_median", "pb_rank")
+    for i, x in enumerate(items):
+        pe_pct = pe_percentiles.get(i)
+        pb_pct = pb_percentiles.get(i)
         vals = [v for v in [pe_pct, pb_pct] if v is not None]
         pct = sum(vals) / len(vals) if vals else None
         x.valuation_percentile = pct

@@ -1948,6 +1948,8 @@ Input schema：
 
 ### `industry_valuation_rank`
 
+Valuation labels compare only the returned metric observations within the requested industry sample. Equal median P/E or P/B values share a rank and midpoint percentile; absent or non-finite observations do not change the metric distributions. This is not a whole-market valuation or a recommendation.
+
 Rank primary sectors by valuation percentile using member stock PE/PB aggregation.
 
 Provider mode: `composite`; providers: `zhitu, akshare`

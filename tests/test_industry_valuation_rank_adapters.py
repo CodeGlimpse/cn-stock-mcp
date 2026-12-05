@@ -101,3 +101,36 @@ def test_industry_valuation_rank_uses_request_sector_type():
 
     assert captured_sector_type[0] == "concept"
     assert result["sector_type"] == "concept"
+
+
+@pytest.mark.parametrize("ordered_names", [("A", "B"), ("B", "A")])
+def test_equal_sector_valuations_do_not_become_high_or_low_by_input_order(ordered_names):
+    items = [IndustryValuationItem(sector_name=name, pe_median=8.0, pb_median=0.0) for name in ordered_names]
+    ranked = rank_items(items, sort_by="valuation_percentile")
+    assert {(item.pe_rank, item.pb_rank, item.valuation_percentile, item.valuation_label) for item in ranked} == {
+        (1, 1, 0.5, "neutral"),
+    }
+
+
+def test_percentile_uses_same_metric_midpoint_for_ties_only():
+    items = [
+        IndustryValuationItem(sector_name="A", pe_median=8, pb_median=1),
+        IndustryValuationItem(sector_name="B", pe_median=8, pb_median=None),
+        IndustryValuationItem(sector_name="C", pe_median=25, pb_median=2),
+    ]
+    ranked = {item.sector_name: item for item in rank_items(items)}
+    assert ranked["A"].pe_rank == ranked["B"].pe_rank == 1
+    assert ranked["C"].pe_rank == 3
+    assert ranked["A"].valuation_percentile == pytest.approx(.125)
+    assert ranked["B"].valuation_percentile == pytest.approx(.25)
+    assert ranked["C"].valuation_percentile == 1
+
+
+def test_nonfinite_observations_do_not_change_industry_valuation_metrics():
+    item = build_sector_item("fixture", ["A", "B", "C", "D"], [
+        _Q(pe=6, pb=0), _Q(pe=0, pb=float("nan")),
+        _Q(pe=float("inf"), pb=1), _Q(pe=float("nan"), pb=float("-inf")),
+    ])
+    assert item.pe_median == item.pe_mean == 6
+    assert item.pe_positive_ratio == .5
+    assert item.pb_median == item.pb_mean == .5 and item.pb_below_one_ratio == .5
