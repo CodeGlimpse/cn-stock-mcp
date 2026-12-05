@@ -47,7 +47,7 @@ class ZhituProvider:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.base_url = self.settings.zhitu_base_url.rstrip("/")
-        self.tokens = self.settings.resolve_zhitu_tokens()
+        self.tokens = self.settings.resolve_zhitu_tokens() if self.settings.zhitu_enabled else []
         self.token = self.tokens[0] if self.tokens else ""
         self.client = build_http_client(
             self.settings.zhitu_timeout_seconds,

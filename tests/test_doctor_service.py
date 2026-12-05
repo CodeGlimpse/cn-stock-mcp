@@ -150,3 +150,34 @@ def test_collect_doctor_report_warns_on_legacy_environment_token():
     assert any(check.name == "zhitu_token_source" and check.status == "WARN" for check in report.checks)
     text = render_doctor_report(report)
     assert "legacy environment token fallback" in text
+
+
+def test_doctor_akshare_only_never_reads_disabled_zhitu_credentials():
+    settings = _Settings()
+    settings.zhitu_enabled = False
+    settings.akshare_enabled = True
+
+    def unexpected():
+        raise AssertionError("disabled provider credentials should not be loaded")
+    settings.resolve_zhitu_tokens = unexpected
+    settings.zhitu_token_config_status = unexpected
+
+    report = collect_doctor_report(settings, app=_AppRetail(), include_network=True, network_app=_AppOK())
+    checks = {check.name: check for check in report.checks}
+    assert checks["zhitu_token"].status == "SKIP"
+    assert checks["provider_health"].status == "OK"
+    assert report.exit_code == 0
+
+
+def test_doctor_both_disabled_reports_configuration_failure_without_network():
+    settings = _Settings()
+    settings.zhitu_enabled = settings.akshare_enabled = False
+
+    class NoNetwork(_AppOK):
+        def call_tool(self, name, payload):
+            raise AssertionError("must not probe with both providers disabled")
+
+    report = collect_doctor_report(settings, app=NoNetwork(), include_network=True)
+    assert report.exit_code == 1
+    assert "no enabled market data providers" in render_doctor_report(report)
+    assert "--init-config" not in render_doctor_report(report)

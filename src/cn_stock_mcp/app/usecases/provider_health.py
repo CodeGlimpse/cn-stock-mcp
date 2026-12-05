@@ -12,6 +12,7 @@ class ProviderHealthUseCase:
 
     def execute(self, request=None):
         checks = []
+        secrets = self.settings.resolve_zhitu_tokens() if self.settings.zhitu_enabled else []
         if self.settings.zhitu_enabled:
             zhitu_token = self.settings.resolve_zhitu_token()
             checks.append({
@@ -34,7 +35,7 @@ class ProviderHealthUseCase:
                 checks.append({
                     "name": "zhitu_quote_index",
                     "status": "error",
-                    "detail": redact_sensitive_text(exc, self.settings.resolve_zhitu_tokens()),
+                    "detail": redact_sensitive_text(exc, secrets),
                 })
 
             try:
@@ -44,7 +45,7 @@ class ProviderHealthUseCase:
                 checks.append({
                     "name": "zhitu_history_index",
                     "status": "error",
-                    "detail": redact_sensitive_text(exc, self.settings.resolve_zhitu_tokens()),
+                    "detail": redact_sensitive_text(exc, secrets),
                 })
 
             try:
@@ -58,7 +59,7 @@ class ProviderHealthUseCase:
                 checks.append({
                     "name": "zhitu_orderbook_star",
                     "status": "error",
-                    "detail": redact_sensitive_text(exc, self.settings.resolve_zhitu_tokens()),
+                    "detail": redact_sensitive_text(exc, secrets),
                 })
 
         else:
@@ -78,7 +79,7 @@ class ProviderHealthUseCase:
                 checks.append({
                     "name": "akshare_search_stock",
                     "status": "error",
-                    "detail": redact_sensitive_text(exc, self.settings.resolve_zhitu_tokens()),
+                    "detail": redact_sensitive_text(exc, secrets),
                 })
 
             try:
@@ -88,7 +89,7 @@ class ProviderHealthUseCase:
                 checks.append({
                     "name": "akshare_history_stock",
                     "status": "error",
-                    "detail": redact_sensitive_text(exc, self.settings.resolve_zhitu_tokens()),
+                    "detail": redact_sensitive_text(exc, secrets),
                 })
 
         else:

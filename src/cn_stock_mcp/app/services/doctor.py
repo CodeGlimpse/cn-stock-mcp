@@ -77,50 +77,59 @@ def collect_doctor_report(
         )
     )
 
-    token_count = len(settings.resolve_zhitu_tokens())
-    token_status_fn = getattr(settings, "zhitu_token_config_status", None)
-    if callable(token_status_fn):
-        token_status = token_status_fn()
-        if token_status.get("status") not in {"missing", "ok"}:
-            checks.append(
-                DoctorCheck(
-                    "WARN",
-                    "zhitu_token_config",
-                    f"{token_status.get('path')}: {token_status.get('message')}",
+    zhitu_enabled = getattr(settings, "zhitu_enabled", True)
+    akshare_enabled = getattr(settings, "akshare_enabled", True)
+    token_count = 0
+    if zhitu_enabled:
+        token_count = len(settings.resolve_zhitu_tokens())
+        token_status_fn = getattr(settings, "zhitu_token_config_status", None)
+        if callable(token_status_fn):
+            token_status = token_status_fn()
+            if token_status.get("status") not in {"missing", "ok"}:
+                checks.append(
+                    DoctorCheck(
+                        "WARN",
+                        "zhitu_token_config",
+                        f"{token_status.get('path')}: {token_status.get('message')}",
+                    )
                 )
-            )
-    token_source_fn = getattr(settings, "zhitu_token_source_status", None)
-    if callable(token_source_fn):
-        token_source = token_source_fn()
-        if token_source.get("environment_conflict"):
-            checks.append(
-                DoctorCheck(
-                    "WARN",
-                    "zhitu_token_source",
-                    "config file token takes precedence over a different legacy environment token; remove the stale environment value",
+        token_source_fn = getattr(settings, "zhitu_token_source_status", None)
+        if callable(token_source_fn):
+            token_source = token_source_fn()
+            if token_source.get("environment_conflict"):
+                checks.append(
+                    DoctorCheck(
+                        "WARN",
+                        "zhitu_token_source",
+                        "config file token takes precedence over a different legacy environment token; remove the stale environment value",
+                    )
                 )
-            )
-        elif token_source.get("source") == "environment_compatibility_fallback":
-            checks.append(
-                DoctorCheck(
-                    "WARN",
-                    "zhitu_token_source",
-                    "using the legacy environment token fallback; place the token in the user config file instead",
+            elif token_source.get("source") == "environment_compatibility_fallback":
+                checks.append(
+                    DoctorCheck(
+                        "WARN",
+                        "zhitu_token_source",
+                        "using the legacy environment token fallback; place the token in the user config file instead",
+                    )
                 )
+        checks.append(
+            DoctorCheck(
+                "OK" if token_count > 0 else "WARN",
+                "zhitu_token",
+                f"resolved tokens: {token_count}" if token_count > 0 else "no Zhitu token resolved from the user config or environment",
             )
-    checks.append(
-        DoctorCheck(
-            "OK" if token_count > 0 else "WARN",
-            "zhitu_token",
-            f"resolved tokens: {token_count}" if token_count > 0 else "no Zhitu token resolved from the user config or environment",
         )
-    )
+
+    else:
+        checks.append(DoctorCheck("SKIP", "zhitu_token", "Zhitu disabled by configuration"))
 
     tools = app.list_tools()
     checks.append(DoctorCheck("OK" if len(tools) > 0 else "FAIL", "tool_registry", f"registered tools: {len(tools)}"))
 
     if include_network:
-        if token_count == 0:
+        if not zhitu_enabled and not akshare_enabled:
+            checks.append(DoctorCheck("FAIL", "provider_health", "no enabled market data providers configured for network checks"))
+        elif zhitu_enabled and token_count == 0:
             checks.append(DoctorCheck("FAIL", "provider_health", "network check requested but no ZHITU token found"))
         else:
             health_app = network_app or app
@@ -136,7 +145,7 @@ def collect_doctor_report(
                     failed = [
                         str(item.get("name"))
                         for item in (data.get("checks") or [])
-                        if isinstance(item, dict) and item.get("status") not in {"ok", "resolved"}
+                        if isinstance(item, dict) and item.get("status") not in {"ok", "resolved", "skipped"}
                     ]
                     detail = "provider_health degraded"
                     if failed:
@@ -170,8 +179,11 @@ def render_doctor_report(report: DoctorReport) -> str:
     if report.has_fail:
         lines.append("Next steps:")
         lines.append("- If command is missing, reinstall the required fixed version (or use: python -m pip install -e . for local dev)")
-        lines.append("- If token is missing, run --init-config and add it manually to the reported user config file")
-        lines.append("- If provider_health failed, check network access and upstream token validity")
+        zhitu_active = any(check.name == "zhitu_token" and check.status != "SKIP" for check in report.checks)
+        if zhitu_active:
+            lines.append("- If token is missing, run --init-config and add it manually to the reported user config file")
+        lines.append("- If provider_health failed, check provider configuration and network access" +
+                     ("; for Zhitu, also verify the upstream token" if zhitu_active else ""))
     elif report.has_warn:
         lines.append("This usually means local installation is usable, but some optional checks were skipped or incomplete.")
 
