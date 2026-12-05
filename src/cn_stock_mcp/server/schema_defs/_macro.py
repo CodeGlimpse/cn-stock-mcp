@@ -17,7 +17,7 @@ class MacroIndicatorRequest(BaseModel):
     history_n: int = Field(default=12, ge=1, le=500)
     start_date: str | None = None
     end_date: str | None = None
-    provider: Literal["akshare"] | None = "akshare"
+    provider: Literal["akshare", "nbs"] | None = None
 
     @model_validator(mode="after")
     def validate_request(self):

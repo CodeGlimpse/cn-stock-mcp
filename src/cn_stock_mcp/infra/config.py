@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     akshare_enabled: bool = True
     akshare_timeout_seconds: int = 20
+    nbs_cpi_enabled: bool = True
 
     zhitu_enabled: bool = True
     zhitu_base_url: str = "https://api.zhituapi.com"

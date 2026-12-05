@@ -26,7 +26,7 @@ def usecase():
 def test_retired_single_does_not_fetch_stale_history(usecase):
     uc, calls = usecase
     with pytest.raises(ProviderError) as exc:
-        uc.execute(MacroIndicatorRequest(indicator="cpi", region="cn", include=["history", "latest"]))
+        uc.execute(MacroIndicatorRequest(indicator="cpi", region="cn", provider="akshare", include=["history", "latest"]))
     assert exc.value.code == "PROVIDER_DISCONTINUED"
     assert not exc.value.retryable
     assert calls == []

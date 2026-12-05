@@ -2472,7 +2472,9 @@ Input schema：
 
 Get macro economic indicators (CPI/PPI/PMI/GDP/LPR/M2/etc.) for CN/USA/Euro/Global regions. Supports latest value, history, calendar, and overview modes.
 
-Provider route: `akshare`; fallback: `none`
+Provider route: `akshare` or `nbs` for official China headline CPI; no fallback between them.
+
+**中国 CPI：** 省略 `provider` 或使用 `nbs`，`cn:cpi`（同比）和 `cn:cpi_m`（环比）读取[国家统计局数据发布归档](https://www.stats.gov.cn/sj/zxfb/)中近期已公布的全国居民消费价格。日期筛选以北京时间实际发布日期为准，观测包含统计月份 `period`、发布时间 `published_at` 和 `source_url`。归档扫描限前三页及最多三期，`coverage` 描述已核实范围；不保证完整历史。该数据源不提供预测、预期差或未来日程。中国概览默认逐项标记 CPI 的国家统计局来源；明确指定 `akshare` 不会自动换源。默认配置下才会自动选择固定的国家统计局 HTTPS 归档；`AKSHARE_ENABLED=false` 阻止自动使用该路径，仍可显式选择 `nbs`。设置 `NBS_CPI_ENABLED=false` 可完全禁用国家统计局 CPI 请求。
 
 **数据可用性：** AKShare [1.20.42 变更记录](https://github.com/akfamily/akshare/blob/main/docs/changelog.md#12042-fix-remove-84-discontinued-jin10-macro-interfaces-and-rename-66-macro-interfaces)确认下列指标使用的旧金十数据源已停更：
 
@@ -2480,7 +2482,7 @@ Provider route: `akshare`; fallback: `none`
 - 美国：`core_cpi`、`non_farm`、`pmi`、`jobless`、`rate`、`gdp`、`retail`；美国总体 `cpi` 不受此项变更影响。
 - 欧元区：`cpi`、`pmi`、`rate`。
 
-直接查询上述指标会返回不可重试的 `PROVIDER_DISCONTINUED`，即使较旧 AKShare 仍能调用旧接口也不返回停更记录。概览仍返回可用指标，在 `unavailable` 中按指标标记已停更的数据源；`overview._errors` 仍提供文本说明。其余指标不因这项停更而禁用，但仍取决于实际数据源和 AKShare 版本。
+使用 `akshare` 直接查询上述指标会返回不可重试的 `PROVIDER_DISCONTINUED`，即使较旧 AKShare 仍能调用旧接口也不返回停更记录。概览仍返回可用指标，在 `unavailable` 中按指标标记已停更的数据源；`overview._errors` 仍提供文本说明。除上述国家统计局 CPI 路径外，不使用未经验证的替代源。其余指标不因这项停更而禁用，但仍取决于实际数据源和 AKShare 版本。
 
 最小示例：
 

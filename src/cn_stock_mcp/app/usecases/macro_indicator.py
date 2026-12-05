@@ -9,7 +9,9 @@ from cn_stock_mcp.app.models.macro import (
     MacroIndicatorResult,
     MacroOverviewItem,
 )
+from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.errors import ProviderError
+from cn_stock_mcp.providers.nbs_cpi import fetch_cpi_releases
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.adapters.akshare_macro_adapters import (
     build_calendar_items,
@@ -28,10 +30,19 @@ class MacroIndicatorUseCase:
         region = request.region
         include = request.include
         history_n = request.history_n
+        provider_preference = getattr(request, "provider", None)
+        official_cpi = region == "cn" and indicator in {"cpi", "cpi_m"}
+        settings = get_settings()
+        automatic_nbs = provider_preference is None and settings.akshare_enabled and settings.nbs_cpi_enabled
+        if provider_preference == "nbs" and (not official_cpi or "overview" in include):
+            raise ProviderError("INVALID_ARGUMENT", "Provider nbs supports direct cn:cpi and cn:cpi_m only", retryable=False)
+
+        if provider_preference == "nbs" and not settings.nbs_cpi_enabled:
+            raise ProviderError("PROVIDER_DISABLED", "Provider nbs is disabled by configuration", retryable=False)
 
         # ── Overview mode ──────────────────────────────────
         if "overview" in include:
-            return self._execute_overview(region, history_n)
+            return self._execute_overview(region, history_n, automatic_nbs)
 
         # ── Single indicator ────────────────────────────────
         key = (region, indicator)
@@ -42,6 +53,9 @@ class MacroIndicatorUseCase:
                 f"Unknown indicator '{indicator}' for region '{region}'. "
                 f"Available: {', '.join(available)}"
             )
+
+        if official_cpi and (automatic_nbs or provider_preference == "nbs"):
+            return self._execute_nbs_cpi(request, indicator, entry)
 
         self._ensure_source_available(entry)
         provider = self.router.get_provider("akshare")
@@ -80,7 +94,43 @@ class MacroIndicatorUseCase:
         )
         return result.model_dump()
 
-    def _execute_overview(self, region: str, history_n: int) -> dict:
+    @staticmethod
+    def _nbs_point(release, indicator):
+        return {
+            **MacroDataPoint(
+                date=release.published_at.date().isoformat(),
+                actual=release.yoy if indicator == "cpi" else release.mom,
+            ).model_dump(),
+            "period": release.period,
+            "published_at": release.published_at.isoformat(),
+            "source_url": release.url,
+        }
+
+    def _execute_nbs_cpi(self, request, indicator, entry):
+        releases, coverage = fetch_cpi_releases()
+        points = [self._nbs_point(release, indicator) for release in releases]
+        filtered = [
+            point for point in points
+            if (not request.start_date or point["date"] >= request.start_date)
+            and (not request.end_date or point["date"] <= request.end_date)
+        ]
+        result = MacroIndicatorResult(
+            indicator=indicator, indicator_name=entry.name, region="cn",
+            unit=entry.unit, frequency=entry.freq, source="nbs",
+        ).model_dump()
+        if "latest" in request.include and filtered:
+            result["latest"] = filtered[-1]
+        if "history" in request.include:
+            result["history"] = filtered[-request.history_n:]
+            result["history_count"] = len(result["history"])
+        result["coverage"] = coverage
+        result["summary"] = (
+            f"{entry.name}：国家统计局有限归档范围内核验 {len(filtered)} 条发布。"
+            if filtered else f"{entry.name}：有限归档范围内未核验到符合日期条件的发布，不代表历史无数据。"
+        )
+        return result
+
+    def _execute_overview(self, region: str, history_n: int, allow_nbs: bool = False) -> dict:
         preset = OVERVIEW_PRESETS.get(region, [])
         if not preset:
             raise ValueError(f"No overview preset for region '{region}'")
@@ -88,6 +138,7 @@ class MacroIndicatorUseCase:
         provider = None
         unavailable = {}
         overview_items: dict[str, MacroOverviewItem] = {}
+        official_evidence = {}
         errors: list[str] = []
 
         for rgn, ind in preset:
@@ -95,6 +146,12 @@ class MacroIndicatorUseCase:
             if not entry:
                 continue
             try:
+                if allow_nbs and (rgn, ind) == ("cn", "cpi"):
+                    releases, coverage = fetch_cpi_releases()
+                    point = self._nbs_point(releases[-1], ind)
+                    overview_items[ind] = build_overview_item(MacroDataPoint(**point), ind, entry, rgn)
+                    official_evidence[ind] = {"source": "nbs", **point, "coverage": coverage}
+                    continue
                 self._ensure_source_available(entry)
                 if provider is None:
                     provider = self.router.get_provider("akshare")
@@ -105,7 +162,7 @@ class MacroIndicatorUseCase:
                     indicator=ind, indicator_name=entry.name, unit=entry.unit, freq=entry.freq,
                 )
             except ProviderError as exc:
-                if exc.code == "PROVIDER_DISCONTINUED":
+                if exc.code == "PROVIDER_DISCONTINUED" or (allow_nbs and (rgn, ind) == ("cn", "cpi")):
                     unavailable[ind] = {
                         "error_code": exc.code,
                         "indicator_name": entry.name,
@@ -128,6 +185,10 @@ class MacroIndicatorUseCase:
         if errors:
             result.overview = {**result.overview, "_errors": errors}
         payload = result.model_dump()
+        for ind, evidence in official_evidence.items():
+            payload["overview"][ind].update(evidence)
+        if official_evidence:
+            payload["source"] = "mixed" if any(ind not in official_evidence for ind in overview_items) else "nbs"
         if unavailable:
             payload["unavailable"] = unavailable
         return payload
