@@ -20,6 +20,7 @@ import re
 import tempfile
 import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 
 TOOLS = (
@@ -108,7 +109,7 @@ def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
         "stock_snapshot": {"symbols": [symbol], "include": ["quote", "history"], "history_limit": 5, "max_total_timeout_seconds": 30},
         "stock_review": {"symbol": symbol, "trade_date": trade_date},
         "watchlist_review": {"symbols": [symbol], "trade_date": trade_date, "top_n": 1, "sort_by": "watchlist_score"},
-        "market_brief": {"brief_type": "close", "include_pools": False, "top_n": 3, "provider": "mixed"},
+        "market_brief": {"brief_type": "close", "trade_date": trade_date, "include_pools": False, "top_n": 3, "provider": "mixed"},
         "hot_theme_tracker": {"sector_type": "primary", "trade_date": trade_date, "top_n": 1, "sector_limit": 2, "member_limit": 2, "member_top_n": 1, "include_pool_snapshot": False},
         "sector_review": {"sector_name": context.get("sector_name"), "sector_type": "primary", "trade_date": trade_date, "top_n": 1, "limit": 2},
     }
@@ -204,6 +205,41 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
     return result
 
 
+def _current_market_date() -> str:
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
+
+def _completed_session(data: dict[str, Any], entry: dict[str, Any]) -> str | None:
+    """Accept completed-date evidence from the point calendar, not the latest listed trading day."""
+    recent = [_date_text(value) for value in data["recent_trading_days"]]
+    session = data["session_context"]
+    current = _date_text(session.get("current_date"))
+    status = session.get("session_status")
+    if (
+        not current or session.get("schema") != "market_session_context_v1"
+        or session.get("timezone") != "Asia/Shanghai" or session.get("query_date") != current
+        or data.get("date") != current or status not in SESSIONS - {"historical"}
+    ):
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    if (
+        not recent or None in recent or recent != sorted(set(recent))
+        or recent[-1] > current or current > _current_market_date()
+    ):
+        entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
+        return None
+    raw_completed = session.get("last_completed_trading_date")
+    if raw_completed is None:
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    completed = _date_text(raw_completed)
+    candidates = [day for day in recent if day < current or status == "post_close"]
+    if not completed or not candidates or completed != candidates[-1]:
+        entry.update(status="FAIL", reason="INCONSISTENT_COMPLETED_SESSION")
+        return None
+    return completed
+
+
 def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
     return {
         "schema": "retail_acceptance_v1", "status": "BLOCKED", "mode": "plan_only",
@@ -234,13 +270,10 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
                 if as_of_date and as_of_date < context["trade_date"]:
                     entry.update(status="PARTIAL", reason="SOURCE_PRECEDES_SELECTED_TRADE_DATE")
             if entry["status"] == "PASS" and tool == "trading_calendar":
-                recent = payload["data"]["recent_trading_days"]
-                dates = [_date_text(value) for value in recent]
-                if not dates or any(value is None for value in dates) or dates != sorted(set(dates)) or dates[-1] > date.today().isoformat():
-                    entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
-                else:
-                    context["trade_date"] = dates[-1]
-                    report["trade_date"] = dates[-1]
+                completed = _completed_session(payload["data"], entry)
+                if completed is not None:
+                    context["trade_date"] = completed
+                    report["trade_date"] = completed
             if entry["status"] == "PASS" and tool == "hot_theme_tracker":
                 names = [item.get("sector_name") for item in payload["data"]["themes"] if isinstance(item, dict)]
                 names = [name for name in names if isinstance(name, str) and re.fullmatch(r"[\w\u3400-\u9fff ()（）-]{1,64}", name)]

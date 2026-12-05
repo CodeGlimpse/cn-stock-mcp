@@ -16,8 +16,12 @@ def envelope(tool="stock_quote"):
     item = {"symbol": "000001.SZ", "price": 10.5, "source": "akshare"}
     data = {
         "source": "akshare", "items": [item], "summary": "Fixture summary",
-        "recent_trading_days": ["2026-09-03", "2026-09-04"],
-        "session_context": {"session_status": "post_close"},
+        "date": "2026-09-04", "recent_trading_days": ["2026-09-03", "2026-09-04"],
+        "session_context": {
+            "schema": "market_session_context_v1", "session_status": "post_close", "timezone": "Asia/Shanghai",
+            "current_date": "2026-09-04", "query_date": "2026-09-04",
+            "last_completed_trading_date": "2026-09-04",
+        },
         "latest_bar": {"close": 10.5}, "overview": {"indices": [item]},
         "index_ranking": [item],
         "themes": [{"sector_name": "银行"}, {"sector_name": "保险"}],
@@ -212,3 +216,73 @@ def test_calendar_with_unverified_coverage_is_partial_despite_recent_records():
     result = assess("trading_calendar", payload, elapsed_ms=1)
     assert result["status"] == "PARTIAL"
     assert result["reason"] == "UNVERIFIED_CALENDAR_COVERAGE"
+
+
+@pytest.mark.parametrize("session_status", ["pre_open", "morning_session", "lunch_break", "afternoon_session"])
+def test_retail_acceptance_uses_completed_session_not_today_while_market_unfinished(session_status):
+    class UnfinishedSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            payload = response.structured_content
+            if tool == "trading_calendar":
+                payload["data"]["session_context"].update(
+                    session_status=session_status, last_completed_trading_date="2026-09-03",
+                )
+            else:
+                payload["meta"]["freshness"]["as_of"] = "2026-09-03"
+            return response
+
+    session = UnfinishedSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == "PASS" and report["trade_date"] == "2026-09-03"
+    calls = dict(session.calls)
+    assert all(calls[name]["trade_date"] == "2026-09-03" for name in (
+        "stock_review", "watchlist_review", "market_brief", "hot_theme_tracker", "sector_review",
+    ))
+
+
+@pytest.mark.parametrize(("completed", "status", "reason"), [
+    (None, "PARTIAL", "UNVERIFIED_COMPLETED_SESSION"),
+    ("2026-09-04", "FAIL", "INCONSISTENT_COMPLETED_SESSION"),
+    ("2026-09-02", "FAIL", "INCONSISTENT_COMPLETED_SESSION"),
+])
+def test_calendar_evidence_cannot_infer_or_accept_contradictory_completed_session(completed, status, reason):
+    class ConflictingSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            response.structured_content["data"]["session_context"].update(
+                session_status="pre_open", last_completed_trading_date=completed,
+            )
+            return response
+
+    session = ConflictingSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == status and report["checks"][0]["reason"] == reason
+    assert "trade_date" not in report and len(session.calls) == 1
+
+
+def test_calendar_acceptance_uses_shanghai_date_and_handles_nontrading_day(monkeypatch):
+    from datetime import datetime, timezone
+
+    class UtcRollover(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 9, 4, 16, 10, tzinfo=timezone.utc).astimezone(tz or timezone.utc)
+
+    monkeypatch.setattr("scripts.verify_retail_acceptance.datetime", UtcRollover)
+
+    class Nontrading(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "trading_calendar":
+                response.structured_content["data"]["date"] = "2026-09-05"
+                response.structured_content["data"]["session_context"].update(
+                    session_status="non_trading_day", current_date="2026-09-05", query_date="2026-09-05",
+                )
+            return response
+
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, Nontrading(), report))
+    assert report["status"] == "PASS" and report["trade_date"] == "2026-09-04"
