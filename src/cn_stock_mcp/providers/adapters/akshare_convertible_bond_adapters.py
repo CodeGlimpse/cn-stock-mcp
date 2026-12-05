@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 
 from cn_stock_mcp.app.models.convertible_bond import (
     CBIndexPoint,
@@ -154,10 +155,16 @@ def build_cb_summary_text(
 
     if spot:
         parts.append(f"可转债{len(spot)}只")
-        low_double = [s for s in spot if s.double_low is not None]
-        if low_double:
-            lowest = low_double[0]  # sorted by double_low ascending
-            parts.append(f"双低最低{lowest.name}({lowest.double_low:.1f})")
+        observed = [item for item in spot if item.double_low is not None and isfinite(item.double_low)]
+        if observed:
+            lowest = min(observed, key=lambda item: item.double_low)
+            tie_count = sum(item.double_low == lowest.double_low for item in observed)
+            if tie_count > 1:
+                parts.append(f"返回样本双低最低{lowest.double_low:.1f}（{tie_count}条记录并列）")
+            else:
+                parts.append(f"返回样本双低最低{lowest.name or lowest.symbol}({lowest.double_low:.1f})")
+        else:
+            parts.append("返回样本双低未知")
         neg_premium = [s for s in spot if s.conv_premium is not None and s.conv_premium < 0]
         if neg_premium:
             parts.append(f"负溢价{len(neg_premium)}只")

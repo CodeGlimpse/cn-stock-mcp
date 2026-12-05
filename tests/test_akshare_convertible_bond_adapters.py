@@ -257,3 +257,18 @@ def test_convertible_bond_index_limits_valid_shanghai_dated_rows_before_summary(
     assert result["index"] == [] and result["index_count"] == 0
     assert result["index_evidence"]["latest_returned_date"] is None
     assert result["index_evidence"]["invalid_date_rows"] == result["index_evidence"]["future_date_rows"] == 1
+
+
+def test_convertible_summary_uses_minimum_in_returned_sample_and_does_not_break_ties():
+    high = CBSpotItem(symbol="110001.SH", name="更高", double_low=160.0)
+    low = CBSpotItem(symbol="110002.SH", name="已观测最小值", double_low=120.0)
+    tied = CBSpotItem(symbol="110003.SH", name="另一条并列", double_low=120.0)
+    unknown = CBSpotItem(symbol="110004.SH", name="未知", double_low=float("nan"))
+    text = build_cb_summary_text([unknown, high, low], [], [])
+    assert "返回样本双低最低已观测最小值(120.0)" in text
+    assert "双低最低更高" not in text
+    for rows in ([high, tied, unknown, low], [low, unknown, tied, high]):
+        text = build_cb_summary_text(rows, [], [])
+        assert "返回样本双低最低120.0（2条记录并列）" in text
+        assert "已观测最小值" not in text and "另一条并列" not in text
+    assert "返回样本双低未知" in build_cb_summary_text([unknown], [], [])

@@ -366,6 +366,9 @@ Get convertible bond (可转债) data: real-time snapshot with double-low/premiu
 
 Provider route: `akshare`; fallback: `none`
 
+现券摘要中的“双低最低”只比较筛选后实际返回的样本（受 `top_n` 限制），与所选的展示排序无关。
+缺失值不参与；并列时报告并列记录数，不指定唯一标的。这不是全市场排名或投资建议。
+
 最小示例：
 
 ```json
