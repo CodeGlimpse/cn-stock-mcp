@@ -185,7 +185,7 @@ class DisclosureCalendarRequest(BaseModel):
     symbol: str | None = None
     sec_type: str = "stock"
     status: Literal["all", "disclosed", "pending", "changed"] = "all"
-    sort_by: Literal["first_schedule", "actual_date"] = "first_schedule"
+    sort_by: Literal["first_schedule", "latest_schedule", "actual_date"] = "first_schedule"
     descending: bool = False
     top_n: int | None = Field(default=None, ge=1, le=1000)
     provider: Literal["akshare"] | None = "akshare"

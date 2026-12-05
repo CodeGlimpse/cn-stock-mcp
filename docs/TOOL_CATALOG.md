@@ -647,6 +647,8 @@ Get disclosure calendar (披露日历): financial report disclosure schedule wit
 
 Provider route: `akshare`; fallback: `none`
 
+`latest_schedule` 是最后一次有有效日期的预约，按第三次、第二次、第一次变更再到首次预约判断，不取最大的日历日期。可用 `sort_by=latest_schedule` 按此预约时间排序。任何有效变更都属于 `changed`；有预约且未观测到实际披露日期的记录属于 `pending`，不代表预约日仍在未来。
+
 最小示例：
 
 ```json

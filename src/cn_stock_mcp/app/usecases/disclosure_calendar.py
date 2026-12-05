@@ -51,9 +51,9 @@ class DisclosureCalendarUseCase:
         if status == "disclosed":
             items = [i for i in items if i.actual_date is not None]
         elif status == "pending":
-            items = [i for i in items if i.first_schedule is not None and i.actual_date is None]
+            items = [i for i in items if i.latest_schedule is not None and i.actual_date is None]
         elif status == "changed":
-            items = [i for i in items if i.change_1 is not None]
+            items = [i for i in items if any((i.change_1, i.change_2, i.change_3))]
 
         # Sort
         items = self._sort_items(items, sort_by, descending)
@@ -73,7 +73,7 @@ class DisclosureCalendarUseCase:
 
     @staticmethod
     def _sort_items(items: list, key: str, descending: bool = True) -> list:
-        if key not in {"first_schedule", "actual_date"}:
+        if key not in {"first_schedule", "latest_schedule", "actual_date"}:
             return items
 
         # Missing dates have no chronological position and must not displace

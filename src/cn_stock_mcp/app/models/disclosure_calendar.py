@@ -12,6 +12,7 @@ class DisclosureItem(BaseModel):
     change_2: str | None
     change_3: str | None
     actual_date: str | None
+    latest_schedule: str | None = None
     source: str = "akshare"
 
 

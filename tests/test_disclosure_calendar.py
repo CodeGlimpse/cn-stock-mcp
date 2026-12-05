@@ -145,3 +145,37 @@ def test_disclosure_top_n_prioritizes_known_dates_in_both_directions(monkeypatch
             sort_by=field, descending=descending))["items"]
         assert len(full) == 4
         assert full[-1][field] is None
+
+
+def test_disclosure_pending_uses_last_reported_revision_not_largest_calendar_day():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = DisclosureCalendarUseCase()
+    uc.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_disclosure_calendar.return_value = [
+        {"股票代码":"000001", "股票简称":"Missing first", "二次变更":"2026-04-19", "三次变更":"2026-04-15"},
+        {"股票代码":"000002", "股票简称":"Unchanged", "首次预约":"2026-04-16"},
+        {"股票代码":"600519", "股票简称":"Already disclosed", "首次预约":"2026-04-17", "实际披露":"2026-04-18"},
+    ]
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        pending = uc.execute(DisclosureCalendarRequest(period="2025年报", status="pending"))
+        changed = uc.execute(DisclosureCalendarRequest(period="2025年报", status="changed"))
+        ranked = uc.execute(DisclosureCalendarRequest(period="2025年报", status="pending", sort_by="latest_schedule", top_n=1))
+    assert {row["symbol"] for row in pending["items"]} == {"000001.SZ", "000002.SZ"}
+    assert [row["symbol"] for row in changed["items"]] == ["000001.SZ"]
+    assert changed["items"][0]["latest_schedule"] == "2026-04-15"
+    assert "变更日期 1" in changed["summary"]
+    assert [row["symbol"] for row in ranked["items"]] == ["000001.SZ"]
+
+
+def test_disclosure_date_malformed_revision_and_actual_are_not_evidence():
+    from cn_stock_mcp.providers.adapters.akshare_disclosure_calendar_adapters import adapt_disclosure_row
+
+    item = adapt_disclosure_row({
+        "股票代码": "000001", "股票简称": "Fixture", "首次预约": "2026-04-09 00:00:00",
+        "初次变更": "2026-04-10", "三次变更": "2026-04-13garbage", "实际披露": "--",
+    })
+    assert item.first_schedule == "2026-04-09"
+    assert item.latest_schedule == "2026-04-10"
+    assert item.change_3 is None and item.actual_date is None
