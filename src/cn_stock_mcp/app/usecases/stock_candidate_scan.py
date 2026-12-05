@@ -60,7 +60,8 @@ class StockCandidateScanUseCase:
         return_mode = getattr(request, "return_mode", "full")
         output_items = sorted_items[: request.top_n] if return_mode == "ranked_only" else sorted_items
 
-        analysis_items = output_items
+        # Display trimming does not change the filtered population being analyzed.
+        analysis_items = sorted_items
         breadth = self._build_breadth(analysis_items)
         stats = self._build_stats(analysis_items)
         sentiment = self._build_sentiment(stats, breadth)

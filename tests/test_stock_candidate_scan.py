@@ -238,17 +238,21 @@ def test_candidate_scan_return_mode_ranked_only():
         "truncated": False,
     }
 
-    result = uc.execute(
-        _req(
-            symbols=["A", "B"],
-            sector_names=None,
-            pool_type=None,
-            trade_date="2026-05-08",
-            top_n=1,
-            limit=20,
-            return_mode="ranked_only",
-        )
+    request = _req(
+        symbols=["A", "B"],
+        sector_names=None,
+        pool_type=None,
+        trade_date="2026-05-08",
+        top_n=1,
+        limit=20,
+        return_mode="ranked_only",
     )
+    result = uc.execute(request)
+    request.return_mode = "full"
+    full = uc.execute(request)
 
     assert len(result["items"]) == 1
+    assert len(full["items"]) > 1
+    for key in ("breadth", "stats", "sentiment", "benchmark_summary", "continuity", "structure", "rankings", "buckets", "summary"):
+        assert result[key] == full[key], key
     assert result["meta"]["filters"]["return_mode"] == "ranked_only"
