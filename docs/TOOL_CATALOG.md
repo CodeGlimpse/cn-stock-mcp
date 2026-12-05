@@ -6019,6 +6019,8 @@ Get technical indicator series such as MACD, MA, BOLL, KDJ.
 
 Provider route: `zhitu`; fallback: `akshare`
 
+提供起止日期时，工具先按上海日期筛选观测，再决定是否需要切换数据源；边界当日包含在内。无法核验日期的记录不进入指定窗口，窗口内结果按时间取最近 `limit` 条。筛选不代表数据源覆盖了整个区间。
+
 最小示例：
 
 ```json

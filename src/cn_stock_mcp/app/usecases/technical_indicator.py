@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from json import dumps
 from math import isfinite
 
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
@@ -24,6 +25,8 @@ class TechnicalIndicatorUseCase:
 
     def execute(self, request):
         resolved = self.resolver.resolve(request.symbol, request.sec_type)
+        start = date.fromisoformat(request.start_date) if request.start_date else None
+        end = date.fromisoformat(request.end_date) if request.end_date else None
         selection = self.router.choose_provider(
             tool_name="technical_indicator",
             symbol=resolved.symbol,
@@ -34,24 +37,28 @@ class TechnicalIndicatorUseCase:
         # the result; date windows or provider switches must not share it.
         cache_key = dumps((
             resolved.symbol, resolved.sec_type, request.interval, request.indicator,
-            request.start_date, request.end_date, request.limit,
+            start.isoformat() if start else None, end.isoformat() if end else None, request.limit,
             selection.primary, selection.fallback,
         ))
         cached = self.indicator_cache.get(cache_key)
         if cached is not None:
             return cached
-        result, fallback_meta = run_with_fallback_meta(
-            self.router,
-            selection,
-            lambda provider: provider.get_indicator(
+        def load(provider):
+            response = provider.get_indicator(
                 symbol=resolved.symbol,
                 sec_type=resolved.sec_type,
                 interval=request.interval,
                 indicator=request.indicator,
-                start=request.start_date,
-                end=request.end_date,
+                start=start.isoformat() if start else None,
+                end=end.isoformat() if end else None,
                 limit=request.limit,
-            ),
+            )
+            return self._bound_response(response, start, end, request.limit) if start or end else response
+
+        result, fallback_meta = run_with_fallback_meta(
+            self.router,
+            selection,
+            load,
             should_fallback_result=lambda value: not self._has_indicator_items(value),
         )
         payload = result.model_dump() if hasattr(result, "model_dump") else result
@@ -72,6 +79,26 @@ class TechnicalIndicatorUseCase:
                 return payload
         self.indicator_cache.set(cache_key, payload)
         return payload
+
+    @staticmethod
+    def _bound_response(value, start: date | None, end: date | None, limit: int):
+        payload = value.model_dump() if hasattr(value, "model_dump") else value
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            return payload
+        retained = []
+        for point in payload["items"]:
+            raw_time = point.get("time") if isinstance(point, dict) else None
+            if not isinstance(raw_time, str):
+                continue
+            try:
+                local = as_shanghai_time(datetime.fromisoformat(raw_time))
+            except (ValueError, OverflowError):
+                continue
+            if (start and local.date() < start) or (end and local.date() > end):
+                continue
+            retained.append((local, point))
+        retained.sort(key=lambda pair: pair[0])
+        return {**payload, "items": [point for _, point in retained[-limit:]]}
 
     @staticmethod
     def _has_indicator_items(value) -> bool:

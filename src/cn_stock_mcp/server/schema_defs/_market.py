@@ -53,6 +53,7 @@ class TechnicalIndicatorRequest(BaseModel):
     @model_validator(mode="after")
     def normalize_request(self):
         from ._helpers import normalize_indicator, normalize_interval
+        validate_date_order(self.start_date, self.end_date)
         self.interval = normalize_interval(self.interval)
         self.indicator = normalize_indicator(self.indicator)
         return self

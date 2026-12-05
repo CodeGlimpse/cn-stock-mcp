@@ -179,3 +179,29 @@ def test_indicator_placeholders_trigger_fallback_and_true_zero_is_usable(monkeyp
     primary.points = [{"time": "2026-05-03", "values": {"macd": 1}}]
     recovered = uc.execute(empty_req)
     assert recovered["meta"]["final_provider"] == "zhitu" and recovered["items"][0]["values"]["macd"] == 1
+
+
+def test_indicator_outside_shanghai_window_cannot_block_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from cn_stock_mcp.server.schemas import TechnicalIndicatorRequest
+
+    router = _Router()
+    router.providers = {
+        "zhitu": SimpleNamespace(get_indicator=lambda **kw: {"items": [
+            {"time": "2026-05-06", "values": {"ma5": 5}},
+            {"time": "2026-05-07T16:00:00+00:00", "values": {"ma5": 100}},
+            {"time": "n/a", "values": {"ma5": 999}},
+        ]}),
+        "akshare": SimpleNamespace(get_indicator=lambda **kw: {"items": [
+            {"time": "2026-05-07T15:00:00+08:00", "values": {"ma5": 0}},
+            {"time": "2026-05-07T10:00:00", "values": {"ma5": 3}},
+        ]}),
+    }
+    monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", None)
+    uc = TechnicalIndicatorUseCase()
+    uc.router = router
+    result = uc.execute(TechnicalIndicatorRequest(
+        symbol="000001.SH", interval="1d", indicator="ma", start_date="2026-05-07", end_date="2026-05-07", limit=1,
+    ))
+    assert result["meta"]["final_provider"] == "akshare"
+    assert result["items"] == [{"time": "2026-05-07T15:00:00+08:00", "values": {"ma5": 0}}]
