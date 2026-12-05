@@ -133,3 +133,95 @@ def test_public_history_distinguishes_empty_bars_from_unavailable_fallback(monke
     assert recovered["success"] is True and recovered["data"]["items"][0]["close"] == 10.5
     assert recovered["meta"]["provider_used"] == "akshare"
     assert recovered["data"]["meta"]["used_fallback"] is True
+
+
+def test_bounded_daily_history_rejects_leaks_and_falls_back_after_filtering(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    use_case.router = _Router()
+    use_case.resolver = _Resolver()
+    calls = []
+    fixture = {
+        "zhitu": [
+            Bar(time="2026-05-04", close=999),
+            Bar(time="2026-05-02garbage", close=998),
+            Bar(time="2026-05-01T15:59:59Z", close=997),
+        ],
+        # 16:00 UTC May 1 is Shanghai midnight May 2, exactly on the bound.
+        "akshare": [Bar(time="2026-05-01T16:00:00Z", close=10, volume=0)],
+    }
+    def provider_for(name):
+        def load(**kwargs):
+            calls.append((name, kwargs["start"], kwargs["end"]))
+            return fixture[name]
+        return SimpleNamespace(get_history=load)
+    monkeypatch.setattr(use_case.router, "get_provider", provider_for)
+
+    request = StockHistoryRequest(symbol="000001.SH", interval="1d",
+                                  start_date="20260502", end_date="2026-05-02", limit=20)
+    result = use_case.execute(request)
+    assert result["source"] == "akshare" and result["meta"]["used_fallback"]
+    assert [item.close for item in result["items"]] == [10] and result["items"][0].volume == 0
+    assert [name for name, _, _ in calls] == ["zhitu", "akshare"]
+    assert result["meta"]["date_scope"]["start_date"] == result["meta"]["date_scope"]["end_date"] == "2026-05-02"
+
+    calls.clear()
+    fixture["zhitu"].append(Bar(time="2026-05-02", close=20))
+    result = use_case.execute(request)
+    assert result["source"] == "zhitu" and [item.close for item in result["items"]] == [20]
+    assert fixture["zhitu"][0].close == 999 and [name for name, _, _ in calls] == ["zhitu"]
+
+    request = StockHistoryRequest(symbol="000001.SH", interval="1d", limit=20)
+    result = use_case.execute(request)
+    assert "date_scope" not in result["meta"] and len(result["items"]) == len(fixture["zhitu"])
+
+
+def test_bounded_daily_history_rejects_bad_request_dates():
+    import pytest
+
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    for args in ({"start_date": "2026-W20-1"}, {"end_date": "2026-02-30"},
+                 {"start_date": "2026-05-05", "end_date": "2026-05-02"}):
+        with pytest.raises(ValueError):
+            StockHistoryRequest(symbol="600519.SH", interval="1d", **args)
+
+
+def test_bounded_daily_history_distinguishes_bad_dates_empty_and_provider_error(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    use_case.router = _Router()
+    use_case.resolver = _Resolver()
+    rows = {"zhitu": [Bar(time="2026-W18-6T00:00:00+08:00", close=9)], "akshare": []}
+    def provider_for(name):
+        def load(**_):
+            value = rows[name]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        return SimpleNamespace(get_history=load)
+    monkeypatch.setattr(use_case.router, "get_provider", provider_for)
+    request = StockHistoryRequest(symbol="000001.SH", interval="1d", end_date="2026-05-02")
+
+    with pytest.raises(ProviderError) as invalid:
+        use_case.execute(request)
+    assert invalid.value.code == "PROVIDER_BAD_RESPONSE" and invalid.value.retryable
+    rows["zhitu"] = []
+    with pytest.raises(ProviderError) as empty:
+        use_case.execute(request)
+    assert empty.value.code == "PROVIDER_EMPTY"
+    rows["akshare"] = ProviderError("PROVIDER_TIMEOUT", "synthetic provider timeout", retryable=True)
+    with pytest.raises(ProviderError) as timeout:
+        use_case.execute(request)
+    assert timeout.value.code == "PROVIDER_TIMEOUT"

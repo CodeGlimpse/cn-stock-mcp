@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -97,6 +98,18 @@ class StockHistoryRequest(BaseModel):
     @model_validator(mode="after")
     def normalize_interval(self):
         self.interval = normalize_interval(self.interval)
+        if self.interval == "1d":
+            bounds = []
+            for value in (self.start_date, self.end_date):
+                if value is None:
+                    bounds.append(None)
+                    continue
+                parsed = date.fromisoformat(value)
+                if value not in (parsed.isoformat(), parsed.isoformat().replace("-", "")):
+                    raise ValueError("daily history bounds must use YYYY-MM-DD or YYYYMMDD")
+                bounds.append(parsed)
+            if bounds[0] is not None and bounds[1] is not None and bounds[0] > bounds[1]:
+                raise ValueError("start_date must be <= end_date")
         return self
 
 

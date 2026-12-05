@@ -4804,6 +4804,8 @@ Input schema：
 
 ### `stock_history`
 
+For an explicitly bounded daily request, bar dates must fall within the inclusive Shanghai window. Invalid or out-of-range bars cannot satisfy the provider route; `date_scope` describes the applied bounds, not guaranteed coverage. Unbounded and other interval requests retain their original behavior.
+
 Get historical price bars for an instrument.
 
 Provider route: `zhitu`; fallback: `akshare`

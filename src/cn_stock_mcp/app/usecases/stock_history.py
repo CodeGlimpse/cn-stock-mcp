@@ -1,10 +1,27 @@
+from datetime import date, datetime
 import time
+from collections.abc import Mapping
 
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.provider_types import ProviderSelection
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.providers.errors import ProviderError
+
+
+def _observed_daily_time(item) -> datetime | None:
+    value = item.get("time") if isinstance(item, Mapping) else getattr(item, "time", None)
+    if not isinstance(value, str):
+        return None
+    try:
+        if date.fromisoformat(value[:10]).isoformat() != value[:10]:
+            return None
+        if len(value) == 10 or value[10] in {"T", " "}:
+            return as_shanghai_time(datetime.fromisoformat(value))
+    except (ValueError, OverflowError):
+        return None
+    return None
 
 
 class StockHistoryUseCase:
@@ -28,10 +45,14 @@ class StockHistoryUseCase:
                 sec_type=resolved.sec_type,
                 preferred=getattr(request, "provider", None),
             )
-        items, fallback_meta = run_with_fallback_meta(
-            self.router,
-            selection,
-            lambda provider: provider.get_history(
+        bounded_daily = request.interval == "1d" and bool(request.start_date or request.end_date)
+        start = date.fromisoformat(request.start_date) if bounded_daily and request.start_date else None
+        end = date.fromisoformat(request.end_date) if bounded_daily and request.end_date else None
+        excluded_rows = 0
+
+        def load(provider):
+            nonlocal excluded_rows
+            rows = provider.get_history(
                 symbol=resolved.symbol,
                 sec_type=resolved.sec_type,
                 interval=request.interval,
@@ -39,8 +60,21 @@ class StockHistoryUseCase:
                 end=request.end_date,
                 limit=request.limit,
                 adjust=request.adjust,
-            ),
-            should_fallback_result=lambda value: not value,
+            )
+            if not bounded_daily or not rows:
+                return rows
+            matched = []
+            for row in rows:
+                observed = _observed_daily_time(row)
+                if observed is None or (start and observed.date() < start) or (end and observed.date() > end):
+                    excluded_rows += 1
+                else:
+                    matched.append((observed, row))
+            matched.sort(key=lambda pair: pair[0])
+            return [row for _, row in matched[-request.limit:]]
+
+        items, fallback_meta = run_with_fallback_meta(
+            self.router, selection, load, should_fallback_result=lambda value: not value,
         )
         if not items:
             # An empty result from one provider does not establish that
@@ -48,6 +82,12 @@ class StockHistoryUseCase:
             if fallback_meta.last_error is not None:
                 error = fallback_meta.last_error
                 raise ProviderError(error["error_code"], error["message"], retryable=error["retryable"])
+            if excluded_rows:
+                raise ProviderError(
+                    "PROVIDER_BAD_RESPONSE",
+                    f"No returned history bars for {resolved.symbol} have a verifiable date in the requested range",
+                    retryable=True,
+                )
             raise ProviderError(
                 "PROVIDER_EMPTY",
                 f"No history returned for {resolved.symbol} from enabled providers",
@@ -65,6 +105,15 @@ class StockHistoryUseCase:
             "fallback_chain": [selection.primary, *selection.fallback],
             "latency_ms": latency_ms,
         }
+
+        if bounded_daily:
+            meta["date_scope"] = {
+                "basis": "observed_daily_bar_date",
+                "timezone": "Asia/Shanghai",
+                "start_date": start.isoformat() if start else None,
+                "end_date": end.isoformat() if end else None,
+                "excluded_rows_across_attempts": excluded_rows,
+            }
 
         if request.interval in {"1w", "1M"}:
             # Only AKShare's stock route fetches daily bars and aggregates
