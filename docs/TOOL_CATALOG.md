@@ -5844,6 +5844,9 @@ Get a bounded multi-source stock snapshot combining quote, recent history, finan
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+事件、风险和估值分区会保留已取得的数据。若其上游的分红、解禁、利润或估值分项失败，
+`partial_failure` 和 `errors[].profile_section` 会标明缺项；此时空的事件列表不表示已经确认没有相关事件。
+
 最小示例：
 
 ```json

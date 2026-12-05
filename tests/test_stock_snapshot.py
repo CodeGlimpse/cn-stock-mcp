@@ -309,3 +309,37 @@ def test_snapshot_does_not_turn_an_explicitly_failed_alias_into_a_success(monkey
     assert data["errors"][0]["error_code"] == "PROVIDER_UNAVAILABLE"
     assert data["meta"]["quote_freshness"]["availability"] == {"requested": 2, "returned": 1, "missing": 1}
     assert set(data["meta"]["quote_provenance"]) == {"600519.SH"}
+
+
+def test_snapshot_propagates_only_relevant_profile_failures_without_losing_rows():
+    class PartialProfile(_Profile):
+        def execute(self, request):
+            result = super().execute(request)
+            result.update(partial_failure=True, unlock_risk=None, errors=[
+                {"section": "profile", "error_code": "PROVIDER_TIMEOUT", "retryable": True,
+                 "provider": "zhitu", "message": "untrusted profile detail"},
+                {"section": "unlocks", "error_code": "PROVIDER_TIMEOUT", "retryable": True,
+                 "provider": "zhitu", "message": "untrusted unlock detail"},
+            ])
+            return result
+
+    uc = StockSnapshotUseCase()
+    uc.profile = PartialProfile()
+    sym = "600519.SH"
+    combined = uc.execute(StockSnapshotRequest(symbols=[sym], include=["events", "risk", "valuation"]))
+    item = combined["items"][0]
+    assert combined["partial_failure"] is True
+    assert item["events"]["dividends"] == [{"announce_date": "2026-04-01"}]
+    assert item["valuation"]["price"] == 100
+    assert item["risk"]["risk_tags"] == ["risk_data_unavailable"]
+    assert combined["errors"] == item["errors"]
+    assert {(e["section"], e["profile_section"]) for e in combined["errors"]} == {
+        ("events", "unlocks"), ("risk", "unlocks"),
+    }
+    assert all(e["symbol"] == sym and e["error_code"] == "PROVIDER_TIMEOUT" and e["retryable"]
+               for e in combined["errors"])
+    assert "untrusted" not in str(combined)
+
+    valuation = uc.execute(StockSnapshotRequest(symbols=[sym], include=["valuation"]))
+    assert not valuation["partial_failure"]
+    assert valuation["errors"] == []

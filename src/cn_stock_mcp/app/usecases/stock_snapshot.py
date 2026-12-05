@@ -89,6 +89,35 @@ class StockSnapshotUseCase:
             sections.add("risk")
         return sections
 
+    @staticmethod
+    def _profile_section_errors(
+        raw_symbol: str, profile: dict[str, Any], requested_sections: set[str],
+    ) -> list[dict[str, Any]]:
+        affected_sections = {
+            "dividends": ("events",),
+            "unlocks": ("events", "risk"),
+            "profits": ("events",),
+            "valuation": ("valuation",),
+        }
+        failures = []
+        for error in profile.get("errors") or []:
+            if not isinstance(error, Mapping) or not isinstance(upstream := error.get("section"), str):
+                continue
+            # The company profile itself is not rendered in this snapshot.
+            # Only promote failures of inputs the caller actually receives.
+            for section in affected_sections.get(upstream, ()):
+                if section in requested_sections:
+                    failures.append({
+                        "symbol": raw_symbol,
+                        "section": section,
+                        "profile_section": upstream,
+                        "error_code": error.get("error_code") or "PARTIAL_RESULT",
+                        "message": "A stock-profile input for this snapshot section could not be loaded",
+                        "retryable": error.get("retryable") is True,
+                        "provider": error.get("provider"),
+                    })
+        return failures
+
     def _load_symbol_sections(
         self, raw_symbol: str, resolved_symbol: str, request, include: set[str], deadline: float,
     ) -> dict[str, Any]:
@@ -155,6 +184,7 @@ class StockSnapshotUseCase:
                         provider="zhitu",
                     )
                 )
+                errors.extend(self._profile_section_errors(raw_symbol, profile, profile_sections))
                 if "valuation" in profile_sections:
                     sections["valuation"] = profile.get("valuation")
                 if "events" in profile_sections:
