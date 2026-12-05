@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.stock_screen import StockScreenItem
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 
 
 def _to_float(value):
-    if value is None or value == "" or value == "-":
+    if isinstance(value, bool) or value is None or value == "" or value == "-":
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -23,7 +26,9 @@ def adapt_screen_row(row: dict) -> StockScreenItem:
     low = _to_float(row.get("最低"))
     amplitude = None
     if prev_close and prev_close > 0 and high is not None and low is not None:
-        amplitude = round((high - low) / prev_close * 100, 2)
+        candidate = (high - low) / prev_close * 100
+        if isfinite(candidate):
+            amplitude = round(candidate, 2)
 
     return StockScreenItem(
         symbol=symbol,

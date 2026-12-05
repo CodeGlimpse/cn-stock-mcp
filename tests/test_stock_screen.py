@@ -109,3 +109,26 @@ def test_stock_screen_uses_cache():
         result = uc.execute(req)
     mock_provider.get_a_share_spot_all.assert_not_called()
     assert result["total_after_filter"] == 5
+
+
+def test_stock_screen_nonfinite_observations_cannot_satisfy_bounds_or_outrank_zero():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = StockScreenUseCase()
+    uc.spot_cache = CacheService(maxsize=4, ttl=10)
+    provider = MagicMock()
+    provider.get_a_share_spot_all.return_value = [
+        {"代码": "sh600519", "名称": "Malformed", "最新价": float("nan"), "涨跌幅": float("inf"), "最高": float("nan"), "最低": 10, "昨收": 10},
+        {"代码": "sz000001", "名称": "Observed zero", "最新价": 12, "涨跌幅": 0, "最高": 12, "最低": 12, "昨收": 12},
+    ]
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        filtered = uc.execute(StockScreenRequest(min_price=10, max_price=15, min_change_pct=0, min_amplitude=0))
+        visible = uc.execute(StockScreenRequest(top_n=1))
+        unfiltered = uc.execute(StockScreenRequest())
+    assert filtered["total_after_filter"] == 1
+    assert [row["symbol"] for row in filtered["items"]] == ["000001.SZ"]
+    assert visible["items"][0]["change_pct"] == visible["items"][0]["amplitude"] == 0
+    bad = unfiltered["items"][-1]
+    assert bad["symbol"] == "600519.SH"
+    assert bad["latest_price"] is None and bad["change_pct"] is None and bad["amplitude"] is None
+    assert "平均涨跌幅 0.00%" in unfiltered["summary"]

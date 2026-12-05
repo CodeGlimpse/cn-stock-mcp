@@ -5552,6 +5552,8 @@ Screen/filter A-share stocks by market, price range, change percent, volume, tur
 
 Provider route: `akshare`; fallback: `none`
 
+NaN 或无穷等无效行情值按未知处理，不满足针对该字段的筛选条件，也不会排在有有效观测的记录前。有效的 0（例如涨跌幅或振幅）与未知不同。
+
 最小示例：
 
 ```json
