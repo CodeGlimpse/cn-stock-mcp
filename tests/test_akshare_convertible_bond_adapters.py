@@ -206,3 +206,54 @@ def test_redeem_filters_follow_source_status_not_missing_evidence(monkeypatch, c
     assert [row["symbol"] for row in data["redeem"]] == [f"11000{i}.SH" for i in indices]
     if category == "all":
         assert [row["call_status"] for row in data["redeem"][-3:]] == [None, None, None]
+
+
+def test_convertible_bond_index_limits_valid_shanghai_dated_rows_before_summary(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases import convertible_bond
+    from cn_stock_mcp.server.schemas import ConvertibleBondRequest
+
+    # The Shanghai date is May 9 even though the runner's UTC clock is May 8.
+    original_clock = convertible_bond.as_shanghai_time
+    monkeypatch.setattr(convertible_bond, "as_shanghai_time",
+                        lambda: original_clock(datetime(2026, 5, 8, 16, 30, tzinfo=timezone.utc)))
+    rows = [
+        {"price_dt": "2026-05-09", "price": 0, "count": "inf"},
+        {"price_dt": "2026-05-08", "price": 808, "count": 100},
+        {"price_dt": "2026-05-10", "price": 999},
+        {"price_dt": "2026-05-08bad", "price": 888},
+        {"price_dt": "2026-05-01", "price": 101},
+        {"price_dt": None, "price": 111},
+    ]
+    use_case = convertible_bond.ConvertibleBondUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: SimpleNamespace(get_cb_index=lambda: rows))
+    request = ConvertibleBondRequest(include=["index"], history_n=2)
+    result = use_case.execute(request)
+    assert [item["date"] for item in result["index"]] == ["2026-05-08", "2026-05-09"]
+    assert result["index"][-1]["price"] == 0 and result["index"][-1]["count"] is None
+    assert result["index_evidence"] == {
+        "scope": "dated_provider_rows",
+        "invalid_date_rows": 2, "future_date_rows": 1,
+        "latest_returned_date": "2026-05-09", "latest_price_available": True, "latest_price_conflict": False,
+    }
+    assert "转债指数0.00" in result["summary"] and "2026-05-09" in result["summary"]
+    rows[0]["price"] = None
+    result = use_case.execute(request)
+    assert result["index"][-1]["price"] is None
+    assert result["index_evidence"]["latest_price_available"] is False
+    assert "808" not in result["summary"] and "点位未知" in result["summary"]
+
+    rows[0]["price"] = 0
+    rows.append({"price_dt": "2026-05-09", "price": 999})
+    result = use_case.execute(ConvertibleBondRequest(include=["index"], history_n=1))
+    assert result["index_evidence"]["latest_price_conflict"] is True
+    assert result["index_evidence"]["latest_price_available"] is False
+    assert "点位未知" in result["summary"] and "999" not in result["summary"]
+
+    rows[:] = [{"price_dt": "2026-W19-6", "price": 1}, {"price_dt": "2026-05-30", "price": 23}]
+    result = use_case.execute(request)
+    assert result["index"] == [] and result["index_count"] == 0
+    assert result["index_evidence"]["latest_returned_date"] is None
+    assert result["index_evidence"]["invalid_date_rows"] == result["index_evidence"]["future_date_rows"] == 1

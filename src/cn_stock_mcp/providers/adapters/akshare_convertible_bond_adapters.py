@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from cn_stock_mcp.app.models.convertible_bond import (
     CBIndexPoint,
     CBRedeemItem,
@@ -21,12 +23,8 @@ def _to_float(value) -> float | None:
 
 
 def _to_int(value) -> int | None:
-    if value is None or value == "" or value is False:
-        return None
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return None
+    count = _to_float(value)
+    return int(count) if count is not None and count >= 0 and count.is_integer() else None
 
 
 def _format_cb_symbol(code: str) -> str:
@@ -127,10 +125,17 @@ def adapt_cb_redeem_row(row: dict) -> CBRedeemItem:
     )
 
 
-def adapt_cb_index_row(row: dict) -> CBIndexPoint:
-    """Adapt a row from ak.bond_cb_index_jsl()."""
+def adapt_cb_index_row(row: dict) -> CBIndexPoint | None:
+    """Adapt a dated index row without treating a malformed suffix as a date."""
+    date_text = str(row.get("price_dt") or "").strip()
+    try:
+        parsed = date.fromisoformat(date_text)
+    except ValueError:
+        return None
+    if parsed.isoformat() != date_text:
+        return None
     return CBIndexPoint(
-        date=str(row.get("price_dt", ""))[:10],
+        date=date_text,
         price=_to_float(row.get("price")),
         amount=_to_float(row.get("amount")),
         volume=_to_float(row.get("volume")),
@@ -142,6 +147,8 @@ def build_cb_summary_text(
     spot: list[CBSpotItem],
     redeem: list[CBRedeemItem],
     index: list[CBIndexPoint],
+    *,
+    index_price_conflict: bool = False,
 ) -> str:
     parts: list[str] = []
 
@@ -166,7 +173,9 @@ def build_cb_summary_text(
 
     if index:
         latest = index[-1]
-        if latest.price is not None:
-            parts.append(f"转债指数{latest.price:.2f}")
+        if latest.price is not None and not index_price_conflict:
+            parts.append(f"转债指数{latest.price:.2f}（返回样本 {latest.date}）")
+        else:
+            parts.append(f"转债指数点位未知（返回样本 {latest.date}）")
 
     return "，".join(parts) if parts else "可转债数据暂无"

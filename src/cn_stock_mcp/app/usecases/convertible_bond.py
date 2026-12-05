@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from cn_stock_mcp.app.models.convertible_bond import ConvertibleBondResult
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.adapters.akshare_convertible_bond_adapters import (
     adapt_cb_index_row,
@@ -32,6 +33,8 @@ class ConvertibleBondUseCase:
         spot = []
         redeem = []
         index = []
+        index_evidence = None
+        index_price_conflict = False
 
         if "spot" in include:
             rows = provider.get_cb_spot()
@@ -64,10 +67,33 @@ class ConvertibleBondUseCase:
 
         if "index" in include:
             rows = provider.get_cb_index()
-            index_items = [adapt_cb_index_row(r) for r in rows]
-            index = index_items[-history_n:]
+            today = as_shanghai_time().date().isoformat()
+            invalid_dates = future_dates = 0
+            index_items = []
+            for row in rows:
+                point = adapt_cb_index_row(row)
+                if point is None:
+                    invalid_dates += 1
+                elif point.date > today:
+                    future_dates += 1
+                else:
+                    index_items.append(point)
+            index = sorted(index_items, key=lambda point: point.date)[-history_n:]
+            latest_date = index[-1].date if index else None
+            latest_levels = {
+                point.price for point in index_items if point.date == latest_date and point.price is not None
+            }
+            index_price_conflict = len(latest_levels) > 1
+            index_evidence = {
+                "scope": "dated_provider_rows",
+                "invalid_date_rows": invalid_dates,
+                "future_date_rows": future_dates,
+                "latest_returned_date": latest_date,
+                "latest_price_available": bool(index and index[-1].price is not None and not index_price_conflict),
+                "latest_price_conflict": index_price_conflict,
+            }
 
-        summary = build_cb_summary_text(spot, redeem, index)
+        summary = build_cb_summary_text(spot, redeem, index, index_price_conflict=index_price_conflict)
 
         result = ConvertibleBondResult(
             spot=spot,
@@ -78,7 +104,10 @@ class ConvertibleBondUseCase:
             index_count=len(index),
             summary=summary,
         )
-        return result.model_dump()
+        payload = result.model_dump()
+        if index_evidence is not None:
+            payload["index_evidence"] = index_evidence
+        return payload
 
     @staticmethod
     def _sort_items(items: list, key: str, descending: bool = True) -> list:
