@@ -256,3 +256,34 @@ def test_candidate_scan_return_mode_ranked_only():
     for key in ("breadth", "stats", "sentiment", "benchmark_summary", "continuity", "structure", "rankings", "buckets", "summary"):
         assert result[key] == full[key], key
     assert result["meta"]["filters"]["return_mode"] == "ranked_only"
+
+
+def test_empty_candidate_universe_preserves_operational_failure_evidence():
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Sectors:
+        def execute(self, request):
+            if request.sector_name == "missing":
+                raise ProviderError("INVALID_ARGUMENT", "untrusted provider diagnostic")
+            if request.sector_name == "outage":
+                raise ProviderError("PROVIDER_TIMEOUT", "untrusted provider diagnostic", retryable=True)
+            if request.sector_name == "unexpected":
+                raise RuntimeError("untrusted provider diagnostic")
+            return {"items": []}
+
+    uc = StockCandidateScanUseCase()
+    uc.sector_lookup = Sectors()
+    for names, code, retryable in (
+        (["empty"], "EMPTY_RESULT", False),
+        (["empty", "outage"], "PROVIDER_TIMEOUT", True),
+        (["missing", "outage"], "PROVIDER_TIMEOUT", True),
+        (["missing"], "INVALID_ARGUMENT", False),
+        (["unexpected"], "INTERNAL_ERROR", False),
+    ):
+        with pytest.raises(ProviderError) as exc:
+            uc.execute(_req(symbols=[], sector_names=names, pool_type=None))
+        assert exc.value.code == code
+        assert exc.value.retryable is retryable
+        assert "untrusted provider diagnostic" not in str(exc.value)

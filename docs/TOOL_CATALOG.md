@@ -4288,6 +4288,9 @@ Scan a stock universe and rank candidate setups.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+未解析出任何候选证券时，仅在所有请求的输入都已处理且无报错的情况下返回 `EMPTY_RESULT`。
+如输入查询失败，保留对应错误类型和可重试状态；如已有部分来源提供证券，仍返回可用的复盘结果和分项错误。
+
 最小示例：
 
 ```json

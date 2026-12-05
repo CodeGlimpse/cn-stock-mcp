@@ -33,6 +33,16 @@ class StockCandidateScanUseCase:
         source_tags = universe["source_tags"]
 
         if not symbols:
+            if universe_errors:
+                # An empty result is only meaningful after all requested input
+                # sources have been resolved. Preserve an actionable retry when
+                # another source happened to return no rows or fail permanently.
+                error = next((item for item in universe_errors if item["retryable"]), universe_errors[0])
+                raise ProviderError(
+                    error["error_code"],
+                    "Could not resolve the candidate universe from the requested inputs",
+                    retryable=error["retryable"],
+                )
             raise ProviderError("EMPTY_RESULT", "No candidate universe symbols resolved", retryable=False)
 
         batch_resp = self.batch_review.execute(
