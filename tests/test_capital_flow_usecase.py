@@ -101,3 +101,33 @@ def test_capital_flow_filters_historical_window_before_limit(monkeypatch, flow_t
         start_date="2026-05-06", end_date="2026-05-07", limit=1))
     assert [row.date for row in result["records"]] == ["2026-05-07"]
     assert result["count"] == 1
+
+
+@pytest.mark.parametrize("amount,expected,text", [
+    (None, None, "方向未知"),
+    (float("nan"), None, "方向未知"),
+    (float("inf"), None, "方向未知"),
+    (0.0, "neutral", "净额为零"),
+    (100_000_000.0, "inflow", "净流入1.00亿"),
+    (-100_000_000.0, "outflow", "净流出"),
+])
+@pytest.mark.parametrize("flow_type", ["market", "individual"])
+def test_capital_flow_direction_uses_latest_observed_signed_amount(monkeypatch, amount, expected, text, flow_type):
+    rows = [
+        CapitalFlowRecord(date="2026-05-06", main_net_inflow=900_000_000.0),
+        CapitalFlowRecord(date="2026-05-07", main_net_inflow=amount),
+    ]
+    provider = MagicMock()
+    provider.get_market_capital_flow.return_value = rows, None
+    provider.get_individual_capital_flow.return_value = rows
+    monkeypatch.setattr(CapitalFlowUseCase, "_shared_cache", None)
+    uc = CapitalFlowUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: provider)
+    result = uc.execute(CapitalFlowRequest(flow_type=flow_type,
+        symbol="600000.SH" if flow_type == "individual" else None))
+    actual = (result["market_summary"].main_inflow_direction if flow_type == "market"
+              else result["main_inflow_direction"])
+    assert actual == expected
+    assert text in result["summary"]
+    assert "9.00亿" not in result["summary"]
+    assert "nan" not in result["summary"] and "inf" not in result["summary"]

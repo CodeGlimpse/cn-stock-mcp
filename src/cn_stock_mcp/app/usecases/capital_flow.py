@@ -8,6 +8,9 @@ from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.models.capital_flow import CapitalFlowRecord, MarketFundFlowSummary, SectorFundFlowItem
 from cn_stock_mcp.infra.config import get_settings
+from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import (
+    build_market_fund_flow_summary, classify_main_net_flow, observed_flow_amount,
+)
 from cn_stock_mcp.providers.errors import ProviderError
 
 
@@ -114,19 +117,30 @@ class CapitalFlowUseCase:
         sector_items: list[SectorFundFlowItem] | None,
     ) -> str:
         def amount_text(value: float | None) -> str:
-            return f"{value / 1e8:.2f}亿" if value is not None else "N/A"
+            amount = observed_flow_amount(value)
+            return f"{amount / 1e8:.2f}亿" if amount is not None else "N/A"
+
+        def main_flow_text(record: CapitalFlowRecord) -> str:
+            value = record.main_net_inflow
+            direction = classify_main_net_flow(value)
+            if direction == "inflow":
+                return f"净流入{amount_text(value)}"
+            if direction == "outflow":
+                return f"净流出{amount_text(abs(value))}"
+            return "净额为零" if direction == "neutral" else "方向未知（主力净额不可用）"
+
+        def ratio_text(value: float | None) -> str:
+            observed = observed_flow_amount(value)
+            return f"{observed:.2f}%" if observed is not None else "N/A"
 
         if flow_type == "market":
             if not summary or not records:
                 return "大盘资金流向数据暂无"
             latest = records[-1]
-            direction = summary.main_inflow_direction or "neutral"
-            direction_cn = {"inflow": "净流入", "outflow": "净流出", "neutral": "中性"}.get(direction, "中性")
-            main_val = latest.main_net_inflow
-            main_pct = latest.main_net_inflow_pct
-            main_str = amount_text(main_val)
-            pct_str = f"{main_pct:.2f}%" if main_pct is not None else "N/A"
-            return f"大盘资金{direction_cn}，主力净流入{main_str}（占比{pct_str}），超大单{amount_text(latest.super_large_net_inflow)}，大单{amount_text(latest.large_net_inflow)}"
+            return (
+                f"大盘主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
+                f"超大单{amount_text(latest.super_large_net_inflow)}，大单{amount_text(latest.large_net_inflow)}"
+            )
 
         if flow_type in ("industry", "concept"):
             if not sector_items:
@@ -137,11 +151,10 @@ class CapitalFlowUseCase:
             if not records:
                 return f"{symbol or '个股'}资金流向数据暂无"
             latest = records[-1]
-            direction = "净流入" if (latest.main_net_inflow or 0) > 0 else "净流出"
-            main_val = latest.main_net_inflow
-            main_str = amount_text(main_val)
-            pct_str = f"{latest.main_net_inflow_pct:.2f}%" if latest.main_net_inflow_pct is not None else "N/A"
-            return f"{symbol or '个股'}主力{direction}{main_str}（占比{pct_str}），超大单{amount_text(latest.super_large_net_inflow)}"
+            return (
+                f"{symbol or '个股'}主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
+                f"超大单{amount_text(latest.super_large_net_inflow)}"
+            )
 
         return "资金流向数据暂无"
 
@@ -179,7 +192,6 @@ class CapitalFlowUseCase:
             if flow_type == "market":
                 records, _ = provider.get_market_capital_flow(limit=provider_limit)
                 records = self._filter_records_by_date(records, start_date, end_date, limit)
-                from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import build_market_fund_flow_summary
                 summary = build_market_fund_flow_summary(records)
 
             elif flow_type == "individual":
@@ -216,6 +228,8 @@ class CapitalFlowUseCase:
             result["count"] = len(records)
             if summary is not None:
                 result["market_summary"] = summary
+            if flow_type == "individual":
+                result["main_inflow_direction"] = classify_main_net_flow(records[-1].main_net_inflow) if records else None
 
         if flow_type in ("industry", "concept"):
             result["items"] = sector_items

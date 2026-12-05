@@ -229,6 +229,9 @@ Get capital flow data: market-level, individual stock, or sector (industry/conce
 
 Provider route: `akshare`; fallback: `none`
 
+大盘与个股的主力资金方向取所返回序列的最后一条记录。正净额为 `inflow`，负净额为 `outflow`，实测零为 `neutral`；没有有效净额时方向为 `null`（未知），不用更早记录替代。
+大盘读取 `market_summary.main_inflow_direction`，个股读取 `main_inflow_direction`。
+
 最小示例：
 
 ```json

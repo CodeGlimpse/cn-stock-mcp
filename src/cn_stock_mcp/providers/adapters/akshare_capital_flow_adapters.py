@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.capital_flow import CapitalFlowRecord, MarketFundFlowSummary, SectorFundFlowItem
 
 
@@ -21,6 +23,21 @@ def _to_int(value) -> int | None:
         return None
 
 
+def observed_flow_amount(value: float | None) -> float | None:
+    return value if value is not None and isfinite(value) else None
+
+
+def classify_main_net_flow(value: float | None) -> str | None:
+    value = observed_flow_amount(value)
+    if value is None:
+        return None
+    if value > 0:
+        return "inflow"
+    if value < 0:
+        return "outflow"
+    return "neutral"
+
+
 def adapt_akshare_market_fund_flow(row: dict) -> CapitalFlowRecord:
     """Adapt a row from ak.stock_market_fund_flow() to CapitalFlowRecord."""
     date_val = str(row.get("日期", ""))[:10]
@@ -28,7 +45,7 @@ def adapt_akshare_market_fund_flow(row: dict) -> CapitalFlowRecord:
         date=date_val,
         close=_to_float(row.get("上证-收盘价")),
         change_percent=_to_float(row.get("上证-涨跌幅")),
-        main_net_inflow=_to_float(row.get("主力净流入-净额")),
+        main_net_inflow=observed_flow_amount(_to_float(row.get("主力净流入-净额"))),
         main_net_inflow_pct=_to_float(row.get("主力净流入-净占比")),
         super_large_net_inflow=_to_float(row.get("超大单净流入-净额")),
         super_large_net_inflow_pct=_to_float(row.get("超大单净流入-净占比")),
@@ -48,7 +65,7 @@ def adapt_akshare_individual_fund_flow(row: dict) -> CapitalFlowRecord:
         date=date_val,
         close=_to_float(row.get("收盘价")),
         change_percent=_to_float(row.get("涨跌幅")),
-        main_net_inflow=_to_float(row.get("主力净流入-净额")),
+        main_net_inflow=observed_flow_amount(_to_float(row.get("主力净流入-净额"))),
         main_net_inflow_pct=_to_float(row.get("主力净流入-净占比")),
         super_large_net_inflow=_to_float(row.get("超大单净流入-净额")),
         super_large_net_inflow_pct=_to_float(row.get("超大单净流入-净占比")),
@@ -99,19 +116,12 @@ def build_market_fund_flow_summary(records: list[CapitalFlowRecord]) -> MarketFu
         return MarketFundFlowSummary()
 
     latest = records[-1]
-    direction = "neutral"
-    if latest.main_net_inflow is not None:
-        if latest.main_net_inflow > 0:
-            direction = "inflow"
-        elif latest.main_net_inflow < 0:
-            direction = "outflow"
-
     return MarketFundFlowSummary(
-        total_main_net_inflow=latest.main_net_inflow,
+        total_main_net_inflow=observed_flow_amount(latest.main_net_inflow),
         avg_main_net_inflow_pct=latest.main_net_inflow_pct,
         total_super_large_net_inflow=latest.super_large_net_inflow,
         total_large_net_inflow=latest.large_net_inflow,
         total_medium_net_inflow=latest.medium_net_inflow,
         total_small_net_inflow=latest.small_net_inflow,
-        main_inflow_direction=direction,
+        main_inflow_direction=classify_main_net_flow(latest.main_net_inflow),
     )
