@@ -83,35 +83,14 @@ class StockCompareUseCase:
         sec_type: str,
         preferred: str | None = None,
     ) -> tuple[list[StockCompareItem], list[dict], dict]:
-        """Use the shared Sina cache, then fetch symbols missing from it."""
+        """Use Sina's stock cache only when AKShare is the effective primary."""
 
         errors: list[dict] = []
         cached_count = 0
         fetched_count = 0
-        try:
-            from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
-
-            raw_rows = StockScreenUseCase().spot_cache.get("screen:spot_all") or []
-        except Exception as exc:
-            raw_rows = []
-            errors.append({"layer": "quote", **serialize_exception(exc)})
-
-        result: list[StockCompareItem] = []
-        for item in items:
-            merged_item = item
-            for row in raw_rows:
-                candidate = merge_quote(item, row)
-                if candidate.source_quote:
-                    merged_item = candidate
-                    cached_count += 1
-                    break
-            result.append(merged_item)
-
-        # Cache misses previously became silent empty successes. Fetch each
-        # missing symbol through the regular fallback chain instead.
+        raw_rows = None
+        result = list(items)
         for index, item in enumerate(result):
-            if item.source_quote:
-                continue
             try:
                 resolved = resolved_map.get(item.symbol)
                 symbol_sec_type = getattr(resolved, "sec_type", sec_type)
@@ -121,6 +100,24 @@ class StockCompareUseCase:
                     sec_type=symbol_sec_type,
                     preferred=preferred,
                 )
+                if selection.primary == "akshare" and symbol_sec_type == "stock":
+                    if raw_rows is None:
+                        raw_rows = []
+                        try:
+                            from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
+
+                            raw_rows = StockScreenUseCase().spot_cache.get("screen:spot_all") or []
+                        except Exception as exc:
+                            errors.append({"layer": "quote", **serialize_exception(exc)})
+                    for row in raw_rows:
+                        candidate = merge_quote(item, row)
+                        if candidate.source_quote:
+                            result[index] = candidate
+                            cached_count += 1
+                            break
+                    if result[index].source_quote:
+                        continue
+
                 quote, _meta = run_with_fallback_meta(
                     self.router,
                     selection,

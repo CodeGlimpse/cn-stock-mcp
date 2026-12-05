@@ -40,7 +40,7 @@ def test_stock_compare_quote():
     screen_uc.spot_cache.set("screen:spot_all", _make_sina_rows())
 
     try:
-        req = StockCompareRequest(symbols=["600519.SH", "000858.SZ"], include=["quote"])
+        req = StockCompareRequest(symbols=["600519.SH", "000858.SZ"], include=["quote"], provider="akshare")
         result = uc.execute(req)
     finally:
         # Clear cache to avoid polluting other tests
@@ -94,6 +94,7 @@ def test_stock_compare_combined():
 
     mock_zhitu = MagicMock()
     mock_zhitu.get_quotes.return_value = _make_zhitu_quotes()
+    mock_zhitu.get_quote.side_effect = lambda symbol, _st: _make_zhitu_quotes()[symbol]
 
     def mock_get_provider(name):
         if name == "zhitu":
@@ -109,7 +110,7 @@ def test_stock_compare_combined():
     assert result["total_count"] == 2
     item1 = result["items"][0]
     # Has both quote and valuation data
-    assert item1["latest_price"] == 1800.0  # from Sina (or zhitu)
+    assert item1["latest_price"] == 1800.0  # from Zhitu under the default route
     assert item1["pe"] == 32.5  # from Zhitu
 
 
@@ -276,10 +277,13 @@ def test_stock_compare_valuation_does_not_overwrite_claimed_quote_source():
                            source="zhitu", price=1234, change_percent=9, turnover=12,
                            amplitude=8, pe=42),
     }
+    from cn_stock_mcp.providers.errors import ProviderError
+    primary = MagicMock()
+    primary.get_quotes.side_effect = ProviderError("PROVIDER_UNAVAILABLE", "synthetic offline", retryable=True)
     try:
-        with patch.object(use_case.router, "get_provider", return_value=provider):
+        with patch.object(use_case.router, "get_provider", side_effect=lambda name: primary if name == "akshare" else provider):
             result = use_case.execute(StockCompareRequest(
-                symbols=["600519.SH", "000858.SZ"], include=["quote", "valuation"],
+                symbols=["600519.SH", "000858.SZ"], include=["quote", "valuation"], provider="akshare",
             ))
     finally:
         screen.spot_cache.set("screen:spot_all", None)
@@ -289,3 +293,35 @@ def test_stock_compare_valuation_does_not_overwrite_claimed_quote_source():
     assert item["latest_price"] == 1800 and item["change_pct"] == .56
     assert item["turnover"] == 9000000000 and item["amplitude"] is None
     assert item["name"] == "贵州茅台"
+
+
+@pytest.mark.parametrize("preferred,akshare_enabled,fallback,expected", [
+    ("zhitu", True, False, "zhitu"),
+    (None, True, True, "zhitu"),
+    ("akshare", False, True, "zhitu"),
+    ("akshare", True, True, "akshare_sina"),
+])
+def test_warm_sina_quote_cache_cannot_override_effective_route(preferred, akshare_enabled, fallback, expected):
+    from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
+
+    use_case = StockCompareUseCase()
+    screen = StockScreenUseCase()
+    zhitu = MagicMock()
+    zhitu.get_quote.side_effect = lambda symbol, _st: _make_zhitu_quotes()[symbol]
+    settings = MagicMock(zhitu_enabled=True, akshare_enabled=akshare_enabled, enable_provider_fallback=fallback)
+    try:
+        screen.spot_cache.set("screen:spot_all", _make_sina_rows())
+        with patch.object(use_case.router, "_settings", settings), patch.object(
+            use_case.router, "get_provider", return_value=zhitu
+        ):
+            result = use_case.execute(StockCompareRequest(
+                symbols=["600519.SH", "000858.SZ"], include=["quote"], provider=preferred,
+            ))
+    finally:
+        screen.spot_cache.set("screen:spot_all", None)
+    assert [item["source_quote"] for item in result["items"]] == [expected, expected]
+    assert zhitu.get_quote.call_count == (2 if expected == "zhitu" else 0)
+    assert result["meta"]["layers"]["quote"] == {
+        "cached": 2 if expected == "akshare_sina" else 0,
+        "fetched": 2 if expected == "zhitu" else 0,
+    }
