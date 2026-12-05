@@ -1725,8 +1725,11 @@ class AKShareProvider:
         exchange: 郑商所/大商所/上期所/广期所
         """
         lib = self._require_ak()
+        endpoint = getattr(lib, "option_sina_sse", None)
+        if not callable(endpoint):
+            raise ProviderError("PROVIDER_ENDPOINT_UNAVAILABLE", "Option endpoint is not available in the installed AKShare version")
         try:
-            df = self._call_ak_quietly(lib.option_sina_sse, symbol="商品期权", exchange=exchange)
+            df = self._call_ak_quietly(endpoint, symbol="商品期权", exchange=exchange)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare commodity_option failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
@@ -1737,9 +1740,12 @@ class AKShareProvider:
         date: YYYYMMDD, e.g. "20260513"
         """
         lib = self._require_ak()
+        endpoint = getattr(lib, "option_cffex_cks", None)
+        if not callable(endpoint):
+            raise ProviderError("PROVIDER_ENDPOINT_UNAVAILABLE", "Option endpoint is not available in the installed AKShare version")
         try:
             kwargs = {"date": date} if date else {}
-            df = self._call_ak_quietly(lib.option_cffex_cks, **kwargs)
+            df = self._call_ak_quietly(endpoint, **kwargs)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare index_option failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")

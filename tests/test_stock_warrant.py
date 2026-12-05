@@ -123,3 +123,66 @@ def test_etf_option_modern_sina_contract_reads_both_sides(monkeypatch):
     assert [(x["symbol"], x["option_type"], x["latest_price"]) for x in data["etf_option"]] == [
         ("10000001", "认购", 0.125), ("10000002", "认沽", 0.125),
     ]
+
+
+def test_stock_warrant_preserves_independent_available_sections(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(StockWarrantUseCase, "_shared_cache", None)
+    uc = StockWarrantUseCase()
+    etf = MagicMock(return_value=_make_etf_rows())
+    commodity = MagicMock(side_effect=ProviderError(
+        "PROVIDER_UNAVAILABLE", "raw provider diagnostic must not leak", retryable=True,
+    ))
+    index = MagicMock(return_value=[])
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: SimpleNamespace(
+        get_etf_option=etf, get_commodity_option=commodity, get_index_option=index,
+    ))
+    request = StockWarrantRequest(include=["etf_option", "commodity_option", "index_option"], top_n=1)
+    for _ in range(2):
+        result = uc.execute(request)
+        assert result["etf_option_count"] == 1
+        assert result["etf_option"][0]["latest_price"] == 0.0825
+        assert result["commodity_option_count"] == result["index_option_count"] == 0
+        assert result["section_status"] == {"etf_option": "ok", "commodity_option": "error", "index_option": "empty"}
+        assert result["partial_failure"] is True
+        assert result["errors"][0]["section"] == "commodity_option"
+        assert result["errors"][0]["retryable"] is True
+        assert "raw provider diagnostic" not in str(result)
+    assert etf.call_count == index.call_count == 1
+    assert commodity.call_count == 2
+
+
+def test_stock_warrant_all_failed_returns_typed_redacted_error(monkeypatch):
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(StockWarrantUseCase, "_shared_cache", None)
+    uc = StockWarrantUseCase()
+    provider = MagicMock()
+    provider.get_etf_option.side_effect = RuntimeError("raw provider diagnostic must not leak")
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: provider)
+    with pytest.raises(ProviderError) as exc:
+        uc.execute(StockWarrantRequest(include=["etf_option"]))
+    assert exc.value.code == "INTERNAL_ERROR"
+    assert "raw provider diagnostic" not in str(exc.value)
+
+
+def test_missing_legacy_akshare_option_endpoints_are_not_retryable(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = AKShareProvider()
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace())
+    for method in (provider.get_commodity_option, provider.get_index_option):
+        with pytest.raises(ProviderError) as exc:
+            method()
+        assert exc.value.code == "PROVIDER_ENDPOINT_UNAVAILABLE"
+        assert not exc.value.retryable

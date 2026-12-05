@@ -5936,6 +5936,10 @@ Get option/warrant data (权证/期权): ETF options (50ETF/300ETF/etc), commodi
 
 Provider route: `akshare`; fallback: `none`
 
+多分段请求中，失败的分段不会抹掉其他分段已经返回的期权数据。
+`section_status` 只含请求的分段：`ok` 有返回记录，`empty` 为已响应但未返回记录，`error` 为不可用。
+`partial_failure` 和 `errors` 说明部分不可用；不可用分段的空数组和零条计数不代表市场没有合约。所有请求分段均失败时返回错误。已安装的 AKShare 版本缺少相应接口时，返回不可重试的 `PROVIDER_ENDPOINT_UNAVAILABLE`，不改用口径不同的数据源。
+
 最小示例：
 
 ```json
