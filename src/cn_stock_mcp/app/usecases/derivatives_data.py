@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TypeVar
+
 from cn_stock_mcp.app.models.derivatives_data import DerivativesDataResult
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_derivatives_data_adapters import (
     adapt_futures_hist_row,
     adapt_futures_spot_row,
@@ -10,6 +14,9 @@ from cn_stock_mcp.providers.adapters.akshare_derivatives_data_adapters import (
     adapt_qvix_row,
     build_derivatives_summary_text,
 )
+
+
+_T = TypeVar("_T")
 
 
 class DerivativesDataUseCase:
@@ -26,38 +33,64 @@ class DerivativesDataUseCase:
 
         provider = self.router.get_provider("akshare")
 
+        sections: dict[str, str] = {}
+        failures: list[tuple[str, ProviderError]] = []
+
+        def load(section: str, fetch: Callable[[], list[_T]]) -> list[_T]:
+            try:
+                items = fetch()
+            except Exception as exc:
+                sections[section] = "error"
+                error = ProviderError(
+                    exc.code if isinstance(exc, ProviderError) else "INTERNAL_ERROR",
+                    "Derivatives section could not be loaded",
+                    retryable=isinstance(exc, ProviderError) and exc.retryable,
+                )
+                failures.append((section, error))
+                return []
+            sections[section] = "ok" if items else "empty"
+            return items
+
         futures_spot = []
         futures_hist = []
         option_list = []
         qvix = []
 
         if "futures_spot" in include:
-            rows = provider.get_futures_spot()
-            futures_spot = [adapt_futures_spot_row(r) for r in rows]
+            futures_spot = load("futures_spot", lambda: [
+                adapt_futures_spot_row(row) for row in provider.get_futures_spot()
+            ])
 
         if "futures_hist" in include:
-            rows = provider.get_futures_hist(symbol=futures_symbol)
-            hist_items = [adapt_futures_hist_row(r) for r in rows]
-            futures_hist = hist_items[-history_n:]
+            futures_hist = load("futures_hist", lambda: [
+                adapt_futures_hist_row(row) for row in provider.get_futures_hist(symbol=futures_symbol)
+            ])[-history_n:]
 
         if "option_list" in include:
             if option_exchange in ("SSE", "both"):
-                rows = provider.get_option_list_sse()
-                option_list.extend(adapt_option_sse_row(r) for r in rows)
+                option_list.extend(load("option_list.SSE", lambda: [
+                    adapt_option_sse_row(row) for row in provider.get_option_list_sse()
+                ]))
             if option_exchange in ("SZSE", "both"):
-                rows = provider.get_option_list_szse()
-                option_list.extend(adapt_option_szse_row(r) for r in rows)
+                option_list.extend(load("option_list.SZSE", lambda: [
+                    adapt_option_szse_row(row) for row in provider.get_option_list_szse()
+                ]))
 
-            # Filter by option type
+            # This filter affects displayed rows, not whether an exchange responded.
             if option_type_filter in {"call", "put"}:
                 option_list = [o for o in option_list if o.side == option_type_filter]
 
         if "qvix" in include:
-            rows = provider.get_qvix(underlying=qvix_underlying)
-            qvix_items = [adapt_qvix_row(r) for r in rows]
-            qvix = qvix_items[-history_n:]
+            qvix = load("qvix", lambda: [
+                adapt_qvix_row(row) for row in provider.get_qvix(underlying=qvix_underlying)
+            ])[-history_n:]
+
+        if failures and len(failures) == len(sections):
+            raise failures[0][1]
 
         summary = build_derivatives_summary_text(futures_spot, futures_hist, option_list, qvix)
+        if failures:
+            summary += "；部分请求分段不可用：" + "、".join(section for section, _ in failures)
 
         result = DerivativesDataResult(
             futures_spot=futures_spot,
@@ -70,4 +103,15 @@ class DerivativesDataUseCase:
             qvix_count=len(qvix),
             summary=summary,
         )
-        return result.model_dump()
+        return {
+            **result.model_dump(),
+            "section_status": sections,
+            "partial_failure": bool(failures),
+            "errors": [
+                {
+                    "section": section, "error_code": error.code,
+                    "message": error.message, "retryable": error.retryable, "provider": "akshare",
+                }
+                for section, error in failures
+            ],
+        }

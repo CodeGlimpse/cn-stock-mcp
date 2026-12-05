@@ -229,3 +229,42 @@ def test_derivatives_option_side_filters_exchange_codes_and_chinese_labels(monke
     assert all_rows["option_list"][2]["option_type"] is None
     assert [row["side"] for row in all_rows["option_list"]] == ["call","put",None,"call","put",None]
     assert "购2/沽2/未知2" in all_rows["summary"]
+
+
+def test_derivatives_preserves_completed_exchange_and_qvix_after_sse_failure(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases.derivatives_data import DerivativesDataUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import DerivativesDataRequest
+
+    def offline():
+        raise ProviderError("PROVIDER_UNAVAILABLE", "private fixture URL", retryable=True)
+
+    use_case = DerivativesDataUseCase()
+    provider = SimpleNamespace(
+        get_option_list_sse=offline,
+        get_option_list_szse=lambda: [{"合约编码": "90006441", "合约类型": "认沽"}],
+        get_qvix=lambda underlying: [{"date": "2026-04-30", "close": 0}],
+    )
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    result = use_case.execute(DerivativesDataRequest(include=["option_list", "qvix"], option_type_filter="put"))
+    assert result["partial_failure"] and len(result["errors"]) == 1
+    assert result["errors"][0]["section"] == "option_list.SSE"
+    assert result["errors"][0]["retryable"] and "private" not in result["errors"][0]["message"]
+    assert result["section_status"] == {"option_list.SSE": "error", "option_list.SZSE": "ok", "qvix": "ok"}
+    assert [item["code"] for item in result["option_list"]] == ["90006441"]
+    assert result["qvix"][0]["close"] == 0
+    assert "部分" in result["summary"]
+
+    result = use_case.execute(DerivativesDataRequest(include=["option_list"], option_type_filter="call"))
+    assert result["option_list"] == [] and result["section_status"]["option_list.SZSE"] == "ok"
+
+    provider.get_option_list_szse = lambda: []
+    result = use_case.execute(DerivativesDataRequest(include=["option_list"]))
+    assert result["option_list"] == [] and result["section_status"]["option_list.SZSE"] == "empty"
+
+    with pytest.raises(ProviderError) as error:
+        use_case.execute(DerivativesDataRequest(include=["option_list"], option_exchange="SSE"))
+    assert error.value.code == "PROVIDER_UNAVAILABLE" and error.value.retryable
+    assert "private" not in error.value.message

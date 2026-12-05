@@ -528,6 +528,8 @@ Input schema：
 
 ### `derivatives_data`
 
+Each requested section is independent; `option_list.SSE` and `option_list.SZSE` are reported separately in `section_status`. A provider error does not erase a successful peer. `empty` means that section returned no rows, while `ok` can still have no displayed rows after an option-side filter. `error` is not evidence of an empty market.
+
 Get derivatives data: futures real-time quotes and history, option contract lists (SSE/SZSE), and QVIX implied volatility index. Supports multiple futures symbols and QVIX underlyings.
 
 Provider route: `akshare`; fallback: `none`
