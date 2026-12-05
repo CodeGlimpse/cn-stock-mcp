@@ -302,7 +302,9 @@ class SectorRotationReviewUseCase:
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
         stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
-        sources = sorted({item.get("source") for item in result.get("items", []) if item.get("source")})
+        sources = result.get("meta", {}).get("batch_review", {}).get("sources")
+        if sources is None:
+            sources = sorted({item["source"] for item in result.get("items", []) if item.get("source")})
         batch_review_source = sources[0] if len(sources) == 1 else sources
 
         return {

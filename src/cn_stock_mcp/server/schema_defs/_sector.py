@@ -23,7 +23,7 @@ class SectorReviewRequest(BaseModel):
     provider: Literal["zhitu"] | None = "zhitu"
     sort_by: Literal["relative_strength", "return", "max_drawdown", "volume_ratio"] = "relative_strength"
     descending: bool = True
-    top_n: int = Field(default=5, ge=1, le=20)
+    top_n: int = Field(default=5, ge=1, le=20, description="Maximum displayed stock cards and entries per ranking; aggregate statistics cover the reviewed sample after filters, up to the member limit")
     limit: int = Field(default=100, ge=1, le=500)
     min_relative_strength: float | None = None
     min_return: float | None = None

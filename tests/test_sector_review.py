@@ -336,3 +336,50 @@ def test_sector_review_raises_when_no_members_found():
         assert False, "expected ProviderError"
     except ProviderError as exc:
         assert exc.code == "EMPTY_RESULT"
+
+
+def test_sector_display_limit_does_not_change_sample_or_hide_laggards():
+    class CappedBatchReview(_BatchReview):
+        def execute(self, request):
+            data = super().execute(request)
+            completed = len(data["items"])
+            if request.min_return is not None:
+                data["items"] = [item for item in data["items"] if item["return"] >= request.min_return]
+            data["items"] = data["items"][:request.top_n]
+            data["meta"] = {"completed_count": completed}
+            return data
+
+    use_case = SectorReviewUseCase()
+    use_case.sector_lookup = _SectorLookup()
+    use_case.batch_review = CappedBatchReview()
+    request = _build_req()
+    request.top_n = 1
+    narrow = use_case.execute(request)
+    request.top_n = 3
+    wide = use_case.execute(request)
+    assert narrow["breadth"] == wide["breadth"] == {
+        "positive_count": 2, "negative_count": 1, "flat_count": 0,
+        "stronger_than_benchmark_count": 2, "high_volume_count": 1,
+        "up_streak_count": 1, "down_streak_count": 1,
+    }
+    for key in ("stats", "sentiment", "structure", "benchmark_summary", "continuity"):
+        assert narrow[key] == wide[key]
+    assert narrow["rotation"]["score"] == wide["rotation"]["score"]
+    assert narrow["laggards"][0]["symbol"] == "000001.SZ"
+    assert narrow["reviewed_count"] == len(wide["items"]) == 3
+    assert narrow["displayed_count"] == len(narrow["items"]) == 1
+
+    request.top_n = 1
+    request.min_return = 0
+    filtered = use_case.execute(request)
+    assert filtered["reviewed_count"] == 2
+    assert filtered["breadth"]["negative_count"] == 0
+    assert filtered["meta"]["batch_review"]["completed_count"] == 3
+    assert filtered["meta"]["batch_review"]["aggregate_scope"] == "filtered_review_sample"
+
+    assert filtered["displayed_count"] == 1
+    request.min_return = 999
+    empty = use_case.execute(request)
+    assert empty["items"] == [] and empty["reviewed_count"] == 0
+    assert empty["stats"]["avg_return"] is None
+    assert empty["meta"]["batch_review"]["completed_count"] == 3
