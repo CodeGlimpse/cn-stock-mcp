@@ -4651,6 +4651,10 @@ Compare multiple stocks side-by-side (多股横向对比): real-time quote, PE/P
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+显式请求 `dividend` 分层时，按需加载并复用 `dividend_rank` 的新浪历史分红表缓存，无需预先调用另一个工具。
+`dividend_yield` 保留字段名，表示该来源报告的历史年均股息百分比，不是当前或过去 12 个月股息率。
+来源和单位见 `meta.layers.dividend`，缺失数据保持 `null`，不补为零。
+
 最小示例：
 
 ```json

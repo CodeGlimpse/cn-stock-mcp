@@ -7,6 +7,9 @@ from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.infra.time_utils import normalize_symbol
+from cn_stock_mcp.providers.adapters.akshare_dividend_rank_adapters import historical_average_dividend_yield
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_stock_compare_adapters import (
     build_compare_summary,
     merge_dividend,
@@ -247,50 +250,43 @@ class StockCompareUseCase:
         return result
 
     def _merge_dividend_layer(self, items: list[StockCompareItem]) -> tuple[list[StockCompareItem], list[dict], dict]:
-        """Use dividend_rank cache, filter by symbol."""
-
+        """Read Sina's reported historical annual-average percentage."""
+        layer = {"provider": "akshare", "source": "sina", "basis": "historical_annual_average",
+                 "unit": "percent", "cache_hit": False}
+        if not items:
+            return items, [], layer
         try:
             from cn_stock_mcp.app.usecases.dividend_rank import DividendRankUseCase
 
-            raw_rows = DividendRankUseCase().rank_cache.get("dividend:history_rank")
-            if raw_rows is None:
-                return items, [
-                    {
-                        "layer": "dividend",
-                        "error_code": "PARTIAL_RESULT",
-                        "message": "dividend cache is not warmed; call dividend_rank first",
-                        "retryable": True,
-                    }
-                ], {"cache_hit": False}
-            result = []
-            errors: list[dict] = []
-            for item in items:
-                dy = None
-                eps = None
-                for row in raw_rows:
-                    from cn_stock_mcp.infra.time_utils import normalize_symbol
-
-                    raw_code = str(row.get("代码", "")).strip()
-                    sym = normalize_symbol(raw_code) if raw_code else ""
-                    if sym == item.symbol:
-                        avg_div = row.get("年均股息")
-                        if avg_div is not None and avg_div != "" and str(avg_div) != "NaN":
-                            try:
-                                dy = float(avg_div)
-                            except (TypeError, ValueError):
-                                pass
-                        break
-                result.append(merge_dividend(item, dy, eps))
-                if dy is None:
-                    errors.append(
-                        {
-                            "layer": "dividend",
-                            "symbol": item.symbol,
-                            "error_code": "PARTIAL_RESULT",
-                            "message": "symbol missing from dividend cache",
-                            "retryable": True,
-                        }
-                    )
-            return result, errors, {"cache_hit": True, "row_count": len(raw_rows)}
+            # Even a previously warmed cache cannot bypass provider policy.
+            provider = self.router.get_provider("akshare")
+            raw_rows, cache_hit = DividendRankUseCase().get_history_rank_rows(provider)
         except Exception as exc:
-            return items, [{"layer": "dividend", **serialize_exception(exc)}], {"cache_hit": False}
+            return items, [{
+                "layer": "dividend",
+                "error_code": exc.code if isinstance(exc, ProviderError) else "INTERNAL_ERROR",
+                "message": "Historical dividend comparison data could not be loaded",
+                "retryable": isinstance(exc, ProviderError) and exc.retryable,
+                "provider": "akshare",
+            }], layer
+
+        layer.update(cache_hit=cache_hit, row_count=len(raw_rows))
+        requested = {item.symbol for item in items}
+        values = {}
+        for row in raw_rows:
+            raw_code = str(row.get("代码", "")).strip()
+            symbol = normalize_symbol(raw_code) if raw_code else ""
+            if symbol in requested and symbol not in values:
+                values[symbol] = historical_average_dividend_yield(row)
+        errors = []
+        result = []
+        for item in items:
+            dividend_yield = values.get(item.symbol)
+            result.append(merge_dividend(item, dividend_yield, None))
+            if dividend_yield is None:
+                errors.append({
+                    "layer": "dividend", "symbol": item.symbol, "error_code": "PARTIAL_RESULT",
+                    "message": "Historical annual-average dividend percentage not available for this symbol",
+                    "retryable": True,
+                })
+        return result, errors, layer

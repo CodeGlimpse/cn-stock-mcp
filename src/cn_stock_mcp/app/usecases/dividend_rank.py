@@ -28,6 +28,16 @@ class DividendRankUseCase:
             )
         self.rank_cache = DividendRankUseCase._shared_rank_cache
 
+    def get_history_rank_rows(self, provider) -> tuple[list[dict], bool]:
+        """Share the original Sina history-table cache with the comparison layer."""
+        cache_key = "dividend:history_rank"
+        raw_rows = self.rank_cache.get(cache_key)
+        if raw_rows is not None:
+            return raw_rows, True
+        raw_rows = provider.get_dividend_history_rank()
+        self.rank_cache.set(cache_key, raw_rows)
+        return raw_rows, False
+
     def execute(self, request) -> dict:
         include = request.include
         sort_by = request.sort_by
@@ -44,11 +54,7 @@ class DividendRankUseCase:
         detail = []
 
         if "rank" in include:
-            cache_key = "dividend:history_rank"
-            raw_rows = self.rank_cache.get(cache_key)
-            if raw_rows is None:
-                raw_rows = provider.get_dividend_history_rank()
-                self.rank_cache.set(cache_key, raw_rows)
+            raw_rows, _ = self.get_history_rank_rows(provider)
             rank = [adapt_dividend_rank_row(r) for r in raw_rows]
             rank = self._sort_items(rank, sort_by, descending)
             if top_n:

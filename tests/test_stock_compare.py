@@ -325,3 +325,55 @@ def test_warm_sina_quote_cache_cannot_override_effective_route(preferred, akshar
         "cached": 2 if expected == "akshare_sina" else 0,
         "fetched": 2 if expected == "zhitu" else 0,
     }
+
+
+def test_compare_dividend_cold_loads_once_and_shared_cache_preserves_observed_zero(monkeypatch):
+    from cn_stock_mcp.app.usecases.dividend_rank import DividendRankUseCase
+    from cn_stock_mcp.server.schemas import DividendRankRequest
+
+    monkeypatch.setattr(DividendRankUseCase, "_shared_rank_cache", None)
+    provider = MagicMock()
+    provider.get_dividend_history_rank.return_value = [
+        {"代码": "600519", "名称": "甲", "年均股息": 0},
+        {"代码": "000858", "名称": "乙", "年均股息": 2.75},
+        {"代码": "600000", "名称": "丙", "年均股息": float("inf")},
+    ]
+    uc = StockCompareUseCase()
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: provider)
+    request = StockCompareRequest(symbols=["600519.SH", "000858.SZ", "600000.SH"], include=["dividend"])
+    for expected_cache in (False, True):
+        result = uc.execute(request)
+        assert [item["dividend_yield"] for item in result["items"]] == [0.0, 2.75, None]
+        assert result["partial_failure"] is True
+        assert len(result["errors"]) == 1 and result["errors"][0]["symbol"] == "600000.SH"
+        layer = result["meta"]["layers"]["dividend"]
+        assert layer["cache_hit"] is expected_cache
+        assert layer["basis"] == "historical_annual_average"
+        assert layer["unit"] == "percent"
+    rank_uc = DividendRankUseCase()
+    monkeypatch.setattr(rank_uc.router, "get_provider", lambda _: provider)
+    rank_uc.execute(DividendRankRequest(include=["rank"]))
+    provider.get_dividend_history_rank.assert_called_once_with()
+
+
+def test_compare_dividend_does_not_use_warm_cache_if_source_disabled(monkeypatch):
+    from cn_stock_mcp.app.usecases.dividend_rank import DividendRankUseCase
+
+    monkeypatch.setattr(DividendRankUseCase, "_shared_rank_cache", None)
+    DividendRankUseCase().rank_cache.set("dividend:history_rank", [{"代码": "600519", "年均股息": 2}])
+    uc = StockCompareUseCase()
+    monkeypatch.setattr(uc.router._settings, "akshare_enabled", False)
+    result = uc.execute(StockCompareRequest(symbols=["600519.SH", "000858.SZ"], include=["dividend"]))
+    assert result["partial_failure"] is True
+    assert result["errors"][0]["error_code"] == "PROVIDER_DISABLED"
+    assert all(item["dividend_yield"] is None for item in result["items"])
+
+
+def test_compare_without_dividend_layer_never_fetches_dividend_history(monkeypatch):
+    uc = StockCompareUseCase()
+    provider = MagicMock()
+    provider.get_quotes.return_value = _make_zhitu_quotes()
+    monkeypatch.setattr(uc.router, "get_provider", lambda _: provider)
+    result = uc.execute(StockCompareRequest(symbols=["600519.SH", "000858.SZ"], include=["valuation"]))
+    assert "dividend" not in result["meta"]["layers"]
+    provider.get_dividend_history_rank.assert_not_called()

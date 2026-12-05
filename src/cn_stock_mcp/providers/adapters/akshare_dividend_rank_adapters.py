@@ -38,6 +38,11 @@ def _clean_str(value):
     return s if s and s != "NaN" and s != "NaT" else None
 
 
+def historical_average_dividend_yield(row: dict) -> float | None:
+    """Sina's original table header is 年均股息(%), not a current yield."""
+    return _to_float(row.get("年均股息"))
+
+
 def adapt_dividend_rank_row(row: dict) -> DividendRankItem:
     raw_code = str(row.get("代码", "")).strip()
     symbol = normalize_symbol(raw_code) if raw_code else ""
@@ -46,7 +51,7 @@ def adapt_dividend_rank_row(row: dict) -> DividendRankItem:
         name=_clean_str(row.get("名称")),
         list_date=_clean_str(row.get("上市日期")),
         total_dividend=_to_float(row.get("累计股息")),
-        avg_annual_dividend=_to_float(row.get("年均股息")),
+        avg_annual_dividend=historical_average_dividend_yield(row),
         dividend_count=_to_int(row.get("分红次数")),
         total_financing=_to_float(row.get("融资总额")),
         financing_count=_to_int(row.get("融资次数")),
