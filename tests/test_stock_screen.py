@@ -1,6 +1,8 @@
 """Tests for stock_screen usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
 from cn_stock_mcp.server.schemas import StockScreenRequest
 
@@ -132,3 +134,31 @@ def test_stock_screen_nonfinite_observations_cannot_satisfy_bounds_or_outrank_ze
     assert bad["symbol"] == "600519.SH"
     assert bad["latest_price"] is None and bad["change_pct"] is None and bad["amplitude"] is None
     assert "平均涨跌幅 0.00%" in unfiltered["summary"]
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["cold", "warm"])
+def test_stock_screen_honors_disabled_akshare_independent_of_cache(monkeypatch, warm):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(StockScreenUseCase, "_shared_spot_cache", CacheService(maxsize=2, ttl=60))
+    use_case = StockScreenUseCase()
+    settings = use_case.router._settings.model_copy(update={"akshare_enabled": True})
+    monkeypatch.setattr(use_case.router, "_settings", settings)
+    fetch = MagicMock(return_value=_make_spot_rows())
+    monkeypatch.setattr(use_case.router.akshare, "get_a_share_spot_all", fetch)
+    request = StockScreenRequest(top_n=1)
+    if warm:
+        first = use_case.execute(request)
+        assert first["total_before_filter"] == 5
+        assert use_case.execute(request) == first
+        assert fetch.call_count == 1
+    settings.akshare_enabled = False
+    with pytest.raises(ProviderError) as error:
+        use_case.execute(request)
+    assert error.value.code == "PROVIDER_DISABLED" and not error.value.retryable
+    assert fetch.call_count == int(warm)
+    if warm:
+        settings.akshare_enabled = True
+        assert use_case.execute(request) == first
+        assert fetch.call_count == 1
