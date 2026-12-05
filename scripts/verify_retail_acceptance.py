@@ -251,6 +251,40 @@ def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
     }
 
 
+class _MCPEnvelopeMismatch(ValueError):
+    pass
+
+
+def _same_json_value(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        # Python regards True and 1 as equal; JSON treats them differently.
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict):
+        return isinstance(right, dict) and left.keys() == right.keys() and all(
+            _same_json_value(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list):
+        return isinstance(right, list) and len(left) == len(right) and all(
+            _same_json_value(a, b) for a, b in zip(left, right)
+        )
+    return left == right
+
+
+def _reject_json_constant(_: str) -> Any:
+    # Python's decoder accepts these JavaScript tokens by default; JSON does not.
+    raise ValueError("Nonstandard JSON constant")
+
+
+def _mcp_payload(response: Any) -> Any:
+    structured = getattr(response, "structured_content", None)
+    chunks = [item.text for item in response.content if isinstance(getattr(item, "text", None), str)]
+    if structured is None:
+        return json.loads("\n".join(chunks), parse_constant=_reject_json_constant)
+    if chunks and not _same_json_value(structured, json.loads("\n".join(chunks), parse_constant=_reject_json_constant)):
+        raise _MCPEnvelopeMismatch
+    return structured
+
+
 async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> None:
     import anyio
 
@@ -260,10 +294,7 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
         try:
             with anyio.fail_after(report["limits"]["call_timeout_seconds"]):
                 response = await session.call_tool(tool, request_for(tool, context))
-            payload = getattr(response, "structured_content", None)
-            if payload is None:
-                content = "\n".join(getattr(item, "text", "") for item in response.content)
-                payload = json.loads(content)
+            payload = _mcp_payload(response)
             entry = assess(tool, payload, elapsed_ms=round((time.monotonic() - started) * 1000), mcp_error=bool(response.is_error))
             if entry["status"] == "PASS" and context.get("trade_date") and tool != "stock_search":
                 as_of_date = _date_text((entry.get("as_of") or "")[:10])
@@ -281,6 +312,8 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
                     entry.update(status="PARTIAL", reason="INSUFFICIENT_THEME_CONTEXT")
                 else:
                     context["sector_name"] = names[0]
+        except _MCPEnvelopeMismatch:
+            entry = {"tool": tool, "status": "FAIL", "reason": "MCP_ENVELOPE_MISMATCH", "latency_ms": round((time.monotonic() - started) * 1000)}
         except TimeoutError:
             entry = {"tool": tool, "status": "BLOCKED", "reason": "MCP_CALL_TIMEOUT", "latency_ms": round((time.monotonic() - started) * 1000)}
         except Exception:

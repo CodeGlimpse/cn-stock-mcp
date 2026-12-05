@@ -57,6 +57,8 @@ $report = Join-Path $reports "retail-0.2.3-$stamp.json"
 & $python $acceptance --command $mcpExe --config $configPath --expected-version 0.2.3 --report $report --zhitu-budget 60 --run-live
 ```
 
+MCP 同时返回文本 JSON 和结构化数据时，验收会核对两份内容。文本无法解析或两份内容不同均为失败并停止后续调用；报告不记录两份响应正文。
+
 脚本只让 MCP 子进程读取指定 Token 配置，并在空临时目录启动以避开其他项目的 `.env`。报告只保存允许的来源名、时间、状态、记录数量、耗时和错误类别，不保存 Token、错误原文、URL、原始行情或评分。
 
 `--zhitu-budget 60` 仅限制本次进程中每个 Token 的智兔配额计数；有多个 Token 时上限分别计算。它不是整个账户、AKShare 或所有 HTTP 请求的硬上限，也不等于实际计费数。MCP 复合工具、fallback 和底层重试可能发出多个请求；实际消耗以供应商后台为准。报告明确写 `upstream_request_count: not_measured`。

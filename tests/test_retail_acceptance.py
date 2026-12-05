@@ -286,3 +286,51 @@ def test_calendar_acceptance_uses_shanghai_date_and_handles_nontrading_day(monke
     report = new_report("0.2.3", 60, 60)
     anyio.run(partial(run_cases, Nontrading(), report))
     assert report["status"] == "PASS" and report["trade_date"] == "2026-09-04"
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("matching", "COMPLETE_SAMPLE"),
+    ("text_only", "COMPLETE_SAMPLE"),
+    ("conflicting", "MCP_ENVELOPE_MISMATCH"),
+    ("boolean_vs_number", "MCP_ENVELOPE_MISMATCH"),
+    ("malformed", "INVALID_MCP_RESPONSE"),
+    ("text_only_nan", "INVALID_MCP_RESPONSE"),
+    ("dual_infinity", "INVALID_MCP_RESPONSE"),
+    ("dual_negative_infinity", "INVALID_MCP_RESPONSE"),
+])
+def test_retail_acceptance_checks_both_mcp_envelopes_without_recording_payload(case, reason):
+    class DualSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool != "stock_search":
+                return response
+            text_payload = deepcopy(response.structured_content)
+            if case == "text_only":
+                response.structured_content = None
+            elif case == "conflicting":
+                text_payload["data"]["items"][0]["symbol"] = "private-fixture-value"
+            elif case == "boolean_vs_number":
+                text_payload["success"] = 1
+            elif case == "text_only_nan":
+                response.structured_content = None
+                text_payload["meta"]["private_value"] = float("nan")
+            elif case in {"dual_infinity", "dual_negative_infinity"}:
+                value = float("inf") if case == "dual_infinity" else float("-inf")
+                text_payload["meta"]["private_value"] = value
+                response.structured_content["meta"]["private_value"] = value
+            response.content = [SimpleNamespace(text="private-fixture-value" if case == "malformed"
+                                                else json.dumps(text_payload, indent=2, sort_keys=True))]
+            return response
+
+    session = DualSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["checks"][1]["reason"] == reason
+    assert "private-fixture-value" not in json.dumps(report)
+    if case in {"matching", "text_only"}:
+        assert report["status"] == "PASS"
+        assert len(session.calls) == 10
+    else:
+        assert report["status"] == "FAIL"
+        assert len(session.calls) == 2
+        assert "stock_quote" in report["remaining_tools"]
