@@ -183,7 +183,7 @@ Last Updated: 2026-09-05
 ## 4. Provider 路由（当前策略）
 
 - trading_calendar / stock_review：`akshare`
-- stock_search：`akshare` 主，`zhitu` 备。显式交易所代码（如 `sz000001` 或 `000001.SZ`）只匹配该交易所，不使用同号的其他交易所标的替代；裸代码仍可用于查找多个类别。若 AKShare 没有找到结果且有请求的目录读取失败，将尝试备用源；没有备用源时返回可重试的数据源错误，不把故障当成无匹配。
+- stock_search：`akshare` 主，`zhitu` 备。显式交易所代码（如 `sz000001` 或 `000001.SZ`）只匹配该交易所，不使用同号的其他交易所标的替代；裸代码仍可用于查找多个类别。若 AKShare 没有找到结果且有请求的目录读取失败，将尝试备用源；如果所有尝试都未返回匹配、并且任一路由读取失败，返回结构化数据源错误，而不是返回成功的零结果。只有实际尝试的路由均正常返回空结果时才返回成功的零结果。
 - market_overview：`mixed`
 - sector_lookup：`zhitu`
 - stock_history：

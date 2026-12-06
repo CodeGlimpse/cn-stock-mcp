@@ -1,5 +1,6 @@
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class StockSearchUseCase:
@@ -23,6 +24,15 @@ class StockSearchUseCase:
             ),
             should_fallback_result=lambda items: len(items) == 0,
         )
+        if not result and fallback_meta.last_error:
+            # An attempted route failed, so the other provider's empty
+            # result alone cannot establish that there were no matches.
+            failure = fallback_meta.last_error
+            raise ProviderError(
+                failure["error_code"],
+                "No match was returned and a requested search route was unavailable",
+                retryable=failure["retryable"],
+            )
         return {
             "items": result,
             "total": len(result),
