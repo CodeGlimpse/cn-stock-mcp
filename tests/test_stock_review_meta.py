@@ -414,3 +414,19 @@ def test_review_does_not_cache_empty_history_when_fallback_disabled(monkeypatch)
     assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)[0] == [row]
     assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)[0] == [row]
     assert len(calls) == 2
+
+
+def test_review_uses_distinct_finite_closes_when_preferred_baselines_are_missing():
+    from cn_stock_mcp.app.models.bar import Bar
+
+    uc = StockReviewUseCase()
+    first = Bar(time="2026-05-05", close=10, open=float("nan"), prev_close=float("nan"))
+    last = Bar(time="2026-05-06", close=12)
+    assert uc._window_return([first, last], None) == 20
+    assert uc._window_return([first, last.model_copy(update={"close": 10})], None) == 0
+    assert uc._window_return([first.model_copy(update={"open": 8}), last], None) == 50
+    assert uc._window_return([first.model_copy(update={"prev_close": 8, "open": 4}), last], None) == 50
+    assert uc._window_return([first], None) is None
+    assert uc._window_return([first, last.model_copy(update={"time": first.time})], None) is None
+    for invalid in (None, 0, -1, float("nan"), float("inf")):
+        assert uc._window_return([first, last.model_copy(update={"close": invalid})], None) is None

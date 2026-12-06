@@ -456,17 +456,15 @@ class StockReviewUseCase:
             return None
         subset = bars if not window or len(bars) <= window else bars[-window:]
         first, last = subset[0], subset[-1]
-        base = first.prev_close if first.prev_close is not None else first.open
-        if base is None:
-            # A close can be a baseline only when it precedes a distinct
-            # closing observation, not when it is the closing observation.
-            # Multiple rows for one session are not independent periods.
-            if str(first.time)[:10] == str(last.time)[:10]:
-                return None
-            base = first.close
-        if base in (None, 0) or last.close is None:
+        for base in (first.prev_close, first.open):
+            if self._usable_price(base):
+                return self._price_return(base, last.close)
+        # A closing point can serve as the baseline only if it precedes a
+        # distinct observable session. Do not infer more from duplicate rows.
+        first_day, last_day = self._session_date(first), self._session_date(last)
+        if not first_day or not last_day or first_day >= last_day:
             return None
-        return ((last.close - base) / base) * 100
+        return self._close_to_close(first, last)
 
     def _volatility(self, bars):
         returns = []
@@ -553,12 +551,19 @@ class StockReviewUseCase:
         return None
 
     @staticmethod
-    def _close_to_close(first, last) -> float | None:
-        base, close = first.close, last.close
-        if base is None or close is None or not (isfinite(base) and isfinite(close) and base > 0 and close > 0):
+    def _usable_price(value) -> bool:
+        return value is not None and isfinite(value) and value > 0
+
+    @classmethod
+    def _price_return(cls, base, close) -> float | None:
+        if not cls._usable_price(base) or not cls._usable_price(close):
             return None
         result = ((close - base) / base) * 100
         return result if isfinite(result) else None
+
+    @classmethod
+    def _close_to_close(cls, first, last) -> float | None:
+        return cls._price_return(first.close, last.close)
 
     def _benchmark_window_return(self, bars, start_date: str, end_date: str):
         observed = sorted(
