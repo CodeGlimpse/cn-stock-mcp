@@ -30,11 +30,11 @@ $venv = Join-Path $root "runtime\venv"
 $download = Join-Path $root "downloads\0.2.3"
 New-Item -ItemType Directory -Force -Path $download | Out-Null
 
-py -3.13 -m venv $venv
-if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
 $python = Join-Path $venv "Scripts\python.exe"
-& $python -m pip install --upgrade pip
-if ($LASTEXITCODE -ne 0) { throw "pip setup failed" }
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+    py -3.13 -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
+}
 & $python -m pip download --only-binary=:all: --no-deps --dest $download cn-stock-mcp==0.2.3
 if ($LASTEXITCODE -ne 0) { throw "fixed wheel download failed" }
 
@@ -55,25 +55,54 @@ $constraintExpected = ($constraintLine -split '\s+')[0].ToLowerInvariant()
 $constraintActual = (Get-FileHash -LiteralPath $constraints -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($constraintActual -ne $constraintExpected) { throw "runtime dependency constraints SHA256 mismatch" }
 
+# Reused venvs can contain different bytes with the same package version.
+# Check the active interpreter's pip-recorded archive digest rather than its version.
+$checkWheelOrigin = @'
+import json
+import re
+import sys
+from importlib import metadata
+
+expected, phase = sys.argv[1:]
+if not re.fullmatch(r"[0-9a-f]{64}", expected) or phase not in ("before", "after"):
+    raise SystemExit(1)
+try:
+    project = metadata.distribution("cn-stock-mcp")
+except metadata.PackageNotFoundError:
+    raise SystemExit(0 if phase == "before" else 1)
+try:
+    hashes = json.loads(project.read_text("direct_url.json") or "{}")["archive_info"]["hashes"]
+    matched = hashes["sha256"] == expected
+except (KeyError, TypeError, ValueError, OSError):
+    matched = False
+raise SystemExit(0 if matched else 1)
+'@
+$checkWheelOrigin | & $python -I - $expected before
+if ($LASTEXITCODE -ne 0) { throw "existing cn-stock-mcp does not have the verified wheel digest; use a new empty venv" }
+
 # The constraints file pins the tested Windows CPython 3.13 runtime closure;
 # it prevents a future PyPI dependency release from silently changing the
 # customer's installation.
 & $python -m pip install -c $constraints $wheel.FullName
 if ($LASTEXITCODE -ne 0) { throw "constrained wheel installation failed" }
+$checkWheelOrigin | & $python -I - $expected after
+if ($LASTEXITCODE -ne 0) { throw "installed cn-stock-mcp wheel digest could not be confirmed; stop before Host setup" }
 & $python -m pip check
 if ($LASTEXITCODE -ne 0) { throw "runtime dependency check failed" }
 ```
 
 记录安装版本、解释器路径、wheel 文件名、依赖约束文件名和校验结果，但不要记录 token。不要使用未固定版本的 `pip install cn-stock-mcp` 作为验收证据。如果 PyPI 包、GitHub Release、wheel、依赖约束文件或校验项任一不存在，或 SHA256 不匹配，停止部署，不要改装 GitHub `main` 分支。
 
+同版本号不代表同一个 wheel。如果已有环境未记录已核验 wheel 的 SHA256（例如来自索引或另一份同版本的 wheel），流程会停止。不要卸载或覆盖当前环境；将上面安装块的 `$venv` 改为同一运行目录下的新路径（例如 `runtime\venv-verified`），执行同一验证流程。现有配置文件和 Token 保持原处，通过后再更新 Host 的绝对启动路径。这里核对的是 pip 记录的安装来源，不是对已安装文件逐个重新计算校验值。
+
 解析并记录 Host 必须使用的绝对命令路径：
 
 ```powershell
-$mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe"
+$mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 (Resolve-Path -LiteralPath $mcpExe).Path
 ```
 
-不要假设该用户专用虚拟环境已加入 `PATH`。如果 `--doctor` 报告 `PATH` 无命令或指向另一份安装，不需要更改系统 `PATH`；请在 Host 中使用上面确认的绝对路径。
+后续命令继续使用安装块选定的 `$venv`、`$python` 和这里得到的 `$mcpExe`。换 PowerShell 会话时，用记录的同一虚拟环境绝对路径重新设置它们，不回退到旧环境。不要假设该用户专用虚拟环境已加入 `PATH`。如果 `--doctor` 报告 `PATH` 无命令或指向另一份安装，不需要更改系统 `PATH`；请在 Host 中使用上面确认的绝对路径。
 
 安装后的客户文档可通过以下命令定位；wheel 已携带部署文档和 Skill： 即使环境变量或工作目录的 `.env` 存在无效设置，`--help`、`--version` 和 `--docs-path` 仍可用于恢复；诊断会指出可识别的设置名称，不输出对应值。
 
@@ -86,9 +115,6 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 仅当**已安装的固定版本**包含 `verify_offline_setup.py` 时使用。首发旧版找不到时跳过本小节，不改装开发分支或其他版本，也不要据此判定安装失败。脚本不会安装软件、修改配置或请求行情。它会以 `--stdio` 直接启动 `--command` 指定的入口进行握手；仅 Python 模块自检正常，不代表指定入口可用。如果交付要求检查 10 个工具，先在约定用户环境中完成原有工具档配置，再指定 `--expected-tools 10`。
 
 ```powershell
-$runtime = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts"
-$python = Join-Path $runtime "python.exe"
-$mcpExe = Join-Path $runtime "cn-stock-mcp.exe"
 $docs = & $mcpExe --docs-path
 if ($LASTEXITCODE -ne 0 -or -not $docs) { throw "找不到已安装的 cn-stock-mcp 文档目录" }
 $docs = $docs.Trim()
@@ -104,8 +130,10 @@ if (Test-Path -LiteralPath $verify -PathType Leaf) {
 
 ### 3. 创建配置并交给用户填 token
 
+仅在目标配置尚不存在时使用下列命令。恢复安装时保留已有配置和 Token，不使用 `--force`。
+
 ```powershell
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --init-config
+& $mcpExe --init-config
 ```
 
 向用户展示配置文件路径，然后暂停：由用户手动打开该文件，在 `zhitu.tokens.primary` 中填写 token。Agent 只可继续执行状态检查，不得读取文件内容。
@@ -113,9 +141,9 @@ if (Test-Path -LiteralPath $verify -PathType Leaf) {
 ### 4. 本地检查与经授权的真实验收
 
 ```powershell
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --version
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --doctor --json
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --list-tools --json
+& $mcpExe --version
+& $mcpExe --doctor --json
+& $mcpExe --list-tools --json
 ```
 
 `--doctor` 可因跳过网络检查显示 `WARN`，但退出码必须为 0。`--list-tools --json` 会返回 retail 工具目录及其 schema，必须只包含 `retail_v1_preview` 的 10 个工具。输出中允许出现工具名称、schema、版本、脱敏配置路径和状态，但不得出现 token 原文、尾号或带凭据 URL 查询参数。
@@ -124,7 +152,7 @@ if (Test-Path -LiteralPath $verify -PathType Leaf) {
 
 ### 5. 配置 Host
 
-先看 [Windows 共同准备](WINDOWS_AGENT_SETUP.md)，再从 [13 款配置总表](HOST_CONFIG_TEMPLATES.md) 选择实际软件。按该客户端专页的格式填写程序绝对路径与 `--stdio`；OpenCode 的命令数组、VS Code 的 `servers` 等结构不能与其他模板混用。
+先看 [Windows 共同准备](WINDOWS_AGENT_SETUP.md)，再从 [13 款配置总表](HOST_CONFIG_TEMPLATES.md) 选择实际软件。按该客户端专页的格式填写上面确认的 `$mcpExe` 绝对路径与 `--stdio`，不要照搬模板的默认路径；OpenCode 的命令数组、VS Code 的 `servers` 等结构不能与其他模板混用。
 
 修改前备份并合并配置，保留其他字段。环境变量只放配置路径、工具档及编码选项；Token 仍由客户本人保管在 MCP 配置文件中。
 
