@@ -12,6 +12,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     REVIEW_METRIC_SCHEMA,
     SENTIMENT_SCORE_SCHEMA,
+    SENTIMENT_SCORE_SCHEMA_NAME,
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -407,11 +408,12 @@ class MarketBriefUseCase:
     def _build_index_ranking(self, indices: list[Quote]) -> list[dict]:
         ranked = []
         for q in indices:
+            change_percent = q.change_percent
             ranked.append(
                 {
                     "symbol": q.symbol,
                     "name": q.name,
-                    "change_percent": q.change_percent,
+                    "change_percent": change_percent if change_percent is not None and isfinite(change_percent) else None,
                     "change": q.change,
                     "price": q.price,
                     "source": q.source,
@@ -456,6 +458,12 @@ class MarketBriefUseCase:
         up = breadth.get("limit_up_count")
         down = breadth.get("limit_down_count")
         strong = breadth.get("strong_count")
+        known = [item for item in index_ranking if item.get("change_percent") is not None]
+        if not known and up is None and down is None and strong is None:
+            return {
+                "score": None, "normalized_score": None, "label": "unknown", "label_zh": "未知",
+                "score_semantics": SENTIMENT_SCORE_SCHEMA_NAME,
+            }
 
         if up is not None:
             if up >= 80:
@@ -477,7 +485,6 @@ class MarketBriefUseCase:
             elif strong >= 150:
                 score += 0.5
 
-        known = [item for item in index_ranking if item.get("change_percent") is not None]
         strongest = known[0].get("change_percent") if known else None
         weakest = known[-1].get("change_percent") if known else None
         if strongest is not None and strongest >= 1.5:
@@ -500,6 +507,7 @@ class MarketBriefUseCase:
 
     def _build_structure(self, index_ranking: list[dict], breadth: dict) -> dict:
         index_count = len(index_ranking)
+        observed_count = sum(item.get("change_percent") is not None for item in index_ranking)
         advancing_count = sum(1 for item in index_ranking if item.get("change_percent") is not None and item.get("change_percent") > 0)
         declining_count = sum(1 for item in index_ranking if item.get("change_percent") is not None and item.get("change_percent") < 0)
         spread = breadth.get("limit_up_down_spread") or 0
@@ -520,10 +528,11 @@ class MarketBriefUseCase:
 
         return {
             "coverage_ratio": 1.0 if index_count else 0.0,
-            "positive_ratio": (advancing_count / index_count) if index_count else 0.0,
+            "positive_ratio": (advancing_count / index_count) if index_count and observed_count == index_count else None,
             "stronger_ratio": None,
             "high_volume_ratio": None,
             "index_count": index_count,
+            "index_change_observed_count": observed_count,
             "advancing_index_count": advancing_count,
             "declining_index_count": declining_count,
             "tags": tags,
@@ -577,7 +586,9 @@ class MarketBriefUseCase:
         known = [item for item in index_ranking if item.get("change_percent") is not None]
         strongest = known[0].get("change_percent") if known else None
         weakest = known[-1].get("change_percent") if known else None
-        spread = breadth.get("limit_up_down_spread") or 0
+        observed_spread = breadth.get("limit_up_down_spread")
+        has_observation = bool(known) or observed_spread is not None
+        spread = observed_spread or 0
         score = 0.0
         if spread > 0:
             score += 1.0
@@ -592,13 +603,15 @@ class MarketBriefUseCase:
             label, label_zh = "broad_advance", "普涨轮动"
         elif spread < 0 and weakest is not None and weakest < 0:
             label, label_zh = "broad_decline", "普跌走弱"
-        else:
+        elif has_observation:
             label, label_zh = "mixed_rotation", "混合轮动"
+        else:
+            label, label_zh = "unknown", "未知"
 
         return {
             "label": label,
             "label_zh": label_zh,
-            "score": round(score, 2),
+            "score": round(score, 2) if has_observation else None,
             "positive_ratio": None,
             "negative_ratio": None,
             "outperform_ratio": None,
@@ -709,7 +722,7 @@ class MarketBriefUseCase:
         for q in indices[:4]:
             name = getattr(q, "name", None) or getattr(q, "symbol", "指数")
             cp = getattr(q, "change_percent", None)
-            if cp is None:
+            if cp is None or not isfinite(cp):
                 index_parts.append(f"{name} 涨跌幅未知")
             else:
                 index_parts.append(f"{name} {cp:.2f}%")

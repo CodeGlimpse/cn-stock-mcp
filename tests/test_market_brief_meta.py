@@ -449,3 +449,54 @@ def test_undated_brief_uses_only_same_day_observed_indices(monkeypatch):
     assert result["meta"]["overview"]["excluded_index_timestamps"] == {
         "399001.SZ": "different_shanghai_date", "399006.SZ": "timestamp_unavailable", "899050.BJ": "timestamp_in_future",
     }
+
+
+def test_market_brief_does_not_label_price_only_index_sample_neutral(monkeypatch):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    provider = usecase.router.providers["akshare"]
+    original = provider.get_market_overview
+
+    def price_only(market):
+        payload = original(market)
+        payload["indices"][0].change_percent = None
+        payload["indices"][0].change = None
+        payload["indices"][0].prev_close = None
+        return payload
+
+    monkeypatch.setattr(provider, "get_market_overview", price_only)
+    result = usecase.execute(MarketBriefRequest(include_pools=False))
+    assert result["index_ranking"][0]["price"] == 101
+    assert result["stats"]["avg_return"] is None
+    assert result["sentiment"]["label"] == result["rotation"]["label"] == "unknown"
+    assert result["structure"]["index_change_observed_count"] == 0
+    assert result["structure"]["positive_ratio"] is None
+    assert result["sentiment"]["score"] is None and result["rotation"]["score"] is None
+    assert "情绪 未知" in result["summary"]
+
+    def nonfinite(market):
+        payload = price_only(market)
+        payload["indices"][0].change_percent = float("nan")
+        return payload
+
+    monkeypatch.setattr(provider, "get_market_overview", nonfinite)
+    unavailable = usecase.execute(MarketBriefRequest(include_pools=False))
+    assert unavailable["structure"]["index_change_observed_count"] == 0
+    assert "涨跌幅未知" in unavailable["summary"] and "nan" not in unavailable["summary"]
+
+    # Existing genuinely observed pools still suffice for market signals.
+    breadth = usecase.execute(MarketBriefRequest(include_pools=True))
+    assert breadth["sentiment"]["score"] is not None and breadth["rotation"]["score"] is not None
+
+    def measured_flat(market):
+        payload = original(market)
+        payload["indices"][0].change_percent = 0.0
+        return payload
+
+    monkeypatch.setattr(provider, "get_market_overview", measured_flat)
+    flat = usecase.execute(MarketBriefRequest(include_pools=False))
+    assert flat["structure"]["index_change_observed_count"] == 1
+    assert flat["stats"]["avg_return"] == flat["structure"]["positive_ratio"] == 0
+    assert flat["sentiment"]["label"] == "neutral" and flat["rotation"]["score"] == 0
