@@ -255,3 +255,58 @@ def test_stock_history_reports_requested_and_effective_adjustment_separately(mon
             }
         else:
             assert "adjustment" not in result["meta"]
+
+
+def test_daily_history_dedupes_identical_sessions_and_retries_conflicting_candles(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    use_case.router = _Router()
+    rows = {
+        "zhitu": [
+            Bar(time="2026-05-02", close=20, volume=0),
+            Bar(time="2026-05-01T16:00:00Z", close=20, volume=0),
+            Bar(time="2026-05-03", close=21, volume=2),
+        ],
+        "akshare": [Bar(time="2026-05-02", close=19, volume=0)],
+    }
+    calls = []
+    def provider(name):
+        def load(**_request):
+            calls.append(name)
+            return rows[name]
+        return SimpleNamespace(get_history=load)
+
+    monkeypatch.setattr(use_case.router, "get_provider", provider)
+    args = {"symbol": "000001.SZ", "interval": "1d", "start_date": "2026-05-02", "end_date": "2026-05-03"}
+    identical = use_case.execute(StockHistoryRequest(**args))
+    assert calls == ["zhitu"] and identical["source"] == "zhitu"
+    assert [item.close for item in identical["items"]] == [20, 21]
+    assert identical["meta"]["duplicate_daily_rows_across_attempts"] == 1
+
+    rows["zhitu"][1] = Bar(time="2026-05-01T16:00:00Z", close=22, volume=0)
+    calls.clear()
+    fallback = use_case.execute(StockHistoryRequest(**args))
+    assert calls == ["zhitu", "akshare"] and fallback["meta"]["used_fallback"]
+    assert [item.close for item in fallback["items"]] == [19]
+    assert fallback["items"][0].volume == 0
+    assert fallback["meta"]["attempts_with_conflicting_daily_bars"] == 1
+
+
+
+def test_validation_prev_close_uses_only_distinct_unambiguous_observed_sessions():
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    bars = [Bar(time="2026-05-01", close=8), Bar(time="2026-05-02", close=10),
+            Bar(time="2026-05-02", close=10), Bar(time="2026-05-03", close=11)]
+    AKShareProvider._fill_distinct_daily_prev_close(bars)
+    assert [bar.prev_close for bar in bars] == [None, 8, 8, 10]
+
+    conflict = [Bar(time="2026-05-01", close=8), Bar(time="2026-05-01", close=9),
+                Bar(time="2026-05-02", close=10), Bar(time="2026-05-03", close=11, prev_close=6)]
+    AKShareProvider._fill_distinct_daily_prev_close(conflict)
+    assert [bar.prev_close for bar in conflict] == [None, None, None, 6]

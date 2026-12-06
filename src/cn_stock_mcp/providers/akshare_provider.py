@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from inspect import signature
 from io import StringIO
+from math import isfinite
 from threading import Lock, RLock, local
 
 import requests
@@ -214,6 +215,32 @@ class AKShareProvider:
             if bar.prev_close is None:
                 bar.prev_close = prev_close
             prev_close = bar.close if bar.close is not None else prev_close
+        return bars
+
+    @staticmethod
+    def _fill_distinct_daily_prev_close(bars: list[Bar]) -> list[Bar]:
+        """Derive prior close from a distinct, unambiguous observed provider day."""
+        sessions: dict[date, list[Bar]] = {}
+        for bar in bars:
+            day_text = bar.time[:10]
+            try:
+                day = date.fromisoformat(day_text)
+            except ValueError:
+                continue
+            if day.isoformat() == day_text:
+                sessions.setdefault(day, []).append(bar)
+        previous_close = None
+        for day in sorted(sessions):
+            group = sessions[day]
+            for bar in group:
+                if bar.prev_close is None:
+                    bar.prev_close = previous_close
+            close = group[0].close
+            previous_close = (
+                close if close is not None and isfinite(close) and close > 0
+                and all(bar.close == close for bar in group)
+                else None
+            )
         return bars
 
     def _aggregate_bars(self, bars: list[Bar], interval: str) -> list[Bar]:
@@ -487,10 +514,20 @@ class AKShareProvider:
         cutoff = original_start.replace("-", "")
         return [b for b in bars if str(b.time)[:10].replace("-", "") >= cutoff]
 
-    def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None):
+    def get_daily_history_for_validation(self, **kwargs):
+        # Retain all daily rows in the fetched payload for session validation.
+        # This does not change the upstream limit or any other consumer.
+        return self.get_history(**kwargs, apply_local_limit=False)
+
+    def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None,
+                    *, apply_local_limit: bool = True):
         lib = self._require_ak()
 
         original_start = start
+        fill_prev_close = (
+            self._fill_distinct_daily_prev_close
+            if interval == "1d" and not apply_local_limit else self._fill_prev_close
+        )
 
         if sec_type == "index":
             if interval not in {"1d", "1w", "1M"}:
@@ -510,9 +547,9 @@ class AKShareProvider:
                 raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare index history failed: {exc}", retryable=True) from exc
             rows = df.to_dict(orient="records")
             bars = [adapt_akshare_bar_row(row) for row in rows]
-            bars = self._fill_prev_close(bars)
+            bars = fill_prev_close(bars)
             bars = self._trim_before(bars, original_start)
-            if limit:
+            if limit and (apply_local_limit or interval != "1d"):
                 bars = bars[-limit:]
             return bars
 
@@ -543,9 +580,9 @@ class AKShareProvider:
                 raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare fund history failed: {exc}", retryable=True) from exc
             rows = frame.to_dict(orient="records")
             bars = [adapt_akshare_bar_row(row) for row in rows]
-            bars = self._fill_prev_close(bars)
+            bars = fill_prev_close(bars)
             bars = self._trim_before(bars, original_start)
-            if limit:
+            if limit and (apply_local_limit or interval != "1d"):
                 bars = bars[-limit:]
             return bars
 
@@ -603,7 +640,7 @@ class AKShareProvider:
         except Exception:
             pass
 
-        bars = self._fill_prev_close(bars)
+        bars = fill_prev_close(bars)
         bars = self._trim_before(bars, original_start)
 
         if interval == "1d":
@@ -611,7 +648,7 @@ class AKShareProvider:
         else:
             result = self._aggregate_bars(bars, interval)
 
-        if limit:
+        if limit and (apply_local_limit or interval != "1d"):
             result = result[-limit:]
         return result
 

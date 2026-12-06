@@ -24,6 +24,12 @@ def _observed_daily_time(item) -> datetime | None:
     return None
 
 
+def _daily_values(item) -> tuple:
+    # Compare the actual candle values, not the formatting of the date.
+    fields = ("open", "high", "low", "close", "volume", "turnover", "prev_close")
+    return tuple(item.get(name) if isinstance(item, Mapping) else getattr(item, name, None) for name in fields)
+
+
 class StockHistoryUseCase:
     def __init__(self) -> None:
         self.router = ProviderRouter()
@@ -54,14 +60,16 @@ class StockHistoryUseCase:
                 sec_type=resolved.sec_type,
                 preferred=getattr(request, "provider", None),
             )
-        bounded_daily = request.interval == "1d" and bool(request.start_date or request.end_date)
+        daily = request.interval == "1d"
+        bounded_daily = daily and bool(request.start_date or request.end_date)
         start = date.fromisoformat(request.start_date) if bounded_daily and request.start_date else None
         end = date.fromisoformat(request.end_date) if bounded_daily and request.end_date else None
-        excluded_rows = 0
+        excluded_rows = duplicate_rows = conflicting_attempts = 0
 
         def load(provider):
-            nonlocal excluded_rows
-            rows = provider.get_history(
+            nonlocal excluded_rows, duplicate_rows, conflicting_attempts
+            fetch = getattr(provider, "get_daily_history_for_validation", None) if daily else None
+            rows = (fetch or provider.get_history)(
                 symbol=resolved.symbol,
                 sec_type=resolved.sec_type,
                 interval=request.interval,
@@ -70,16 +78,32 @@ class StockHistoryUseCase:
                 limit=request.limit,
                 adjust=effective_adjust,
             )
-            if not bounded_daily or not rows:
+            if not daily or not rows:
                 return rows
             matched = []
+            sessions: dict[date, tuple] = {}
             for row in rows:
                 observed = _observed_daily_time(row)
-                if observed is None or (start and observed.date() < start) or (end and observed.date() > end):
+                day = observed.date() if observed is not None else None
+                if bounded_daily and (day is None or (start and day < start) or (end and day > end)):
                     excluded_rows += 1
-                else:
-                    matched.append((observed, row))
-            matched.sort(key=lambda pair: pair[0])
+                    continue
+                if day is not None:
+                    values = _daily_values(row)
+                    if day in sessions:
+                        if values != sessions[day]:
+                            conflicting_attempts += 1
+                            raise ProviderError(
+                                "PROVIDER_BAD_RESPONSE",
+                                "History source returned conflicting daily bars for one Shanghai session",
+                                retryable=True,
+                            )
+                        duplicate_rows += 1
+                        continue
+                    sessions[day] = values
+                matched.append((observed, row))
+            if bounded_daily:
+                matched.sort(key=lambda pair: pair[0])
             return [row for _, row in matched[-request.limit:]]
 
         items, fallback_meta = run_with_fallback_meta(
@@ -131,6 +155,11 @@ class StockHistoryUseCase:
                 "end_date": end.isoformat() if end else None,
                 "excluded_rows_across_attempts": excluded_rows,
             }
+
+        if duplicate_rows:
+            meta["duplicate_daily_rows_across_attempts"] = duplicate_rows
+        if conflicting_attempts:
+            meta["attempts_with_conflicting_daily_bars"] = conflicting_attempts
 
         if request.interval in {"1w", "1M"}:
             # Only AKShare's stock route fetches daily bars and aggregates

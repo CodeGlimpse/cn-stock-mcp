@@ -959,14 +959,20 @@ class ZhituProvider:
             params["lt"] = limit
         return params
 
-    def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None):
+    def get_daily_history_for_validation(self, **kwargs):
+        # Retain all daily rows in the fetched payload for session validation.
+        # This does not change the upstream limit or any other consumer.
+        return self.get_history(**kwargs, apply_local_limit=False)
+
+    def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None,
+                    *, apply_local_limit: bool = True):
         normalized = normalize_symbol(symbol)
         mapped = self._map_zhitu_interval(interval)
 
         if sec_type == "index":
             params = self._build_zhitu_history_params(start=start, end=end, limit=limit)
             raw = self._unwrap_list(self._get_json(f"/hz/history/fsjy/{normalized}/{mapped}", params=params), "history")
-            if limit and isinstance(raw, list):
+            if limit and (apply_local_limit or interval != "1d") and isinstance(raw, list):
                 raw = raw[-limit:]
             return [adapt_zhitu_bar(item) for item in raw]
 
@@ -976,7 +982,7 @@ class ZhituProvider:
         adjust_code = self._map_zhitu_adjust(interval, adjust)
         params = self._build_zhitu_history_params(start=start, end=end, limit=limit)
         raw = self._unwrap_list(self._get_json(f"/hs/history/{normalized}/{mapped}/{adjust_code}", params=params), "history")
-        if limit and isinstance(raw, list):
+        if limit and (apply_local_limit or interval != "1d") and isinstance(raw, list):
             raw = raw[-limit:]
         return [adapt_zhitu_bar(item) for item in raw]
 
