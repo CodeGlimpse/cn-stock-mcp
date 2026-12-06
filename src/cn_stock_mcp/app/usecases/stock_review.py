@@ -312,6 +312,7 @@ class StockReviewUseCase:
                 limit=limit,
                 adjust=adjust,
             ),
+            should_fallback_result=lambda rows: not rows,
         )
         result = (
             items,
@@ -324,7 +325,10 @@ class StockReviewUseCase:
                 "interval": interval,
             },
         )
-        self.history_cache.set(cache_key, result)
+        # An upstream can recover or publish the requested rows after an
+        # empty response. Do not suppress a subsequent attempt for the TTL.
+        if items:
+            self.history_cache.set(cache_key, result)
         return result
 
     def _fetch_index_history(self, symbol: str, start_date: str, end_date: str):

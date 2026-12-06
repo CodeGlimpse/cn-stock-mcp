@@ -360,3 +360,57 @@ def test_stock_review_window_return_requires_independent_start_and_end_prices():
     assert uc._window_return([first.model_copy(update={"open": 10.0})], 5) == 0
     assert uc._window_return([first.model_copy(update={"prev_close": 8.0, "open": 10.0})], 5) == 25
     assert uc._window_return([first, Bar(time="2026-05-07", close=10.0)], 5) == 0
+
+
+def test_review_tries_history_fallback_after_primary_returned_empty(monkeypatch):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    usecase = StockReviewUseCase()
+    usecase.history_cache = CacheService()
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="akshare", fallback=["zhitu"]))
+    calls = []
+    row = Bar(time="2026-05-06", close=10)
+
+    class Provider:
+        def __init__(self, name):
+            self.name = name
+
+        def get_history(self, **kwargs):
+            calls.append(self.name)
+            return [row] if self.name == "zhitu" else []
+
+    monkeypatch.setattr(usecase.router, "get_provider", Provider)
+    bars, meta = usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)
+    assert bars == [row]
+    assert meta["attempted"] == ["akshare", "zhitu"] and meta["final_provider"] == "zhitu"
+    assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20) == (bars, meta)
+    assert calls == ["akshare", "zhitu"]
+
+
+def test_review_does_not_cache_empty_history_when_fallback_disabled(monkeypatch):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    usecase = StockReviewUseCase()
+    usecase.history_cache = CacheService()
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="akshare", fallback=[]))
+    calls = []
+    row = Bar(time="2026-05-06", close=10)
+
+    class Provider:
+        def get_history(self, **kwargs):
+            calls.append(kwargs["symbol"])
+            return [] if len(calls) == 1 else [row]
+
+    def get_provider(name):
+        assert name == "akshare"
+        return Provider()
+
+    monkeypatch.setattr(usecase.router, "get_provider", get_provider)
+    assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)[0] == []
+    assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)[0] == [row]
+    assert usecase._fetch_history("000001.SZ", "1d", end_date="2026-05-06", limit=20)[0] == [row]
+    assert len(calls) == 2
