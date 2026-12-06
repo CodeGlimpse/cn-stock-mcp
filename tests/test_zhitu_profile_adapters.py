@@ -221,3 +221,25 @@ def test_unlock_future_schedule_does_not_require_reported_quantity(monkeypatch):
     date_only_risk = build_unlock_risk([dated_only])
     assert date_only_risk["has_future_unlock"] is True
     assert date_only_risk["total_unlock_value"] is None
+
+
+def test_corporate_history_requires_observed_lists_and_redacts_invalid_envelopes():
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    rows = ZhituProvider._corporate_history_rows
+    fields = {"send", "cdate"}
+    assert rows([], "dividend", fields) == []
+    assert rows({"success": True, "data": []}, "dividend", fields) == []
+    value = {"send": 0, "cdate": "2026-05-06"}
+    assert rows({"data": [value]}, "dividend", fields) == [value]
+    assert rows([{}, value], "dividend", fields) == [value]
+    for malformed in (None, {"data": None}, {"data": {}, "items": []}, {"unexpected": []},
+                      {"error": "synthetic sensitive body", "data": []},
+                      {"success": False, "data": []}, [{}], [None, "bad"]):
+        with pytest.raises(ProviderError) as exc:
+            rows(malformed, "dividend", fields)
+        assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
+        assert "synthetic sensitive body" not in str(exc.value)

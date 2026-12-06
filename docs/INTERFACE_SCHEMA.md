@@ -414,3 +414,6 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 
 `valuation_rank` 的 PE 只比较有限正数。负值或零仍保留为供应商原始 PE，但不占 PE 排名，也不作为“样本内相对估值较低”的证据；按 PE 展示时排在有效 PE 之后。若另有可比 PB，仍能按样本内 PB 相对位置分类。`pe_available_count` 是返回样本的非空 PE 数，`pe_comparable_count` 是其中可参与 PE 比较的数量。
+
+
+智途分红、解禁与季度业绩源只有返回明确的列表（可为空）才算完成查询。应用错误、空载荷或没有可识别记录的非空载荷会标为分区失败，不会被当作“没有事件”。事件日历仍保留其他可用分区；最近事件的覆盖状态以 `schedule_coverage` 为准。

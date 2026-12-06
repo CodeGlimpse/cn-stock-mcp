@@ -1099,6 +1099,22 @@ class ZhituProvider:
             rows.sort(key=lambda item: item["score"], reverse=True)
             return rows
 
+    @staticmethod
+    def _corporate_history_rows(raw, section: str, fields: set[str]) -> list[dict]:
+        # Only an explicit list (including an empty one) establishes a
+        # completed listing. In particular, a 200/null or application-error
+        # envelope is not evidence that the company has no events.
+        if isinstance(raw, dict) and not raw.get("error") and raw.get("success") is not False:
+            raw = next((raw[key] for key in ("data", "items", "list") if key in raw), None)
+        if isinstance(raw, list):
+            rows = [row for row in raw if isinstance(row, dict) and fields.intersection(row)]
+            if rows or not raw:
+                return rows
+        raise ProviderError(
+            "PROVIDER_UNAVAILABLE", f"Zhitu corporate history could not establish a {section} listing",
+            retryable=True,
+        )
+
     def get_profile(self, symbol: str, include: list[str] | None = None):
         from cn_stock_mcp.app.models.profile import StockProfile, StockProfileDetail
 
@@ -1120,15 +1136,18 @@ class ZhituProvider:
 
         if "dividends" in include:
             raw = self._get_json(f"/hs/gs/jnff/{code}")
-            dividends = [adapt_zhitu_dividend(item) for item in raw if isinstance(item, dict)]
+            rows = self._corporate_history_rows(raw, "dividend", {"sdate", "give", "change", "send", "line", "cdate", "edate"})
+            dividends = [adapt_zhitu_dividend(item) for item in rows]
 
         if "unlocks" in include:
             raw = self._get_json(f"/hs/gs/jjxs/{code}")
-            unlocks = [adapt_zhitu_unlock(item) for item in raw if isinstance(item, dict)]
+            rows = self._corporate_history_rows(raw, "unlock", {"rdate", "ramount", "rprice", "batch", "pdate"})
+            unlocks = [adapt_zhitu_unlock(item) for item in rows]
 
         if "profits" in include:
             raw = self._get_json(f"/hs/gs/jdlr/{code}")
-            quarter_profits = [adapt_zhitu_quarter_profit(item) for item in raw if isinstance(item, dict)]
+            rows = self._corporate_history_rows(raw, "profit", {"date", "reven", "nprof", "eps"})
+            quarter_profits = [adapt_zhitu_quarter_profit(item) for item in rows]
 
         if "valuation" in include:
             quote = self.get_quote(normalized, "stock")
