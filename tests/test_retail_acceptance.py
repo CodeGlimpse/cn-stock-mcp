@@ -13,9 +13,9 @@ from scripts.verify_retail_acceptance import TOOLS, assess, main, new_report, re
 
 
 def envelope(tool="stock_quote"):
-    item = {"symbol": "000001.SZ", "price": 10.5, "source": "akshare"}
+    item = {"symbol": "000001.SZ", "sec_type": "stock", "price": 10.5, "source": "akshare"}
     data = {
-        "source": "akshare", "items": [item], "summary": "Fixture summary",
+        "source": "akshare", "symbol": "000001.SZ", "items": [item], "summary": "Fixture summary",
         "date": "2026-09-04", "recent_trading_days": ["2026-09-03", "2026-09-04"],
         "session_context": {
             "schema": "market_session_context_v1", "session_status": "post_close", "timezone": "Asia/Shanghai",
@@ -27,7 +27,7 @@ def envelope(tool="stock_quote"):
         "themes": [{"sector_name": "银行"}, {"sector_name": "保险"}],
     }
     if tool == "stock_snapshot":
-        data["items"] = [{"quote": item, "history": {"items": [{"close": 10.5}]}}]
+        data["items"] = [{"resolved_symbol": "000001.SZ", "quote": item, "history": {"items": [{"close": 10.5}]}}]
     return {
         "success": True, "data": data, "error": None,
         "meta": {
@@ -334,3 +334,47 @@ def test_retail_acceptance_checks_both_mcp_envelopes_without_recording_payload(c
         assert report["status"] == "FAIL"
         assert len(session.calls) == 2
         assert "stock_quote" in report["remaining_tools"]
+
+
+@pytest.mark.parametrize("tool,field", [
+    ("stock_search", "stock"),
+    ("stock_quote", "symbol"),
+    ("stock_history", "symbol"),
+    ("stock_snapshot", "resolved_symbol"),
+    ("stock_snapshot", "quote_symbol"),
+    ("stock_review", "symbol"),
+    ("watchlist_review", "symbol"),
+])
+def test_retail_acceptance_rejects_wrong_sample_without_retaining_identity(tool, field):
+    payload = envelope(tool)
+    data = payload["data"]
+    wrong = "999999.PRIVATE"
+    if tool in {"stock_history", "stock_review"}:
+        data["symbol"] = wrong
+    elif field == "stock":
+        data["items"][0]["sec_type"] = "fund"
+    elif field == "quote_symbol":
+        data["items"][0]["quote"]["symbol"] = wrong
+    else:
+        data["items"][0][field] = wrong
+    entry = assess(tool, payload, elapsed_ms=1)
+    assert (entry["status"], entry["reason"]) == ("FAIL", "SAMPLE_IDENTITY_MISMATCH")
+    assert wrong not in json.dumps(entry)
+
+
+def test_retail_search_allows_other_candidates_but_requires_expected_stock():
+    payload = envelope("stock_search")
+    payload["data"]["items"].insert(0, {"symbol": "999999.PRIVATE", "sec_type": "stock"})
+    entry = assess("stock_search", payload, elapsed_ms=1)
+    assert entry["status"] == "PASS" and entry["record_counts"]["items"] == 2
+    payload["data"]["items"].pop()
+    assert assess("stock_search", payload, elapsed_ms=1)["reason"] == "SAMPLE_IDENTITY_MISMATCH"
+
+
+@pytest.mark.parametrize("alias,status", [
+    ("sz000001", "PASS"), ("000001.sz", "PASS"), ("000001", "FAIL"), ("sh000001", "FAIL"),
+])
+def test_retail_sample_accepts_only_explicit_matching_exchange_alias(alias, status):
+    payload = envelope("stock_quote")
+    payload["data"]["items"][0]["symbol"] = alias
+    assert assess("stock_quote", payload, elapsed_ms=1)["status"] == status

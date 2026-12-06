@@ -23,6 +23,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 
+SAMPLE_SYMBOL = "000001.SZ"
+
+
 TOOLS = (
     "trading_calendar", "stock_search", "stock_quote", "stock_history",
     "stock_snapshot", "stock_review", "watchlist_review", "market_brief",
@@ -99,7 +102,7 @@ def _error_code(value: Any) -> str:
 
 def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
     """Small fixed samples; theme discovery uses only the retail tool surface."""
-    symbol = "000001.SZ"
+    symbol = SAMPLE_SYMBOL
     trade_date = context.get("trade_date")
     requests = {
         "trading_calendar": {"market": "CN", "recent_limit": 5},
@@ -114,6 +117,31 @@ def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
         "sector_review": {"sector_name": context.get("sector_name"), "sector_type": "primary", "trade_date": trade_date, "top_n": 1, "limit": 2},
     }
     return requests[tool]
+
+
+def _matches_sample_identity(tool: str, data: dict[str, Any]) -> bool:
+    """Bind complete fixed-security responses to the exact requested sample."""
+    from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
+
+    def is_sample(value: Any) -> bool:
+        return isinstance(value, str) and normalize_qualified_search_symbol(value) == SAMPLE_SYMBOL
+
+    if tool == "stock_search":
+        return any(isinstance(item, dict) and item.get("sec_type") == "stock"
+                   and is_sample(item.get("symbol")) for item in data["items"])
+    if tool in {"stock_history", "stock_review"}:
+        return is_sample(data.get("symbol"))
+    if tool in {"stock_quote", "stock_snapshot", "watchlist_review"}:
+        rows = data["items"]
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            return False
+        row = rows[0]
+        if tool == "stock_snapshot":
+            quote = row.get("quote")
+            return (is_sample(row.get("resolved_symbol"))
+                    and isinstance(quote, dict) and is_sample(quote.get("symbol")))
+        return is_sample(row.get("symbol"))
+    return True
 
 
 def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False) -> dict[str, Any]:
@@ -202,6 +230,8 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
         or (tool in {"stock_quote", "stock_snapshot"} and "freshness_unknown" in flags)
     ):
         result.update(status="PARTIAL", reason="UNVERIFIED_SOURCE_OR_TIME")
+    elif not _matches_sample_identity(tool, data):
+        result.update(status="FAIL", reason="SAMPLE_IDENTITY_MISMATCH")
     return result
 
 
