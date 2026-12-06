@@ -225,3 +225,33 @@ def test_bounded_daily_history_distinguishes_bad_dates_empty_and_provider_error(
     with pytest.raises(ProviderError) as timeout:
         use_case.execute(request)
     assert timeout.value.code == "PROVIDER_TIMEOUT"
+
+
+def test_stock_history_reports_requested_and_effective_adjustment_separately(monkeypatch):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    requests = []
+    class History:
+        def get_history(self, **kwargs):
+            requests.append(kwargs)
+            return [Bar(time="2026-05-06", close=10)]
+
+    monkeypatch.setattr(use_case.router, "choose_provider", lambda **_: ProviderSelection(primary="zhitu"))
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: History())
+    for symbol, interval, requested, applied, reason in [
+        ("600519.SH", "5", "qfq", "none", "intraday_unadjusted_only"),
+        ("000001.SH", "1d", "hfq", "none", "index_unadjusted_only"),
+        ("600519.SH", "1d", "qfq", "qfq", None),
+        ("600519.SH", "5m", "none", "none", None),
+    ]:
+        result = use_case.execute(StockHistoryRequest(symbol=symbol, interval=interval, adjust=requested))
+        assert requests[-1]["adjust"] == applied and result["adjust"] == applied
+        if reason:
+            assert result["meta"]["adjustment"] == {
+                "requested": requested, "applied": applied, "status": "downgraded_unadjusted", "reason": reason,
+            }
+        else:
+            assert "adjustment" not in result["meta"]

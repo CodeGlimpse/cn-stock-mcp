@@ -51,7 +51,7 @@ PYTHONPATH=src python -m cn_stock_mcp.main --tool stock_history --payload '{"sym
 ### stock_history(stock) 分钟级 / 复权样例
 
 ```bash
-# 股票 5 分钟（分钟级自动按不复权请求）
+# 股票 5 分钟（实际按不复权请求，响应 adjust=none，原请求值见 meta.adjustment）
 PYTHONPATH=src python -m cn_stock_mcp.main --tool stock_history --payload '{"symbol":"600519.SH","sec_type":"stock","interval":"5","start_date":"2026-05-07","end_date":"2026-05-07","limit":20,"adjust":"qfq"}'
 
 # 股票日线前复权

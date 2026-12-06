@@ -5315,6 +5315,8 @@ Generate a review summary for a stock on a trade date or over a date range.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+响应的 `data.adjust` 表示实际用于请求数据源的复权模式。现有分钟线和指数线路不应用股票复权；如果请求 `qfq` 或 `hfq`，仍返回不复权数据，并在 `data.meta.adjustment` 说明请求值、使用值和降级原因。
+
 复盘涨跌幅只使用可核实、有限且大于零的价格：依次使用首条前收、首条开盘，若均不可用，仅在存在不同交易日的首末收盘时用两者比较。缺失价格不填零，实际持平仍是 0%。
 
 仅接受个股代码。已识别为指数、基金或板块的代码不会发送到个股盘口端点，例如 `000001.SH`（指数）与 `000001.SZ`（个股）不可互换。

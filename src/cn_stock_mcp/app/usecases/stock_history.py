@@ -32,6 +32,15 @@ class StockHistoryUseCase:
     def execute(self, request):
         started_at = time.perf_counter()
         resolved = self.resolver.resolve(request.symbol, request.sec_type)
+        # Existing minute and index routes do not apply a stock adjustment.
+        # Keep their longstanding unadjusted result, but report that mode;
+        # echoing a requested adjustment as applied is not an observation.
+        adjustment_reason = (
+            "index_unadjusted_only" if resolved.sec_type == "index"
+            else "intraday_unadjusted_only" if request.interval in {"5m", "15m", "30m", "60m"}
+            else None
+        )
+        effective_adjust = "none" if adjustment_reason else request.adjust
         preference = list(getattr(request, "provider_preference", None) or [])
         if preference:
             ordered = list(dict.fromkeys(preference))
@@ -59,7 +68,7 @@ class StockHistoryUseCase:
                 start=request.start_date,
                 end=request.end_date,
                 limit=request.limit,
-                adjust=request.adjust,
+                adjust=effective_adjust,
             )
             if not bounded_daily or not rows:
                 return rows
@@ -106,6 +115,14 @@ class StockHistoryUseCase:
             "latency_ms": latency_ms,
         }
 
+        if effective_adjust != request.adjust:
+            meta["adjustment"] = {
+                "requested": request.adjust,
+                "applied": effective_adjust,
+                "status": "downgraded_unadjusted",
+                "reason": adjustment_reason,
+            }
+
         if bounded_daily:
             meta["date_scope"] = {
                 "basis": "observed_daily_bar_date",
@@ -139,7 +156,7 @@ class StockHistoryUseCase:
             "interval": request.interval,
             "start_date": request.start_date,
             "end_date": request.end_date,
-            "adjust": request.adjust,
+            "adjust": effective_adjust,
             "items": items,
             "count": len(items),
             "source": provider_used,
