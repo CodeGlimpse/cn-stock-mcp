@@ -4,7 +4,7 @@ from cn_stock_mcp.server.schemas import StockSnapshotRequest
 
 class _Resolver:
     def resolve(self, symbol, sec_type):
-        return type("Resolved", (), {"symbol": symbol, "sec_type": sec_type})()
+        return type("Resolved", (), {"symbol": symbol, "sec_type": "stock"})()
 
 
 class _Quotes:
@@ -497,3 +497,29 @@ def test_snapshot_requests_only_profile_inputs_used_by_selected_sections():
         assert all(result["items"][0][section] is not None for section in sections)
         assert calls[-1] == expected
     assert len(calls) == 4
+
+
+def test_snapshot_rejects_recognized_nonstocks_before_section_dispatch():
+    calls = []
+
+    class Profile:
+        def execute(self, request):
+            calls.append(request.symbol)
+            return {"dividends": [{"dividend_per_10": 12}], "unlocks": [], "quarter_profits": []}
+
+    usecase = StockSnapshotUseCase()
+    usecase.profile = Profile()
+    result = usecase.execute(StockSnapshotRequest(
+        symbols=["000001.SH", "SH510300", "000001"], include=["events", "risk"],
+    ))
+    assert calls == ["000001.SZ"]
+    assert result["reviewed_count"] == 1 and result["partial_failure"] is True
+    wrong_index, wrong_fund, stock = result["items"]
+    for wrong in (wrong_index, wrong_fund):
+        assert wrong["resolved_symbol"] is None
+        assert wrong["events"] is None and wrong["risk"] is None
+        assert wrong["errors"][0]["error_code"] == "INVALID_ARGUMENT"
+        assert wrong["errors"][0]["section"] == "resolve" and not wrong["errors"][0]["retryable"]
+        assert not any(v["present"] for v in result["meta"]["section_coverage"][wrong["symbol"]].values())
+    assert stock["resolved_symbol"] == "000001.SZ" and stock["events"]["dividends"]
+    assert not stock["errors"]

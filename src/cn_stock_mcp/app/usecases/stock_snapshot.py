@@ -18,6 +18,7 @@ from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
 from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
 from cn_stock_mcp.app.usecases.stock_profile import StockProfileUseCase
 from cn_stock_mcp.app.usecases.stock_quote import StockQuoteUseCase
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.server.schemas import (
     StockFinancialRequest,
     StockHistoryRequest,
@@ -285,7 +286,13 @@ class StockSnapshotUseCase:
 
         for index, raw_symbol in enumerate(request.symbols):
             try:
-                resolved = self.resolver.resolve(raw_symbol, request.sec_type)
+                resolved = self.resolver.resolve(raw_symbol, None)
+                if resolved.sec_type != request.sec_type:
+                    # Some stock-only suppliers accept bare codes and could
+                    # return another security's corporate records.
+                    raise ProviderError(
+                        "INVALID_ARGUMENT", "stock_snapshot requires a stock symbol", retryable=False,
+                    )
                 items[index]["resolved_symbol"] = resolved.symbol
                 resolved_items.append((index, raw_symbol, resolved.symbol))
             except Exception as exc:
