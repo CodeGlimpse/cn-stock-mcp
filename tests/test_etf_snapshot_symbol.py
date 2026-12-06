@@ -84,3 +84,55 @@ def test_etf_inflow_summary_is_independent_of_display_sort_and_scoped(monkeypatc
     assert "主力净流入最高Fund flow leader" in result["summary"]
     assert "返回ETF" in result["summary"]
     assert "Excluded by top_n" not in result["summary"]
+
+
+@pytest.mark.parametrize("failed_section", ["spot", "nav"])
+def test_etf_snapshot_preserves_independent_sections(monkeypatch, failed_section):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Provider(FixtureProvider):
+        def get_etf_spot_em(self):
+            if failed_section == "spot":
+                raise ProviderError("PROVIDER_TIMEOUT", "synthetic private backend detail", retryable=True)
+            return super().get_etf_spot_em()
+
+        def get_etf_nav(self, fund):
+            if failed_section == "nav":
+                raise ProviderError("PROVIDER_TIMEOUT", "synthetic private backend detail", retryable=True)
+            return super().get_etf_nav(fund)
+
+        def get_etf_scale_sse(self):
+            return []
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    result = tool.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], symbol="159919.SZ"))
+    assert result["partial_failure"] is True
+    assert result["section_status"] == {
+        "spot": "error" if failed_section == "spot" else "ok",
+        "scale": "empty",
+        "nav": "error" if failed_section == "nav" else "ok",
+    }
+    assert result["spot_count"] == (0 if failed_section == "spot" else 1)
+    assert result["nav_count"] == (0 if failed_section == "nav" else 1)
+    assert result["errors"][0]["section"] == failed_section
+    assert result["errors"][0]["error_code"] == "PROVIDER_TIMEOUT" and result["errors"][0]["retryable"]
+    assert "synthetic private backend detail" not in str(result)
+
+
+def test_etf_snapshot_all_attempted_errors_are_typed(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Provider:
+        def get_etf_spot_em(self):
+            raise ProviderError("PROVIDER_TIMEOUT", "synthetic private backend detail", retryable=True)
+
+        def get_etf_nav(self, fund):
+            pytest.fail("wrong-exchange NAV must not be queried")
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    with pytest.raises(ProviderError) as caught:
+        tool.execute(ETFSnapshotRequest(include=["spot", "nav"], symbol="159919.SH"))
+    assert caught.value.code == "PROVIDER_TIMEOUT" and caught.value.retryable
+    assert "synthetic private backend detail" not in str(caught.value)

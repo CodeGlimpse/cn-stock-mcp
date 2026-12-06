@@ -260,6 +260,7 @@ Last Updated: 2026-09-05
 - `stock_candidate_scan`：候选评分（candidate_score/candidate_label/reason_tags/risk_flags）
 - `watchlist_review`：观察池评分（watchlist_score/status_label/reason_tags/risk_flags）；底层个股复盘日线无数据时使用已启用的备用源，不缓存空结果。
 - `multi_timeframe_review`：多周期一致性（trend_score/trend_label/signal_tags/conflict_notes；指标获取失败时记录 `partial_failure` + errors 含 interval/indicator）
+- `etf_snapshot`：请求的行情、份额、净值分区独立获取。某个分区失败时保留其他已完成分区，并通过 `section_status`（`ok` / `empty` / `error` / `not_applicable`）、`partial_failure` 和 `errors` 区分；`empty` 只表示该分区在当前筛选下未返回记录，不表示故障。所有实际尝试均失败时返回结构化错误。
 - `market_brief`：涨跌停任一池不可用时，涨跌停差、比值及 `highlights.limit_up_leads_limit_down` 为 `null`；仅当两池数据都可用且跌停数大于零时，`breadth.limit_up_down_ratio_defined` 为 `true`。已知跌停数为零时比值仍未定义，但可比较两边数量。 历史简报的指数覆盖要求目标交易日确有可用收盘点位（有限且大于零）；无观测时尝试已启用的备用源，不用前一日点位补写目标日。可用收盘点位与前收相同仍表示有效的 0% 涨跌幅。
 - `hot_theme_tracker`：热点主线跟踪（themes/theme_score/theme_label/pool_snapshot）。池快照查询单日请求的 `trade_date` 或区间请求的 `end_date`；每个池的 `requested_trade_date` 为查询目标，`trade_date` 为实际快照交易日（如周末调整到上一交易日），未取得日期时为 `null`。每个池的 `count` 为数据源返回的完整池行数，不受 `pool_top_n` 限制。直接调用 `market_pool` 时，`count` 仍为实际返回行数，`total_count` 为截断前的行数。
 

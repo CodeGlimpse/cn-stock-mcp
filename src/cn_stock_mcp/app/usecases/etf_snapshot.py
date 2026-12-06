@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TypeVar
+
 from cn_stock_mcp.app.models.etf_snapshot import ETFSnapshotResult
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_etf_snapshot_adapters import (
     adapt_etf_nav_row,
     adapt_etf_scale_row,
@@ -10,6 +14,9 @@ from cn_stock_mcp.providers.adapters.akshare_etf_snapshot_adapters import (
     build_etf_snapshot_summary_text,
     format_etf_symbol,
 )
+
+
+_T = TypeVar("_T")
 
 
 class ETFSnapshotUseCase:
@@ -38,38 +45,52 @@ class ETFSnapshotUseCase:
 
         provider = self.router.get_provider("akshare")
 
-        spot = []
-        scale = []
-        nav = []
+        sections: dict[str, str] = {}
+        failures: list[tuple[str, ProviderError]] = []
 
-        if "spot" in include:
-            rows = provider.get_etf_spot_em()
-            spot = [item for row in rows if matches((item := adapt_etf_spot_row(row)).symbol)]
+        def load(section: str, fetch: Callable[[], list[_T]]) -> list[_T]:
+            try:
+                rows = fetch()
+            except Exception as exc:
+                sections[section] = "error"
+                failures.append((section, ProviderError(
+                    exc.code if isinstance(exc, ProviderError) else "INTERNAL_ERROR",
+                    f"ETF snapshot section could not be loaded: {section}",
+                    retryable=isinstance(exc, ProviderError) and exc.retryable,
+                )))
+                return []
+            sections[section] = "ok" if rows else "empty"
+            return rows
 
-            # Filter by discount rate
+        def load_spot():
+            items = [item for row in provider.get_etf_spot_em()
+                     if matches((item := adapt_etf_spot_row(row)).symbol)]
             if min_discount is not None:
-                spot = [s for s in spot if s.discount_rate is not None and s.discount_rate >= min_discount]
+                items = [item for item in items if item.discount_rate is not None and item.discount_rate >= min_discount]
             if max_discount is not None:
-                spot = [s for s in spot if s.discount_rate is not None and s.discount_rate <= max_discount]
+                items = [item for item in items if item.discount_rate is not None and item.discount_rate <= max_discount]
+            items = self._sort_items(items, sort_by, descending)
+            return items[:top_n] if top_n else items
 
-            # Sort
-            spot = self._sort_items(spot, sort_by, descending)
-            if top_n:
-                spot = spot[:top_n]
+        spot = load("spot", load_spot) if "spot" in include else []
+        scale = load("scale", lambda: [
+            item for row in provider.get_etf_scale_sse() if matches((item := adapt_etf_scale_row(row)).symbol)
+        ]) if "scale" in include else []
+        nav = []
+        if "nav" in include:
+            # The code-only NAV endpoint must not attribute data to a
+            # different exchange from the requested instrument.
+            if len(code) == 6 and code.isascii() and code.isdigit() and matches(format_etf_symbol(code)):
+                nav = load("nav", lambda: [adapt_etf_nav_row(row) for row in provider.get_etf_nav(fund=code)][-history_n:])
+            else:
+                sections["nav"] = "not_applicable"
 
-        if "scale" in include:
-            rows = provider.get_etf_scale_sse()
-            scale = [item for row in rows if matches((item := adapt_etf_scale_row(row)).symbol)]
-
-        # The NAV endpoint accepts a code only. A mismatched exchange would
-        # otherwise be discarded and return data for a different identity.
-        if ("nav" in include and len(code) == 6 and code.isascii() and code.isdigit()
-                and matches(format_etf_symbol(code))):
-            rows = provider.get_etf_nav(fund=code)
-            nav_items = [adapt_etf_nav_row(r) for r in rows]
-            nav = nav_items[-history_n:]
+        if failures and not any(status in {"ok", "empty"} for status in sections.values()):
+            raise failures[0][1]
 
         summary = build_etf_snapshot_summary_text(spot, scale, nav)
+        if failures:
+            summary += "；部分请求分区不可用：" + "、".join(section for section, _ in failures)
 
         result = ETFSnapshotResult(
             spot=spot,
@@ -80,7 +101,18 @@ class ETFSnapshotUseCase:
             nav_count=len(nav),
             summary=summary,
         )
-        return result.model_dump()
+        return {
+            **result.model_dump(),
+            "section_status": sections,
+            "partial_failure": bool(failures),
+            "errors": [
+                {
+                    "section": section, "error_code": error.code, "message": error.message,
+                    "retryable": error.retryable, "provider": "akshare",
+                }
+                for section, error in failures
+            ],
+        }
 
     @staticmethod
     def _sort_items(items: list, key: str, descending: bool = True) -> list:
