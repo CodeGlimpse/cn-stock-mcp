@@ -50,7 +50,9 @@ class WatchlistReviewUseCase:
 
         breadth = self._build_breadth(output_items)
         stats = self._build_stats(output_items)
-        sentiment = self._build_sentiment(stats, breadth, has_sample=bool(output_items))
+        sentiment = self._build_sentiment(stats, breadth, has_sample=any(
+            item["watchlist_score"] is not None for item in output_items
+        ))
         benchmark_summary = self._build_benchmark_summary(output_items)
         continuity = self._build_continuity(output_items)
         structure = self._build_structure(
@@ -112,6 +114,7 @@ class WatchlistReviewUseCase:
                         "monitor": "2.5 <= score < 6",
                         "observe": "-1 <= score < 2.5",
                         "risk_alert": "score < -1 or severe risk dominates",
+                        "unknown": "no usable score input; score is null and the card is not score-ranked",
                     },
                 },
                 "watchlist": {
@@ -150,18 +153,28 @@ class WatchlistReviewUseCase:
             "review_tags": item.get("tags", []),
         }
 
-    def _watchlist_signal(self, item: dict) -> tuple[float, str, list[str], list[str]]:
+    @staticmethod
+    def _observed_metric(value) -> int | float | None:
+        return value if type(value) in (int, float) and isfinite(value) else None
+
+    def _watchlist_signal(self, item: dict) -> tuple[float | None, str, list[str], list[str]]:
         score = 0.0
         reasons: list[str] = []
         risks: list[str] = []
 
-        relative_strength = item.get("relative_strength")
-        return_pct = item.get("return")
-        max_drawdown = item.get("max_drawdown")
-        volume_ratio = item.get("volume_ratio")
+        relative_strength = self._observed_metric(item.get("relative_strength"))
+        return_pct = self._observed_metric(item.get("return"))
+        max_drawdown = self._observed_metric(item.get("max_drawdown"))
+        volume_ratio = self._observed_metric(item.get("volume_ratio"))
         stats = item.get("stats", {}) or {}
         up_streak = int(stats.get("up_streak", 0) or 0)
         down_streak = int(stats.get("down_streak", 0) or 0)
+
+        if (
+            all(value is None for value in (relative_strength, return_pct, max_drawdown, volume_ratio))
+            and up_streak < 2 and down_streak < 2
+        ):
+            return None, "unknown", ["insufficient_score_evidence"], []
 
         if relative_strength is not None:
             if relative_strength >= 10:
@@ -256,7 +269,8 @@ class WatchlistReviewUseCase:
     def _apply_filters(self, items: list[dict], request) -> list[dict]:
         filtered = []
         for item in items:
-            if request.min_watchlist_score is not None and item.get("watchlist_score") < request.min_watchlist_score:
+            score = item.get("watchlist_score")
+            if request.min_watchlist_score is not None and (score is None or score < request.min_watchlist_score):
                 continue
             if request.min_relative_strength is not None:
                 if item.get("relative_strength") is None or item.get("relative_strength") < request.min_relative_strength:
@@ -290,8 +304,7 @@ class WatchlistReviewUseCase:
         return sorted(items, key=lambda item: self._sort_value(item.get(key_name), descending), reverse=descending)
 
     def _metric_values(self, items: list[dict], key: str) -> list[float]:
-        values = [item.get(key) for item in items if item.get(key) is not None]
-        return [float(v) for v in values]
+        return [float(value) for item in items if (value := self._observed_metric(item.get(key))) is not None]
 
     def _avg_or_none(self, values: list[float]) -> float | None:
         return (sum(values) / len(values)) if values else None
@@ -308,6 +321,7 @@ class WatchlistReviewUseCase:
             "focus_count": sum(1 for item in items if item.get("status_label") == "focus"),
             "monitor_count": sum(1 for item in items if item.get("status_label") == "monitor"),
             "observe_count": sum(1 for item in items if item.get("status_label") == "observe"),
+            "unknown_count": sum(1 for item in items if item.get("status_label") == "unknown"),
             "risk_alert_count": sum(1 for item in items if item.get("status_label") == "risk_alert"),
         }
 
@@ -491,9 +505,11 @@ class WatchlistReviewUseCase:
     def _build_summary(self, watchlist_name: str, mode: str | None, member_count: int, reviewed_count: int, selected_count: int, stats: dict, breadth: dict, sentiment: dict, rankings: dict) -> str:
         mode_label = "区间复盘" if mode == "range_review" else "单日复盘"
         leader = rankings.get("leaders_by_watchlist_score", [{}])[0].get("symbol") if rankings.get("leaders_by_watchlist_score") else "未知"
+        unknown_count = breadth.get("unknown_count", 0)
+        unscored = f"，证据不足未评分 {unknown_count} 只" if unknown_count else ""
         return (
             f"{'观察池复盘完成' if reviewed_count else '观察池没有可用复盘'}：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
-            f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只；"
+            f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只{unscored}；"
             f"当前最高优先 {leader}。"
         )

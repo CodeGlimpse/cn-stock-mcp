@@ -252,6 +252,9 @@ def test_watchlist_named_rankings_only_use_observations(monkeypatch, scenario):
         assert [row["relative_strength"] for row in rankings["leaders_by_relative_strength"]] == [0.0]
         assert [row["volume_ratio"] for row in rankings["leaders_by_volume_ratio"]] == [1.2]
         assert result["sentiment"]["label"] != "unknown"
+        assert [row["symbol"] for row in rankings["leaders_by_watchlist_score"]] == [symbols[1], symbols[2]]
+        assert next(row for row in result["items"] if row["symbol"] == symbols[1])["watchlist_score"] == 0.0
+        assert result["breadth"]["unknown_count"] == 1
     else:
         assert not result["items"]
         assert all(not group for group in rankings.values())
@@ -259,3 +262,27 @@ def test_watchlist_named_rankings_only_use_observations(monkeypatch, scenario):
         assert result["sentiment"]["score"] is None and result["sentiment"]["normalized_score"] is None
         assert "情绪 未知" in result["summary"]
         assert "sentiment_neutral" not in result["structure"]["tags"]
+
+
+def test_watchlist_card_with_no_scoring_evidence_stays_unranked(monkeypatch):
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    usecase = WatchlistReviewUseCase()
+    card = {"symbol": "000001.SZ", "close": 10, "return": None,
+            "relative_strength": None, "max_drawdown": None, "volume_ratio": None,
+            "stats": {"up_streak": 0, "down_streak": 0}}
+    monkeypatch.setattr(usecase.batch_review, "execute", lambda _: {
+        "items": [card], "mode": "trade_date_review", "requested_trade_date": "2025-11-25",
+    })
+    args = {"symbols": ["000001.SZ"], "trade_date": "2025-11-25"}
+    result = usecase.execute(WatchlistReviewRequest(**args))
+
+    assert result["reviewed_count"] == 1 and not result["partial_failure"]
+    assert result["items"][0]["close"] == 10
+    assert result["items"][0]["watchlist_score"] is None
+    assert result["items"][0]["status_label"] == "unknown"
+    assert result["breadth"]["unknown_count"] == 1 and result["breadth"]["observe_count"] == 0
+    assert not result["leaders"] and not result["laggards"]
+    assert result["stats"]["avg_watchlist_score"] is None
+    assert result["sentiment"]["label"] == "unknown"
+    assert not usecase.execute(WatchlistReviewRequest(**args, min_watchlist_score=0))["items"]
