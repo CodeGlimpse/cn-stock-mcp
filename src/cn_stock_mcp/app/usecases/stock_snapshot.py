@@ -218,7 +218,9 @@ class StockSnapshotUseCase:
 
         profile_sections = self._profile_sections(include)
         if profile_sections and time.monotonic() < progress.deadline:
-            profile_include = ["profile"]
+            # Snapshot never renders the company introduction. Do not
+            # spend its quota or deadline budget on that independent lookup.
+            profile_include: list[str] = []
             if "valuation" in profile_sections:
                 profile_include.append("valuation")
             if "events" in profile_sections:

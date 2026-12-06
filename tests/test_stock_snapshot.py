@@ -473,3 +473,27 @@ def test_snapshot_requires_observed_financial_metrics():
     assert zero["financial"]["snapshot"]["net_profit"] == 0
     assert older["financial"]["history"][0]["net_profit"] == -5
     assert not zero["errors"] and not older["errors"]
+
+
+def test_snapshot_requests_only_profile_inputs_used_by_selected_sections():
+    calls = []
+
+    class Profile(_Profile):
+        def execute(self, request):
+            calls.append(request.include)
+            return super().execute(request)
+
+    usecase = StockSnapshotUseCase()
+    usecase.resolver = _Resolver()
+    usecase.profile = Profile()
+    for sections, expected in (
+        (["risk"], ["unlocks"]),
+        (["events", "risk"], ["dividends", "unlocks", "profits"]),
+        (["valuation"], ["valuation"]),
+        (["valuation", "events", "risk"], ["valuation", "dividends", "unlocks", "profits"]),
+    ):
+        result = usecase.execute(StockSnapshotRequest(symbols=["600519.SH"], include=sections))
+        assert not result["partial_failure"]
+        assert all(result["items"][0][section] is not None for section in sections)
+        assert calls[-1] == expected
+    assert len(calls) == 4
