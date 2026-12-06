@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -7,6 +8,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     REVIEW_METRIC_SCHEMA,
     SENTIMENT_SCORE_SCHEMA,
+    SENTIMENT_SCORE_SCHEMA_NAME,
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
@@ -48,7 +50,7 @@ class WatchlistReviewUseCase:
 
         breadth = self._build_breadth(output_items)
         stats = self._build_stats(output_items)
-        sentiment = self._build_sentiment(stats, breadth)
+        sentiment = self._build_sentiment(stats, breadth, has_sample=bool(output_items))
         benchmark_summary = self._build_benchmark_summary(output_items)
         continuity = self._build_continuity(output_items)
         structure = self._build_structure(
@@ -332,7 +334,15 @@ class WatchlistReviewUseCase:
             "watchlist_score_stddev": pstdev(watchlist_scores) if len(watchlist_scores) >= 2 else None,
         }
 
-    def _build_sentiment(self, stats: dict, breadth: dict) -> dict:
+    def _build_sentiment(self, stats: dict, breadth: dict, *, has_sample: bool) -> dict:
+        if not has_sample:
+            return {
+                "score": None,
+                "normalized_score": None,
+                "label": "unknown",
+                "label_zh": "未知",
+                "score_semantics": SENTIMENT_SCORE_SCHEMA_NAME,
+            }
         score = 0.0
         avg_return = stats.get("avg_return")
         avg_rs = stats.get("avg_relative_strength")
@@ -445,7 +455,11 @@ class WatchlistReviewUseCase:
         }
 
     def _rank_by_metric(self, items: list[dict], metric: str, descending: bool, top_n: int) -> list[dict]:
-        return sorted(items, key=lambda item: self._sort_value(item.get(metric), descending), reverse=descending)[:top_n]
+        observed = [
+            item for item in items
+            if type(value := item.get(metric)) in (int, float) and isfinite(value)
+        ]
+        return sorted(observed, key=lambda item: item[metric], reverse=descending)[:top_n]
 
     def _build_rankings(self, items: list[dict], top_n: int) -> dict:
         return {
@@ -478,7 +492,7 @@ class WatchlistReviewUseCase:
         mode_label = "区间复盘" if mode == "range_review" else "单日复盘"
         leader = rankings.get("leaders_by_watchlist_score", [{}])[0].get("symbol") if rankings.get("leaders_by_watchlist_score") else "未知"
         return (
-            f"观察池复盘完成：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
+            f"{'观察池复盘完成' if reviewed_count else '观察池没有可用复盘'}：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
             f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只；"
             f"当前最高优先 {leader}。"

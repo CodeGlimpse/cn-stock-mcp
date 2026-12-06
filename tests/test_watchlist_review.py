@@ -220,3 +220,42 @@ def test_watchlist_aliases_do_not_double_count_same_security(monkeypatch):
     assert result["stats"]["avg_return"] == 4.5
     assert result["meta"]["watchlist"]["requested_symbols"] == symbols
     assert result["meta"]["watchlist"]["resolved_symbols"] == ["600000.SH", "000001.SZ"]
+
+
+@pytest.mark.parametrize("scenario", ["observed", "filtered", "unavailable"])
+def test_watchlist_named_rankings_only_use_observations(monkeypatch, scenario):
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    tool = WatchlistReviewUseCase()
+    symbols = ["600519.SH", "000001.SZ", "000002.SZ"]
+    items = [
+        {"symbol": symbol, "mode": "range_review", "return": value, "relative_strength": rs,
+         "volume_ratio": volume, "stats": {}, "source": "zhitu"}
+        for symbol, value, rs, volume in zip(symbols, (None, 0.0, -2.0), (None, 0.0, None), (None, None, 1.2))
+    ]
+    unavailable = scenario == "unavailable"
+    monkeypatch.setattr(tool.batch_review, "execute", lambda _: {
+        "mode": "range_review", "items": [] if unavailable else items,
+        "partial_failure": unavailable,
+        "errors": [{"error_code": "PROVIDER_UNAVAILABLE"}] if unavailable else [],
+    })
+    result = tool.execute(WatchlistReviewRequest(
+        symbols=symbols, start_date="2026-05-05", end_date="2026-05-06", top_n=3,
+        min_return=10 if scenario == "filtered" else None,
+    ))
+    assert result["partial_failure"] is unavailable
+    assert result["reviewed_count"] == (0 if unavailable else 3)
+    rankings = result["rankings"]
+    if scenario == "observed":
+        assert len(result["items"]) == 3
+        assert [row["return"] for row in rankings["leaders_by_return"]] == [0.0, -2.0]
+        assert [row["relative_strength"] for row in rankings["leaders_by_relative_strength"]] == [0.0]
+        assert [row["volume_ratio"] for row in rankings["leaders_by_volume_ratio"]] == [1.2]
+        assert result["sentiment"]["label"] != "unknown"
+    else:
+        assert not result["items"]
+        assert all(not group for group in rankings.values())
+        assert result["sentiment"]["label"] == "unknown"
+        assert result["sentiment"]["score"] is None and result["sentiment"]["normalized_score"] is None
+        assert "情绪 未知" in result["summary"]
+        assert "sentiment_neutral" not in result["structure"]["tags"]
