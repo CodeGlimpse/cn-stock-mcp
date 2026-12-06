@@ -299,3 +299,29 @@ def test_theme_tracker_returns_unranked_cards_when_all_scores_unknown():
     assert not any(result["buckets"].values())
     assert "主线偏向" not in result["summary"]
     assert "相对偏弱" not in result["summary"]
+
+
+def test_discovery_reads_real_sector_models_without_changing_explicit_names(monkeypatch):
+    from cn_stock_mcp.providers.adapters.zhitu_instrument_adapters import (
+        adapt_zhitu_primary_sector_item, adapt_zhitu_sector_list_item,
+    )
+
+    usecase = HotThemeTrackerUseCase()
+    calls = []
+
+    def lookup(request):
+        calls.append((request.mode, request.sector_type, request.limit))
+        adapt = adapt_zhitu_primary_sector_item if request.sector_type == "primary" else adapt_zhitu_sector_list_item
+        return {"items": [adapt({"dm": "101798.BKZS", "mc": "  Fixture A  "}),
+                          adapt({"dm": "101798.BKZS", "mc": "Fixture A"}),
+                          {"name": 123}, adapt({"dm": "101799.BKZS", "mc": "Fixture B"}),
+                          adapt({"dm": "101800.BKZS", "mc": "Fixture C"})]}
+
+    monkeypatch.setattr(usecase.sector_lookup, "execute", lookup)
+    for sector_type in ("primary", "concept"):
+        req = HotThemeTrackerRequest(sector_type=sector_type, sector_limit=2)
+        assert usecase._resolve_sector_names(req) == ["Fixture A", "Fixture B"]
+
+    explicit = HotThemeTrackerRequest(sector_names=["Fixture Z", "Fixture A"])
+    assert usecase._resolve_sector_names(explicit) == ["Fixture Z", "Fixture A"]
+    assert calls == [("list", "primary", 2), ("list", "concept", 2)]

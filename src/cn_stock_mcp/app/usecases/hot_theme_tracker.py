@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from math import isfinite
 from types import SimpleNamespace
 
@@ -137,9 +138,9 @@ class HotThemeTrackerUseCase:
         data = self.sector_lookup.execute(lookup_req)
         items = data.get("items", [])
         names: list[str] = []
-        for it in items:
-            name = (it.get("name") or "").strip()
-            if name and name not in names:
+        for item in items:
+            raw_name = item.get("name") if isinstance(item, Mapping) else getattr(item, "name", None)
+            if isinstance(raw_name, str) and (name := raw_name.strip()) and name not in names:
                 names.append(name)
         return names[: request.sector_limit]
 
