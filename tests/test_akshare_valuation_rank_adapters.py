@@ -151,3 +151,30 @@ def test_valuation_market_snapshot_reports_per_series_dates_and_scope(monkeypatc
     assert calls == ["上证A股"] and market["dividend_yield_universe"] == "上证A股"
     assert "上证A股股息率0.00%" in result["summary_text"]
     assert result["summary"]["market_temperature_score"] is None
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_pe_ranking_keeps_nonpositive_values_without_treating_them_as_cheap(descending):
+    items = [
+        StockValuationItem(symbol="negative", pe=-12),
+        StockValuationItem(symbol="zero", pe=0),
+        StockValuationItem(symbol="positive_low", pe=9, pb=0.8),
+        StockValuationItem(symbol="positive_high", pe=20, pb=2),
+        StockValuationItem(symbol="missing"),
+        StockValuationItem(symbol="pb_only", pe=-21, pb=9),
+    ]
+    ranked = rank_stock_valuation_items(items, sort_by="pe", descending=descending)
+    assert [item.symbol for item in ranked[:2]] == (
+        ["positive_high", "positive_low"] if descending else ["positive_low", "positive_high"]
+    )
+    by_symbol = {item.symbol: item for item in ranked}
+    assert by_symbol["negative"].pe == -12 and by_symbol["negative"].rank_pe is None
+    assert by_symbol["zero"].pe == 0 and by_symbol["zero"].rank_pe is None
+    assert by_symbol["negative"].valuation_label == by_symbol["zero"].valuation_label == "unknown"
+    assert "negative_pe" in by_symbol["negative"].reason_tags
+    assert "pe_not_comparable" in by_symbol["zero"].reason_tags
+    assert by_symbol["positive_low"].rank_pe == 1 and by_symbol["positive_high"].rank_pe == 2
+    assert by_symbol["pb_only"].rank_pb == 3 and by_symbol["pb_only"].rank_pe is None
+    assert by_symbol["pb_only"].valuation_label == "high"
+    summary = build_valuation_summary(ranked, None)
+    assert summary.pe_available_count == 5 and summary.pe_comparable_count == 2

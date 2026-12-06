@@ -112,8 +112,14 @@ def _market_temperature_label(score: float | None) -> str | None:
     return "deep_value"
 
 
+def _comparable_pe(value: float | None) -> bool:
+    return value is not None and isfinite(value) and value > 0
+
+
 def rank_stock_valuation_items(items: list[StockValuationItem], sort_by: str = "pe", descending: bool = False) -> list[StockValuationItem]:
-    pe_sorted = sorted([it for it in items if it.pe is not None], key=lambda x: x.pe or 0)
+    for item in items:
+        item.rank_pe = None
+    pe_sorted = sorted([it for it in items if _comparable_pe(it.pe)], key=lambda x: x.pe or 0)
     for idx, it in enumerate(pe_sorted, start=1):
         it.rank_pe = idx
 
@@ -133,7 +139,7 @@ def rank_stock_valuation_items(items: list[StockValuationItem], sort_by: str = "
 
         if avg_pct is None:
             it.valuation_label = "unknown"
-            tags.append("missing_pe_pb")
+            tags.append("missing_pe_pb" if it.pe is None and it.pb is None else "insufficient_comparable_pe_pb")
         elif avg_pct <= 0.30:
             it.valuation_label = "low"
             tags.append("low_valuation")
@@ -144,6 +150,8 @@ def rank_stock_valuation_items(items: list[StockValuationItem], sort_by: str = "
             it.valuation_label = "neutral"
             tags.append("neutral_valuation")
 
+        if it.pe is not None and not _comparable_pe(it.pe):
+            tags.append("pe_not_comparable")
         if it.pe is not None and it.pe < 0:
             tags.append("negative_pe")
         if it.pb is not None and it.pb < 1:
@@ -152,7 +160,7 @@ def rank_stock_valuation_items(items: list[StockValuationItem], sort_by: str = "
         it.reason_tags = tags
 
     key_map = {
-        "pe": lambda x: x.pe if x.pe is not None else (float("inf") if not descending else float("-inf")),
+        "pe": lambda x: x.pe if _comparable_pe(x.pe) else (float("inf") if not descending else float("-inf")),
         "pb": lambda x: x.pb if x.pb is not None else (float("inf") if not descending else float("-inf")),
         "market_cap": lambda x: x.market_cap if x.market_cap is not None else (float("-inf") if descending else float("inf")),
     }
@@ -174,6 +182,7 @@ def build_valuation_summary(items: list[StockValuationItem], snapshot: MarketVal
     return ValuationRankSummary(
         stock_count=total,
         pe_available_count=pe_count,
+        pe_comparable_count=sum(1 for item in items if _comparable_pe(item.pe)),
         pb_available_count=pb_count,
         low_valuation_count=low_count,
         neutral_valuation_count=neutral_count,

@@ -45,6 +45,7 @@ class StockValuationItem(BaseModel):
 class ValuationRankSummary(BaseModel):
     stock_count: int = 0
     pe_available_count: int = 0
+    pe_comparable_count: int = 0
     pb_available_count: int = 0
     low_valuation_count: int = 0
     neutral_valuation_count: int = 0
