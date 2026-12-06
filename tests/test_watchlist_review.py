@@ -286,3 +286,35 @@ def test_watchlist_card_with_no_scoring_evidence_stays_unranked(monkeypatch):
     assert result["stats"]["avg_watchlist_score"] is None
     assert result["sentiment"]["label"] == "unknown"
     assert not usecase.execute(WatchlistReviewRequest(**args, min_watchlist_score=0))["items"]
+
+
+@pytest.mark.parametrize("dates,expected,status", [
+    (["2025-11-21", "2025-11-21"], "2025-11-21", "agreed"),
+    (["2025-11-21"], "2025-11-21", "agreed"),
+    (["2025-11-21", "2025-11-20"], None, "mixed"),
+    (["2025-11-21", None], None, "partial"),
+    (["2025-11-21", "2025-11-21garbage"], None, "partial"),
+    ([], None, "unavailable"),
+])
+def test_watchlist_separates_requested_date_from_reviewed_session(monkeypatch, dates, expected, status):
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    tool = WatchlistReviewUseCase()
+    symbols = ["000001.SZ", "000002.SZ"]
+    items = [
+        {"symbol": symbol, "mode": "trade_date_review", "trade_date": day, "stats": {}, "return": 0}
+        for symbol, day in zip(symbols, dates)
+    ]
+    monkeypatch.setattr(tool.batch_review, "execute", lambda _: {
+        "mode": "trade_date_review", "items": items,
+        "requested_trade_date": "2025-11-23",
+        "partial_failure": len(items) < len(symbols),
+    })
+    result = tool.execute(WatchlistReviewRequest(
+        symbols=symbols, trade_date="2025-11-23", return_mode="ranked_only", top_n=1,
+    ))
+    assert result["requested_trade_date"] == "2025-11-23"
+    assert result["trade_date"] == expected
+    assert result["meta"]["trade_date_evidence"]["status"] == status
+    assert result["partial_failure"] is (len(dates) < len(symbols))
+    assert len(result["items"]) == min(1, len(dates))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
@@ -73,11 +74,14 @@ class WatchlistReviewUseCase:
         )
 
         effective_mode = batch_resp.get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
+        effective_trade_date, date_evidence = (
+            self._reviewed_session(scored_items) if effective_mode == "trade_date_review" else (None, None)
+        )
         return {
             "subject_type": "watchlist",
             "subject_name": request.watchlist_name or "custom_watchlist",
             "mode": effective_mode,
-            "trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
+            "trade_date": effective_trade_date,
             "requested_trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
             "start_date": batch_resp.get("requested_start_date") if effective_mode == "range_review" else None,
             "end_date": batch_resp.get("requested_end_date") if effective_mode == "range_review" else None,
@@ -100,6 +104,7 @@ class WatchlistReviewUseCase:
             "errors": batch_resp.get("errors", []),
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
+                "trade_date_evidence": date_evidence,
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "watchlist_score_schema": {
@@ -140,6 +145,37 @@ class WatchlistReviewUseCase:
                     "total_symbols": batch_resp.get("total_symbols"),
                 },
             },
+        }
+
+    @staticmethod
+    def _reviewed_session(items: list[dict]) -> tuple[str | None, dict]:
+        # Evaluate all reviewed cards, not just the selected or ranked ones.
+        # The requested day cannot establish a reviewed session.
+        observed: set[str] = set()
+        dated_count = 0
+        for item in items:
+            day = item.get("trade_date")
+            if not isinstance(day, str):
+                continue
+            try:
+                if date.fromisoformat(day).isoformat() != day:
+                    continue
+            except ValueError:
+                continue
+            observed.add(day)
+            dated_count += 1
+
+        dates = sorted(observed)
+        if not dates:
+            status = "unavailable"
+        elif len(dates) > 1:
+            status = "mixed"
+        elif dated_count != len(items):
+            status = "partial"
+        else:
+            status = "agreed"
+        return (dates[0] if status == "agreed" else None), {
+            "status": status, "observed_trade_dates": dates, "dated_reviewed_count": dated_count,
         }
 
     def _to_watchlist_card(self, item: dict) -> dict:

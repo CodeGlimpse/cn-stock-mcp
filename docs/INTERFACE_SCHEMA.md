@@ -390,6 +390,8 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 `watchlist_review` 的 `structure.coverage_ratio` = 成功生成复盘卡片的数量 / 请求成员数，不受筛选或 `top_n` 影响；`structure.returned_ratio` = 实际返回的卡片数量 / 请求成员数。部分失败仍读 `partial_failure` / `errors`；宽度、统计与其他结构比率仍基于实际返回的卡片。 卡片仍可保留已取得的行情，但若没有可用于评分的有限指标或持续涨跌记录，`watchlist_score` 为 `null`、`status_label` 为 `unknown`；该卡片不进入评分榜或评分阈值结果，计入 `breadth.unknown_count`。没有可评分的返回卡片时，情绪为 `unknown`，分数保持 `null`，不按中性计算。命名榜单只对该指标有有限观测值的卡片排名，保留有效零值；榜单可以少于 `top_n`，不影响主卡片列表。
 
+单日观察池复盘中，`requested_trade_date` 是请求的日历日期；`trade_date` 是所有成功复盘卡片一致采用的交易日，节假日可能不同。筛选和 `top_n` 不改变这个日期；无已知日期、部分卡片无日期或日期冲突时返回 `null`，分别用 `meta.trade_date_evidence.status` 的 `unavailable`、`partial`、`mixed` 区分；一致时为 `agreed`。成员失败仍见 `partial_failure` / `errors`，该日期不表示所有成员都已成功复盘。区间复盘继续使用 `start_date` / `end_date`。
+
 同一证券的不同代码写法只参与一次 `watchlist_review`。成员数及覆盖率按唯一证券计算；`meta.watchlist.requested_symbols` 保留输入写法，`resolved_symbols` 给出实际复盘的去重标准代码。
 
 `index_enhance` 指定任意日期边界时，历史查询仅提供基准指数收益，并将组合成分与暴露标注为当前数据源快照。当前快照不是历史成分记录；同期成分收益及超额收益不可用（`summary.method=historical_benchmark_only`）。不传日期的快照模式不变。
