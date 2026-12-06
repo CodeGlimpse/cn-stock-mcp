@@ -49,6 +49,25 @@ def _has_empty_result(data: Any, meta: Mapping[str, Any]) -> bool:
     mapping = _as_mapping(data)
     if not mapping:
         return False
+
+    sections = _as_mapping(mapping.get("section_status"))
+    if sections:
+        # A sectioned tool records only requested sections. Its other
+        # arrays are schema placeholders, not empty observations.
+        if any(status == "empty" for status in sections.values()):
+            return True
+        if all(status == "not_applicable" for status in sections.values()):
+            return True
+        for section, status in sections.items():
+            if status != "ok":
+                continue
+            # Some tools report source sub-sections (e.g. option_list.SSE).
+            # A healthy source can still leave an empty displayed sample.
+            name = str(section).split(".", 1)[0]
+            if _is_empty_named_section(mapping, name):
+                return True
+        return False
+
     count = mapping.get("count")
     if count == 0:
         return True
@@ -66,10 +85,18 @@ def _has_empty_result(data: Any, meta: Mapping[str, Any]) -> bool:
         if count_key == "count":
             return True
         if count_key.endswith("_count"):
-            section = mapping.get(count_key[:-6])
-            if isinstance(section, Sequence) and not isinstance(section, (str, bytes, bytearray)) and not section:
+            if _is_empty_named_section(mapping, count_key[:-6]):
                 return True
     return False
+
+
+def _is_empty_named_section(mapping: Mapping[str, Any], name: str) -> bool:
+    count = mapping.get(f"{name}_count")
+    rows = mapping.get(name)
+    return (
+        type(count) is int and count == 0
+        and isinstance(rows, Sequence) and not isinstance(rows, (str, bytes, bytearray)) and not rows
+    )
 
 
 _QUALITY_VALUE_KEYS = {
