@@ -374,3 +374,33 @@ def test_undated_market_brief_uses_one_shanghai_day_for_response_and_pool_querie
     assert {item["trade_date"] for item in result["items"]} == {"2026-05-06"}
     assert calls == [(pool, "2026-05-06") for pool in ("limit_up", "limit_down", "strong")]
     assert result["meta"]["calendar"] == {}
+
+
+def test_historical_brief_requires_usable_target_close_and_falls_back():
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    class CloseEvidence(_Provider):
+        def get_history(self, symbol, *args, **kwargs):
+            previous = _Bar("2026-04-30", 90)
+            if symbol == "000001.SH":
+                return [previous, _Bar("2026-05-02", None if self.name == "zhitu" else 0)]
+            if symbol == "399001.SZ":
+                return [previous, _Bar("2026-05-02", float("inf") if self.name == "zhitu" else 90)]
+            if symbol == "399006.SZ":
+                return [previous, _Bar("2026-05-02", 90, prev_close=float("nan"))]
+            return [previous, _Bar("2026-05-02", 91, prev_close=90)]
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    usecase.router.providers = {name: CloseEvidence(name, should_fail=False) for name in ("zhitu", "akshare")}
+    result = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=False))
+
+    quotes = {q.symbol: q for q in result["overview"]["indices"]}
+    assert "000001.SH" not in quotes
+    assert quotes["399001.SZ"].source == "akshare"
+    assert quotes["399001.SZ"].change_percent == 0.0
+    assert quotes["399006.SZ"].source == "zhitu"
+    assert quotes["399006.SZ"].change_percent == 0.0
+    assert result["partial_failure"] is True
+    assert any(err.get("symbol") == "000001.SH" and err["error_code"] == "PROVIDER_EMPTY"
+               for err in result["errors"])

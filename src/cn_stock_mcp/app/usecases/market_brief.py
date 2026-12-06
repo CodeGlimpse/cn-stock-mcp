@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 
 from cn_stock_mcp.app.models.quote import Quote
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
@@ -275,10 +276,14 @@ class MarketBriefUseCase:
 
         preferred = None if provider == "mixed" else provider
 
+        def usable_close(value) -> bool:
+            return type(value) in (int, float) and isfinite(value) and value > 0
+
         def bar_for_session(bars, session: str | None):
             if not bars or not session:
                 return None
-            return next((bar for bar in reversed(bars) if str(bar.time)[:10] == session), None)
+            return next((bar for bar in reversed(bars)
+                         if str(bar.time)[:10] == session and usable_close(bar.close)), None)
 
         for symbol, name in self.REVIEW_INDICES:
             selection = self.router.choose_provider(
@@ -305,16 +310,15 @@ class MarketBriefUseCase:
                 target_bar = bar_for_session(bars, trade_date)
                 if target_bar is None:
                     raise ProviderError(
-                        "PROVIDER_EMPTY", f"No index bar for {symbol} on {trade_date}", retryable=True
+                        "PROVIDER_EMPTY", f"No usable index close for {symbol} on {trade_date}", retryable=True
                     )
                 prev_close = target_bar.prev_close
-                if prev_close is None:
+                if not usable_close(prev_close):
                     previous_bar = bar_for_session(bars, previous_trade_date)
-                    if previous_bar is not None:
-                        prev_close = previous_bar.close
+                    prev_close = previous_bar.close if previous_bar is not None else None
                 change = None
                 change_percent = None
-                if target_bar.close is not None and prev_close not in (None, 0):
+                if prev_close is not None:
                     change = target_bar.close - prev_close
                     change_percent = (change / prev_close) * 100
                 indices.append(
