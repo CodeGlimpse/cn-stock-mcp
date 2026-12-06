@@ -390,3 +390,40 @@ def test_one_shot_tool_success_keeps_partial_evidence_and_calls_once(monkeypatch
     assert calls == [("stock_quote", {"symbols": ["000001.SZ"]})]
     value = json.loads(capsys.readouterr().out)
     assert value["success"] is True and value["data"]["partial_failure"] is True
+
+
+def test_recovery_commands_do_not_load_runtime_settings(monkeypatch, tmp_path, capsys):
+    def fail():
+        pytest.fail("recovery commands do not require runtime settings")
+
+    monkeypatch.setattr(cli, "get_settings", fail)
+    monkeypatch.setattr(cli, "_installed_docs_path", lambda: tmp_path)
+    cli.main(["--version"])
+    assert capsys.readouterr().out.strip() == __import__("cn_stock_mcp").__version__
+    cli.main(["--docs-path"])
+    assert capsys.readouterr().out.strip() == str(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+    assert exc.value.code == 0
+
+
+@pytest.mark.parametrize("arguments", [["--doctor", "--json"], ["--doctor-stdio", "--json"], ["--stdio"]])
+def test_invalid_settings_diagnostic_is_bounded_and_keeps_stdio_clean(monkeypatch, capsys, arguments):
+    import json
+    from cn_stock_mcp.infra.config import Settings
+
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(cache_ttl_quote_seconds="invalid-private-fixture", _env_file=None))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(arguments)
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "invalid-private-fixture" not in captured.out + captured.err
+    if arguments == ["--stdio"]:
+        assert not captured.out and "cache_ttl_quote_seconds" in captured.err
+    else:
+        value = json.loads(captured.out)
+        if arguments[0] == "--doctor":
+            assert value["result"] == "FAIL" and value["checks"][0]["name"] == "settings"
+        else:
+            assert value["success"] is False and value["checks"]["error_code"] == "INVALID_SETTINGS"
+        assert "cache_ttl_quote_seconds" in captured.out

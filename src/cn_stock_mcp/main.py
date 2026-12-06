@@ -9,9 +9,14 @@ from importlib import metadata
 from pathlib import Path, PureWindowsPath
 
 import anyio
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
-from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_json, render_doctor_report
-from cn_stock_mcp.infra.config import ConfigDestinationError, get_settings, initialize_user_config
+from cn_stock_mcp import __version__
+from cn_stock_mcp.app.services.doctor import (
+    DoctorCheck, DoctorReport, collect_doctor_report, render_doctor_json, render_doctor_report,
+)
+from cn_stock_mcp.infra.config import ConfigDestinationError, Settings, get_settings, initialize_user_config
 from cn_stock_mcp.infra.logging import setup_logging
 from cn_stock_mcp.server.transport import TransportApp
 from cn_stock_mcp.server.stdio_check import verify_stdio
@@ -135,10 +140,30 @@ def _read_preflight_payload(inline: str | None, path: str | None) -> dict:
     return payload
 
 
-def main(argv: list[str] | None = None) -> None:
-    settings = get_settings()
-    setup_logging(settings.log_level)
+def _report_invalid_settings(args: argparse.Namespace, exc: Exception) -> None:
+    message = "Invalid runtime settings; check the environment and local .env"
+    if isinstance(exc, ValidationError):
+        fields = sorted({
+            loc[0] for detail in exc.errors(include_input=False, include_context=False, include_url=False)
+            if (loc := detail["loc"]) and loc[0] in Settings.model_fields
+        })
+        if fields:
+            message += ": " + ", ".join(fields)
+    error = {"error_code": "INVALID_SETTINGS", "message": message}
+    if args.doctor_stdio and args.json:
+        print(dumps_json({"success": False, "checks": error}, indent=2))
+    elif (args.doctor or args.doctor_network) and args.json:
+        print(render_doctor_json(DoctorReport(
+            title="cn-stock-mcp doctor", version=__version__,
+            checks=[DoctorCheck("FAIL", "settings", message)],
+        )))
+    elif args.validate_tool is not None:
+        print(dumps_json({"valid": False, "error": error}, indent=2))
+    else:
+        print(f"{error['error_code']}: {message}", file=sys.stderr)
 
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="cn-stock-mcp")
     parser.add_argument("--version", action="store_true", help="Print version and exit")
     parser.add_argument("--doctor", action="store_true", help="Run local self-check and exit")
@@ -161,7 +186,6 @@ def main(argv: list[str] | None = None) -> None:
                 args.list_tools, args.describe_tool is not None, args.init_config, args.docs_path,
                 args.validate_tool is not None, args.payload_file is not None, args.payload is not None)):
             parser.error("--doctor-stdio cannot be combined with another command or payload")
-        raise SystemExit(_doctor_stdio(json_output=args.json))
 
     if args.payload_file is not None:
         if args.validate_tool is None:
@@ -173,6 +197,31 @@ def main(argv: list[str] | None = None) -> None:
         if any((args.tool is not None, args.stdio, args.doctor_network, args.doctor, args.version,
                 args.list_tools, args.describe_tool is not None, args.init_config, args.docs_path)):
             parser.error("--validate-tool cannot be combined with another command")
+
+    # Keep offline recovery information available even if runtime settings
+    # are invalid. argparse has already handled --help without loading them.
+    if args.version:
+        print(__version__)
+        return
+    if args.docs_path and not args.init_config:
+        docs_path = _installed_docs_path()
+        if docs_path is None:
+            print("Customer documentation directory was not found", file=sys.stderr)
+            raise SystemExit(2)
+        print(docs_path)
+        return
+
+    try:
+        settings = get_settings()
+    except (ValidationError, SettingsError, UnicodeError) as exc:
+        _report_invalid_settings(args, exc)
+        raise SystemExit(1) from None
+    setup_logging(settings.log_level)
+
+    if args.doctor_stdio:
+        raise SystemExit(_doctor_stdio(json_output=args.json))
+
+    if args.validate_tool is not None:
         try:
             payload = _read_preflight_payload(args.payload, args.payload_file)
         except ValueError as exc:
@@ -187,10 +236,6 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(2)
         return
 
-    if args.version:
-        print(settings.mcp_server_version)
-        return
-
     if args.init_config:
         try:
             path, created = initialize_user_config()
@@ -203,14 +248,6 @@ def main(argv: list[str] | None = None) -> None:
         state = "created" if created else "already exists"
         print(f"User config {state}: {path}")
         print("Add your Zhitu token to this file manually; it will not be echoed by cn-stock-mcp.")
-        return
-
-    if args.docs_path:
-        docs_path = _installed_docs_path()
-        if docs_path is None:
-            print("Customer documentation directory was not found", file=sys.stderr)
-            raise SystemExit(2)
-        print(docs_path)
         return
 
     if args.doctor_network:
