@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from math import isfinite
 
 from cn_stock_mcp.app.models.financial import FinancialSnapshot
 from cn_stock_mcp.app.models.stock_compare import StockCompareItem
@@ -85,6 +86,19 @@ def merge_quote(item: StockCompareItem, row) -> StockCompareItem:
     })
 
 
+_VALUATION_FIELDS = ("pe", "pb", "market_cap", "float_market_cap", "turnover_rate")
+
+
+def observed_valuation_fields(quote) -> dict[str, float]:
+    observed = {}
+    for field in _VALUATION_FIELDS:
+        raw = _get_value(quote, field)
+        value = _to_float(raw) if not isinstance(raw, bool) else None
+        if value is not None and isfinite(value):
+            observed[field] = value
+    return observed
+
+
 def merge_valuation(item: StockCompareItem, quote, source: str | None = None) -> StockCompareItem:
     """Merge normalized provider quote data (PE/PB/market_cap) into compare item."""
     q_symbol = _get_value(quote, "symbol", "")
@@ -96,13 +110,11 @@ def merge_valuation(item: StockCompareItem, quote, source: str | None = None) ->
         return item
     updates = {
         "name": item.name or _get_value(quote, "name") or "",
-        "pe": _first_not_none(_get_value(quote, "pe"), item.pe),
-        "pb": _first_not_none(_get_value(quote, "pb"), item.pb),
-        "market_cap": _first_not_none(_get_value(quote, "market_cap"), item.market_cap),
-        "float_market_cap": _first_not_none(_get_value(quote, "float_market_cap"), item.float_market_cap),
-        "turnover_rate": _first_not_none(_get_value(quote, "turnover_rate"), item.turnover_rate),
-        "source_valuation": source or _get_value(quote, "source") or "unknown",
     }
+    valuation = observed_valuation_fields(quote)
+    if valuation:
+        updates.update(valuation)
+        updates["source_valuation"] = source or _get_value(quote, "source") or "unknown"
     # When the quote layer supplied a source, all of its observed (and
     # missing) fields stay with that observation. Preserve the existing
     # valuation-only response shape when there is no dedicated quote data.

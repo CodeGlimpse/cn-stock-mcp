@@ -377,3 +377,80 @@ def test_compare_without_dividend_layer_never_fetches_dividend_history(monkeypat
     result = uc.execute(StockCompareRequest(symbols=["600519.SH", "000858.SZ"], include=["valuation"]))
     assert "dividend" not in result["meta"]["layers"]
     provider.get_dividend_history_rank.assert_not_called()
+
+
+@pytest.mark.parametrize("primary_pe,fallback_enabled,expected_sources,expected_calls", [
+    (None, True, ["akshare", "akshare"], ["zhitu", "akshare"]),
+    (None, False, ["", ""], ["zhitu"]),
+    (0.0, True, ["zhitu", ""], ["zhitu"]),
+])
+def test_compare_reports_only_observed_valuation(monkeypatch, primary_pe, fallback_enabled, expected_sources, expected_calls):
+    from cn_stock_mcp.app.models.quote import Quote
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    uc = StockCompareUseCase()
+    symbols = ["600519.SH", "000858.SZ"]
+    providers = {"zhitu": MagicMock(), "akshare": MagicMock()}
+    providers["zhitu"].get_quotes.return_value = [
+        Quote(symbol=symbol, sec_type="stock", source="zhitu", price=11, pe=primary_pe if i == 0 else float("inf"))
+        for i, symbol in enumerate(symbols)
+    ]
+    providers["akshare"].get_quotes.return_value = [
+        Quote(symbol=symbol, sec_type="stock", source="akshare", price=12, pe=-2)
+        for symbol in symbols
+    ]
+    monkeypatch.setattr(uc.router, "choose_provider", lambda *args, **kwargs:
+                        ProviderSelection(primary="zhitu", fallback=["akshare"] if fallback_enabled else []))
+    calls = []
+    def get_provider(name):
+        calls.append(name)
+        return providers[name]
+    monkeypatch.setattr(uc.router, "get_provider", get_provider)
+
+    result = uc.execute(StockCompareRequest(symbols=symbols, include=["valuation"]))
+    assert [item["source_valuation"] for item in result["items"]] == expected_sources
+    assert [item["latest_price"] for item in result["items"]] == [12 if "akshare" in calls else 11] * 2
+    assert [item["pe"] for item in result["items"]] == (
+        [-2, -2] if "akshare" in calls else [primary_pe, None]
+    )
+    missing = [symbol for symbol, source in zip(symbols, expected_sources) if not source]
+    assert result["partial_failure"] is bool(missing)
+    assert [error["symbol"] for error in result["errors"]] == missing
+    assert all(error["layer"] == "valuation" for error in result["errors"])
+    assert calls == expected_calls
+
+
+@pytest.mark.parametrize("fallback_error,expected_code", [
+    (RuntimeError("private backend traceback detail"), "INTERNAL_ERROR"),
+    ("timeout", "PROVIDER_TIMEOUT"),
+])
+def test_compare_retains_price_only_rows_when_valuation_fallback_fails(monkeypatch, fallback_error, expected_code):
+    from cn_stock_mcp.app.models.quote import Quote
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    uc = StockCompareUseCase()
+    symbols = ["600519.SH", "000858.SZ"]
+    primary, backup = MagicMock(), MagicMock()
+    primary.get_quotes.return_value = [
+        Quote(symbol=symbol, sec_type="stock", source="zhitu", name="Sample", price=i + 11)
+        for i, symbol in enumerate(symbols)
+    ]
+    backup.get_quotes.side_effect = (ProviderError("PROVIDER_TIMEOUT", "timed out", retryable=True)
+                                     if fallback_error == "timeout" else fallback_error)
+    monkeypatch.setattr(uc.router, "choose_provider", lambda *args, **kwargs:
+                        ProviderSelection(primary="zhitu", fallback=["akshare"]))
+    monkeypatch.setattr(uc.router, "get_provider", lambda name: primary if name == "zhitu" else backup)
+
+    result = uc.execute(StockCompareRequest(symbols=symbols, include=["valuation"]))
+    assert [(item["latest_price"], item["name"], item["source_valuation"]) for item in result["items"]] == [
+        (11, "Sample", ""), (12, "Sample", ""),
+    ]
+    layer = result["meta"]["layers"]["valuation"]
+    assert layer["attempted"] == ["zhitu", "akshare"]
+    assert layer["final_provider"] == "zhitu" and not layer["used_fallback"]
+    assert result["partial_failure"]
+    assert result["errors"][0]["error_code"] == expected_code and result["errors"][0]["provider"] == "akshare"
+    assert result["errors"][0]["retryable"] is (fallback_error == "timeout")
+    assert "private backend traceback detail" not in str(result)
+    assert [error["symbol"] for error in result["errors"][1:]] == symbols

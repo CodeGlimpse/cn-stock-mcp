@@ -4654,6 +4654,8 @@ Compare multiple stocks side-by-side (多股横向对比): real-time quote, PE/P
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+`valuation` 分层只在返回有限的估值字段（PE、PB、市值、流通市值或换手率）时标注该股票的估值来源。只有价格不代表估值成功；缺少估值观测的股票会有分层错误。主源没有任何所请求股票的估值观测时，才尝试已启用的备用源；不逐股混合主备估值。
+
 显式请求 `dividend` 分层时，按需加载并复用 `dividend_rank` 的新浪历史分红表缓存，无需预先调用另一个工具。
 `dividend_yield` 保留字段名，表示该来源报告的历史年均股息百分比，不是当前或过去 12 个月股息率。
 来源和单位见 `meta.layers.dividend`，缺失数据保持 `null`，不补为零。

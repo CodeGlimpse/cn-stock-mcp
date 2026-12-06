@@ -16,6 +16,7 @@ from cn_stock_mcp.providers.adapters.akshare_stock_compare_adapters import (
     merge_financial,
     merge_quote,
     merge_valuation,
+    observed_valuation_fields,
 )
 
 
@@ -160,29 +161,66 @@ class StockCompareUseCase:
             selection = self.router.choose_provider(
                 "stock_compare", sec_type=sec_type, preferred=preferred
             )
+            first_quote_map = None
+
+            def load(provider):
+                nonlocal first_quote_map
+                try:
+                    quotes = provider.get_quotes(symbols_list, sec_type=sec_type)
+                except ProviderError:
+                    raise
+                except Exception as exc:
+                    if first_quote_map:
+                        # Keep the already received quote-only data while
+                        # reporting a bounded error for the failed fallback.
+                        raise ProviderError(
+                            "INTERNAL_ERROR", "Valuation fallback failed unexpectedly", retryable=False
+                        ) from exc
+                    raise
+                if first_quote_map is None:
+                    first_quote_map = self._quote_map(quotes)
+                return quotes
+
+            def has_valuations(quote_map):
+                return any(symbol in resolved_map and observed_valuation_fields(quote)
+                           for symbol, quote in quote_map.items())
+
             quotes, fallback_meta = run_with_fallback_meta(
                 self.router,
                 selection,
-                lambda provider: provider.get_quotes(symbols_list, sec_type=sec_type),
-                should_fallback_result=lambda value: not self._quote_sequence(value),
+                load,
+                should_fallback_result=lambda value: not has_valuations(self._quote_map(value)),
             )
             quote_map = self._quote_map(quotes)
+            # If neither source could provide valuations, keep any first-source
+            # price-only fields for legacy valuation-only responses. Those fields
+            # still do not establish a valuation source.
+            if not has_valuations(quote_map) and first_quote_map:
+                quote_map = {**quote_map, **first_quote_map}
+                if (fallback_meta.last_error and fallback_meta.final_provider == selection.primary
+                        and selection.fallback):
+                    failure = fallback_meta.last_error
+                    errors.append({
+                        "layer": "valuation",
+                        **serialize_exception(ProviderError(
+                            failure["error_code"], failure["message"], retryable=failure["retryable"]
+                        ), provider=selection.fallback[0]),
+                    })
             result: list[StockCompareItem] = []
             for item in items:
                 quote = quote_map.get(item.symbol)
-                if quote is None:
-                    result.append(item)
+                if quote is None or not observed_valuation_fields(quote):
                     errors.append(
                         {
                             "layer": "valuation",
                             "symbol": item.symbol,
                             "error_code": "PARTIAL_RESULT",
-                            "message": "symbol missing from valuation provider result",
+                            "message": ("symbol missing from valuation provider result" if quote is None
+                                        else "valuation provider returned no usable valuation fields for this symbol"),
                             "retryable": True,
                         }
                     )
-                else:
-                    result.append(merge_valuation(item, quote, source=fallback_meta.final_provider))
+                result.append(item if quote is None else merge_valuation(item, quote, source=fallback_meta.final_provider))
             return result, errors, {
                 "selected_primary": fallback_meta.selected_primary,
                 "selected_fallback": fallback_meta.selected_fallback,
