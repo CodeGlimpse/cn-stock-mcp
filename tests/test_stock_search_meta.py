@@ -83,3 +83,71 @@ def test_stock_search_distinguishes_route_failure_from_confirmed_no_matches(fail
         result = uc.execute(req)
         assert result["total"] == 0 and result["items"] == []
         assert result["meta"]["attempted"] == ["akshare", "zhitu"]
+
+
+def test_zhitu_search_keeps_distinct_instruments_under_catalog_limit(monkeypatch):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    payloads = {
+        "/hs/list/all": {"data": [
+            {"dm": "000001", "jys": "sz", "mc": "Stock fixture"},
+            {"dm": "sz000001", "jys": "sz", "mc": "Duplicate stock alias"},
+        ]},
+        "/hz/list/hszs": [{"dm": "000001.SH", "jys": "sh", "mc": "Index fixture"}],
+    }
+    monkeypatch.setattr(provider, "_get_json", lambda path: payloads[path])
+    results = provider.search_instruments("000001", ["stock", "index"], limit=2)
+    assert [(item.sec_type, item.symbol, item.name) for item in results] == [
+        ("stock", "000001.SZ", "Stock fixture"), ("index", "000001.SH", "Index fixture")
+    ]
+    assert provider.search_instruments("SZ000001", ["stock", "index"])[0].symbol == "000001.SZ"
+    assert provider.search_instruments("absent", ["stock", "index"]) == []
+
+
+@pytest.mark.parametrize("malformed", [
+    {"error": "raw fixture message"},
+    {"data": None},
+    {"unexpected": []},
+    [{}],
+])
+def test_zhitu_search_unusable_catalog_invokes_stock_search_fallback(monkeypatch, malformed):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    monkeypatch.setattr(provider, "_get_json", lambda path: malformed)
+    usecase = StockSearchUseCase()
+    usecase.router = _Router()
+    usecase.router.providers = {"zhitu": provider, "akshare": _Provider(should_fail=False)}
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="zhitu", fallback=["akshare"]))
+    request = type("Req", (), {"query": "000001", "sec_types": ["stock"], "market": "CN", "limit": 10})()
+    result = usecase.execute(request)
+    assert result["source"] == "akshare" and result["meta"]["used_fallback"]
+    assert result["total"] == 1
+
+
+def test_zhitu_catalog_error_is_not_empty_when_fallback_is_disabled(monkeypatch):
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    usecase = StockSearchUseCase()
+    usecase.router = _Router()
+    usecase.router.providers = {"zhitu": provider}
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="zhitu", fallback=[]))
+    request = type("Req", (), {"query": "absent", "sec_types": ["stock"], "market": "CN", "limit": 10})()
+    for raw in ({"error": "private fixture"}, [{"dm": None}], {"data": None},
+                [{"dm": "000001", "jys": ["sz"]}], [{"dm": "000001", "jys": "unknown"}]):
+        monkeypatch.setattr(provider, "_get_json", lambda path: raw)
+        with pytest.raises(ProviderError) as error:
+            usecase.execute(request)
+        assert error.value.code == "PROVIDER_UNAVAILABLE" and error.value.retryable
+        assert "private fixture" not in str(error.value)
+
+    monkeypatch.setattr(provider, "_get_json", lambda path: {"items": []})
+    assert usecase.execute(request)["total"] == 0

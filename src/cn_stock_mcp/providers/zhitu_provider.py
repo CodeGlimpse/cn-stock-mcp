@@ -351,9 +351,31 @@ class ZhituProvider:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"Zhitu {context} returned an unexpected payload", retryable=True)
         return raw
 
+    @staticmethod
+    def _search_catalog_rows(payload, sec_type: str) -> list[dict]:
+        if isinstance(payload, dict) and not payload.get("error"):
+            payload = next((payload[key] for key in ("data", "items", "list") if key in payload), None)
+        if isinstance(payload, list):
+            rows = [
+                row for row in payload
+                if isinstance(row, dict) and isinstance(row.get("dm"), str) and row["dm"].strip()
+                and (sec_type == "sector" or row.get("jys") is None or (
+                    isinstance(row["jys"], str) and row["jys"].lower() in {"", "sh", "sz", "bj", "bk"}
+                ))
+            ]
+            if rows or not payload:
+                return rows
+        # Do not echo application-error bodies or mislabel them as no match.
+        raise ProviderError(
+            "PROVIDER_UNAVAILABLE",
+            f"Zhitu search returned no usable {sec_type} catalog",
+            retryable=True,
+        )
+
     def search_instruments(self, query: str, sec_types=None, market: str | None = None, limit: int = 10):
         sec_types = sec_types or ["stock", "index", "fund"]
         items = []
+        seen = set()
 
         qualified = normalize_qualified_search_symbol(query)
         catalogs = (
@@ -365,16 +387,20 @@ class ZhituProvider:
         for sec_type, path, adapt in catalogs:
             if sec_type not in sec_types:
                 continue
-            for raw in self._get_json(path):
-                raw_symbol = str(raw.get("dm", ""))
+            for raw in self._search_catalog_rows(self._get_json(path), sec_type):
+                raw_symbol = raw["dm"]
                 if qualified is None:
                     if query not in raw_symbol and query not in str(raw.get("mc", "")):
                         continue
                 elif qualified[:6] not in raw_symbol:
                     continue
-                item = adapt(raw)
+                item = adapt(raw if isinstance(raw.get("mc"), str) else {**raw, "mc": None})
                 if qualified is not None and item.symbol != qualified:
                     continue
+                key = (item.sec_type, item.symbol)
+                if key in seen:
+                    continue
+                seen.add(key)
                 if sec_type != "sector":
                     self._cache_instrument_name(sec_type, item.symbol, item.name)
                 items.append(item)
