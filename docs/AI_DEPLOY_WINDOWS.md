@@ -83,7 +83,7 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 ### 可选：用打包的脚本做离线验收
 
-仅当**已安装的固定版本**包含 `verify_offline_setup.py` 时使用。首发旧版找不到时跳过本小节，不改装开发分支或其他版本，也不要据此判定安装失败。脚本不会安装软件、修改配置或请求行情。如果交付要求检查 10 个工具，先在约定用户环境中完成原有工具档配置，再指定 `--expected-tools 10`。
+仅当**已安装的固定版本**包含 `verify_offline_setup.py` 时使用。首发旧版找不到时跳过本小节，不改装开发分支或其他版本，也不要据此判定安装失败。脚本不会安装软件、修改配置或请求行情。它会以 `--stdio` 直接启动 `--command` 指定的入口进行握手；仅 Python 模块自检正常，不代表指定入口可用。如果交付要求检查 10 个工具，先在约定用户环境中完成原有工具档配置，再指定 `--expected-tools 10`。
 
 ```powershell
 $runtime = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts"

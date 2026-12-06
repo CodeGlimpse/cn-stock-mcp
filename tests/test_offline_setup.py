@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 
 import pytest
 
 from scripts import verify_offline_setup as setup
+
+
+@pytest.fixture
+def ok_launcher(monkeypatch):
+    monkeypatch.setattr(setup, "_verify_launcher", lambda *_args, **_kwargs: True, raising=False)
 
 
 def _doctor(count=10, version="0.2.3"):
@@ -19,7 +25,7 @@ def _reply(args, code, body):
     return subprocess.CompletedProcess(args, code, stdout=json.dumps(body).encode(), stderr=b"do not echo")
 
 
-def test_setup_runs_real_contract_steps_in_order_with_fixed_scope(monkeypatch, capsys):
+def test_setup_runs_real_contract_steps_in_order_with_fixed_scope(monkeypatch, capsys, ok_launcher):
     requests = []
 
     def run(args, **kwargs):
@@ -77,7 +83,7 @@ def test_setup_stops_after_doctor_failure_without_printing_input(monkeypatch, re
     assert [stage["status"] for stage in report["checks"]] == ["FAIL", "NOT_RUN", "NOT_RUN"]
 
 
-def test_setup_will_not_pass_if_invalid_fixture_is_wrongly_accepted(monkeypatch):
+def test_setup_will_not_pass_if_invalid_fixture_is_wrongly_accepted(monkeypatch, ok_launcher):
     def run(args, **_kwargs):
         if args[1] == "--doctor-stdio":
             return _reply(args, 0, _doctor())
@@ -94,7 +100,7 @@ def test_setup_will_not_pass_if_invalid_fixture_is_wrongly_accepted(monkeypatch)
     ((10, 10), "FAIL"),  # parse error: safe retail fallback
     ((53, 53), "FAIL"),  # ignored file: implicit full profile
 ])
-def test_synthetic_bom_config_isolated_and_requires_both_profiles(monkeypatch, actual_counts, expected_status):
+def test_synthetic_bom_config_isolated_and_requires_both_profiles(monkeypatch, actual_counts, expected_status, ok_launcher):
     from pathlib import Path
 
     for key in ("CN_STOCK_MCP_CONFIG", "zhitu_token_config_path", "TOOL_PROFILE", "ZHITU_TOKEN", "PYTHONPATH"):
@@ -138,3 +144,57 @@ def test_synthetic_bom_rejects_retail_count_as_non_evidence(capsys):
         setup.main(["--command", "unused", "--synthetic-bom-config", "--expected-tools", "10"])
     assert exc.value.code == 2
     assert "full profile" in capsys.readouterr().err
+
+
+def test_setup_rejects_launcher_that_only_passes_its_module_doctor(monkeypatch):
+    requests = []
+
+    def run(args, **_kwargs):
+        requests.append(args)
+        assert args[1] == "--doctor-stdio"
+        return _reply(args, 0, _doctor())
+
+    def failed_launcher(command, **kwargs):
+        assert command == "configured wrapper"
+        assert kwargs["expected_tools"] == 10
+        assert kwargs["expected_version"] == "0.2.3"
+        return False
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    monkeypatch.setattr(setup, "_verify_launcher", failed_launcher, raising=False)
+    report = setup.verify_offline_setup("configured wrapper")
+    assert [step["status"] for step in report["checks"]] == ["FAIL", "NOT_RUN", "NOT_RUN"]
+    assert report["checks"][0]["error_code"] == "STDIO_LAUNCHER_FAILED"
+    assert len(requests) == 1
+
+
+def test_launcher_probe_preserves_explicit_environment(monkeypatch, tmp_path):
+    observed = []
+
+    async def verify(**kwargs):
+        observed.append(kwargs)
+
+    monkeypatch.setattr(setup, "verify_stdio", verify)
+    env = {"TOOL_PROFILE": "retail_v1_preview"}
+    assert setup._verify_launcher("configured wrapper", expected_tools=10, expected_version="0.2.3", cwd=tmp_path, env=env)
+    assert observed[0]["command"] == "configured wrapper"
+    assert observed[0]["args"] == ["--stdio"]
+    assert observed[0]["cwd"] == tmp_path
+    assert observed[0]["env"] == env
+    assert observed[0]["inherit_verifier_environment"] is False
+    assert observed[0].get("success_call") is None
+
+
+def test_launcher_probe_suppresses_sdk_diagnostics_and_restores_logger(monkeypatch, caplog):
+    logger = logging.getLogger("mcp.client.stdio")
+    monkeypatch.setattr(logger, "disabled", False)
+
+    async def verify(**_kwargs):
+        logger.error("not for the acceptance report")
+        raise RuntimeError("raw fixture error")
+
+    monkeypatch.setattr(setup, "verify_stdio", verify)
+    assert not setup._verify_launcher("configured wrapper", expected_tools=10, expected_version="0.2.3",
+                                      cwd=None, env=None)
+    assert "not for the acceptance report" not in caplog.text
+    assert logger.disabled is False

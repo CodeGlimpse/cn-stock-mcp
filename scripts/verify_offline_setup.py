@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from functools import partial
 from typing import Any
+
+import anyio
+
+from cn_stock_mcp.server.stdio_check import verify_stdio
 
 
 _TIMEOUT_SECONDS = 25
@@ -44,6 +50,34 @@ def _run(
     if not isinstance(payload, dict):
         return result.returncode, None, "INVALID_JSON"
     return result.returncode, payload, None
+
+
+def _verify_launcher(
+    command: str, *, expected_tools: int, expected_version: str,
+    cwd: Path | None, env: dict[str, str] | None,
+) -> bool:
+    # The launcher's offline doctor probes a Python module. The host instead
+    # invokes this exact command directly, so the module probe is not enough.
+    # The SDK may log rejected stdout frames and their validation errors.
+    # This offline CLI emits only a bounded status, not child-supplied output.
+    wire_logger = logging.getLogger("mcp.client.stdio")
+    logger_was_disabled = wire_logger.disabled
+    wire_logger.disabled = True
+    try:
+        with open(os.devnull, "w", encoding="utf-8") as errlog:
+            anyio.run(partial(
+                verify_stdio, command=command, args=["--stdio"],
+                expected_tools=expected_tools, expected_version=expected_version,
+                expected_server="cn-stock-mcp", cwd=cwd, env=env,
+                inherit_verifier_environment=env is None,
+                timeout_seconds=_TIMEOUT_SECONDS, errlog=errlog,
+            ))
+    except Exception:
+        # Never expose output from a failed launcher or MCP child.
+        return False
+    finally:
+        wire_logger.disabled = logger_was_disabled
+    return True
 
 
 def verify_offline_setup(
@@ -84,8 +118,12 @@ def verify_offline_setup(
                         error = "STDIO_CONTRACT_MISMATCH"
                     elif expected_tools is not None and count != expected_tools:
                         error = "TOOL_COUNT_MISMATCH"
-                    elif expected_version is not None and details.get("version") != expected_version:
+                    elif not isinstance(version := details.get("version"), str) or not version:
+                        error = "STDIO_CONTRACT_MISMATCH"
+                    elif expected_version is not None and version != expected_version:
                         error = "VERSION_MISMATCH"
+                    elif not _verify_launcher(command, expected_tools=count, expected_version=version, cwd=cwd, env=env):
+                        error = "STDIO_LAUNCHER_FAILED"
                     else:
                         check["tool_count"] = count
             elif name == "valid_stdin":

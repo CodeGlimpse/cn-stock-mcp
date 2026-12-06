@@ -43,6 +43,7 @@ async def verify_stdio(
     expected_server: str | None = None,
     timeout_seconds: float | None = None,
     errlog: TextIO | None = None,
+    inherit_verifier_environment: bool = True,
 ) -> dict[str, Any]:
     """Launch a real MCP subprocess and verify handshake/list/call."""
 
@@ -50,7 +51,7 @@ async def verify_stdio(
         command=command,
         args=args,
         cwd=str(cwd) if cwd is not None else None,
-        env=_server_environment(env),
+        env=_server_environment(env) if inherit_verifier_environment else dict(env or {}),
         encoding="utf-8",
     )
     stdio_options = {"errlog": errlog} if errlog is not None else {}
