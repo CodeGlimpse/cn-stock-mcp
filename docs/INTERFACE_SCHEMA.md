@@ -231,7 +231,7 @@ Last Updated: 2026-09-05
 
 - `stock_review`：单股复盘摘要（latest_bar/stats/benchmark/windows/summary）
 - `stock_review_batch`：批量排序与分组（items/rankings/groups/summary）
-- `sector_review`：板块成员聚合（breadth/stats/sentiment/rotation/structure/rankings/buckets）；支持 `sector_type=primary`（一级行业）和 `sector_type=concept`（概念题材）
+- `sector_review`：板块成员聚合（breadth/stats/sentiment/rotation/structure/rankings/buckets）；支持 `sector_type=primary`（一级行业）和 `sector_type=concept`（概念题材）。基准均值只统计有观测的成员（含真实 0%，数量见 `benchmark_summary.observed_benchmark_return_count`）；若筛选后的复盘样本尚未全部完成基准比较，`structure.stronger_ratio` 与 `rotation.outperform_ratio` 为 `null`，比较覆盖见 `breadth.benchmark_comparison_count`，相对强弱榜不纳入无观测成员
 - `stock_profile`：公司基本面（profile/dividends/unlocks/quarter_profits/valuation/dividend_summary/unlock_risk）
 - `sector_rotation_review`：跨板块比较（rankings/buckets/rotation）
 - `capital_flow`：资金流向（`flow_type=market/individual/industry/concept`）；其中 `flow_type=market` 返回 `records`（历史序列）和 `market_summary`（指定 trade_date 的当日摘要）。注意 `market_summary.avg_main_net_inflow_pct` 虽字段名带 `avg`，当前实际语义是 **当日主力资金净流入占比**，不是区间平均值。`flow_type=industry/concept` 返回榜单型 `items`，其中 `rank` 表示**上游原始涨跌幅排名**，不是当前按 `net_amount` 重排后的序号。资金流结果带有进程内缓存：新鲜缓存直接返回；上游失败时默认 `allow_stale=false`，不返回旧缓存，只有显式传 `allow_stale=true` 且缓存未超过允许年龄时才返回，并在 `data.meta` 标记 `stale=true` 与 `stale_age_seconds`。板块资金流会在主 endpoint 返回空结果或失败时尝试备用 `stock_sector_fund_flow_rank`，并在 `data.meta` 记录 `endpoint_used` 与 `used_fallback_endpoint`。

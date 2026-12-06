@@ -359,7 +359,7 @@ def test_sector_display_limit_does_not_change_sample_or_hide_laggards():
     wide = use_case.execute(request)
     assert narrow["breadth"] == wide["breadth"] == {
         "positive_count": 2, "negative_count": 1, "flat_count": 0,
-        "stronger_than_benchmark_count": 2, "high_volume_count": 1,
+        "stronger_than_benchmark_count": 2, "benchmark_comparison_count": 3, "high_volume_count": 1,
         "up_streak_count": 1, "down_streak_count": 1,
     }
     for key in ("stats", "sentiment", "structure", "benchmark_summary", "continuity"):
@@ -383,3 +383,34 @@ def test_sector_display_limit_does_not_change_sample_or_hide_laggards():
     assert empty["items"] == [] and empty["reviewed_count"] == 0
     assert empty["stats"]["avg_return"] is None
     assert empty["meta"]["batch_review"]["completed_count"] == 3
+
+
+def test_sector_benchmark_return_and_comparison_counts_are_observed():
+    states = [
+        ([None, None, None], None, None, 0),
+        ([0.0, None, None], 0.0, None, 1),
+        ([0.0, 0.0, 0.0], 0.0, 0.0, 3),
+    ]
+    for measured, expected_average, expected_ratio, count in states:
+        class BenchmarkedBatch(_BatchReview):
+            def execute(self, request):
+                result = super().execute(request)
+                for item, value in zip(result["items"], measured):
+                    item["relative_strength"] = value
+                    # This is the actual StockReview response field. Explicit
+                    # canonical null must not be replaced by a legacy alias.
+                    item["benchmark"]["return_pct"] = value
+                    item["benchmark"]["return"] = 99
+                return result
+
+        usecase = SectorReviewUseCase()
+        usecase.sector_lookup = _SectorLookup()
+        usecase.batch_review = BenchmarkedBatch()
+        result = usecase.execute(_build_req())
+
+        assert result["benchmark_summary"]["avg_benchmark_return"] == expected_average
+        assert result["benchmark_summary"]["observed_benchmark_return_count"] == count
+        assert result["structure"]["stronger_ratio"] == result["rotation"]["outperform_ratio"] == expected_ratio
+        assert result["breadth"]["benchmark_comparison_count"] == count
+        assert len(result["rankings"]["leaders_by_relative_strength"]) == min(count, 2)
+        assert result["stats"]["avg_return"] is not None and result["reviewed_count"] == 3
