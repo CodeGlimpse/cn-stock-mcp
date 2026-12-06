@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
+from math import isfinite
 from threading import Lock
 from typing import Any
 
@@ -141,6 +142,14 @@ class StockSnapshotUseCase:
                     })
         return failures
 
+    @staticmethod
+    def _has_financial_metrics(row: Any) -> bool:
+        # Normalized financial rows have numeric metrics and string metadata
+        # (symbol, report period, quarter name, source).
+        return isinstance(row, Mapping) and any(
+            type(value) in (int, float) and isfinite(value) for value in row.values()
+        )
+
     def _load_symbol_sections(
         self, raw_symbol: str, resolved_symbol: str, request, include: set[str], progress: _SectionProgress,
     ) -> None:
@@ -179,12 +188,30 @@ class StockSnapshotUseCase:
                         history_n=4,
                     )
                 )
+                snapshot = self._to_dict(financial.get("snapshot"))
+                history = self._to_dict(financial.get("history", []))
                 sections["financial"] = {
-                    "snapshot": self._to_dict(financial.get("snapshot")),
-                    "history": self._to_dict(financial.get("history", [])),
+                    "snapshot": snapshot,
+                    "history": history,
                     "summary": financial.get("summary"),
                     "source": financial.get("source"),
                 }
+                if not self._has_financial_metrics(snapshot) and not any(
+                    self._has_financial_metrics(row) for row in history
+                ):
+                    error = {
+                        "symbol": raw_symbol,
+                        "section": "financial",
+                        "error_code": "EMPTY_RESULT",
+                        "message": "No usable numeric financial metrics were returned",
+                        "retryable": False,
+                        "provider": financial.get("source"),
+                    }
+                    if isinstance(snapshot, Mapping) and snapshot.get("report_date"):
+                        # A reported period is diagnostic, not evidence of the
+                        # freshness of a financial metric or a publication date.
+                        error["reported_period"] = snapshot["report_date"]
+                    errors.append(error)
             except Exception as exc:
                 errors.append(self._error(raw_symbol, "financial", exc))
             progress.publish({"financial"}, sections, errors)
@@ -400,8 +427,12 @@ class StockSnapshotUseCase:
             symbol_key = str(item["symbol"])
             section_freshness[symbol_key] = {}
             section_coverage[symbol_key] = {}
+            unavailable_financial = any(
+                error["section"] == "financial" and error["error_code"] == "EMPTY_RESULT"
+                for error in item["errors"]
+            )
             for section in include:
-                if item.get(section) is None:
+                if item.get(section) is None or (section == "financial" and unavailable_financial):
                     missing_fields.append(f"{item['symbol']}.{section}")
                     section_coverage[symbol_key][section] = {"present": False}
                     section_freshness[symbol_key][section] = build_data_freshness(None, observed_at)

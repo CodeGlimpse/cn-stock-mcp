@@ -302,7 +302,7 @@ def build_quote_freshness(
 
 
 def build_snapshot_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
-    """Keep disqualified quote times out of the aggregate; other sections keep their policy."""
+    """Do not promote rejected quote times or unavailable financial shells."""
     mapping = _as_mapping(data) or {}
     meta = _as_mapping(mapping.get("meta")) or {}
     quote_freshness = _as_mapping(meta.get("quote_freshness")) or {}
@@ -311,15 +311,27 @@ def build_snapshot_freshness(data: Any, observed_at: datetime | None = None) -> 
         if isinstance(row, Mapping) and isinstance(row.get("symbol"), str)
         and "source_time_in_future" in (row.get("warnings") or [])
     }
-    if not rejected:
+    coverage = _as_mapping(meta.get("section_coverage")) or {}
+    unavailable_financial = {
+        symbol for symbol, sections in coverage.items()
+        if isinstance(sections, Mapping)
+        and isinstance(financial := sections.get("financial"), Mapping)
+        and financial.get("present") is False
+    }
+    if not rejected and not unavailable_financial:
         return build_data_freshness(data, observed_at)
 
-    # Use a shallow copy solely for time selection. Keep the original quote
-    # and its source timestamp in the returned data as diagnostic evidence.
-    items = [
-        {**item, "quote": None} if isinstance(item, Mapping) and item.get("symbol") in rejected else item
-        for item in (mapping.get("items") or [])
-    ]
+    # Project only the sections whose dates are admissible as evidence.
+    # Keep the unmodified responses in the user-visible payload.
+    items = []
+    for item in (mapping.get("items") or []):
+        if isinstance(item, Mapping) and isinstance(symbol := item.get("symbol"), str):
+            if symbol in rejected:
+                item = {**item, "quote": None}
+            if symbol in unavailable_financial:
+                item = {**item, "financial": None}
+        items.append(item)
     freshness = build_data_freshness({**mapping, "items": items}, observed_at)
-    freshness["warnings"] = sorted({*freshness["warnings"], "source_time_in_future"})
+    if rejected:
+        freshness["warnings"] = sorted({*freshness["warnings"], "source_time_in_future"})
     return freshness

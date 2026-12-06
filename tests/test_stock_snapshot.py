@@ -441,3 +441,35 @@ def test_snapshot_does_not_publish_history_completed_after_shared_deadline(monke
     assert calls == ["history"]
     assert result["items"][0]["history"] is None and result["items"][0]["financial"] is None
     assert result["errors"][0]["pending_sections"] == ["financial", "history"]
+
+
+def test_snapshot_requires_observed_financial_metrics():
+    class Shells:
+        def execute(self, request):
+            values = {"000001.SZ": None, "000002.SZ": 0.0, "000003.SZ": None}
+            return {
+                "snapshot": {"report_date": "2025-09-30", "net_profit": values[request.symbol]},
+                "history": ([{"report_date": "2025-06-30", "net_profit": -5.0}]
+                            if request.symbol == "000003.SZ" else []),
+                "summary": "report from provider", "source": "akshare",
+            }
+
+    uc = StockSnapshotUseCase()
+    uc.resolver = _Resolver()
+    uc.financial = Shells()
+    result = uc.execute(StockSnapshotRequest(
+        symbols=["000001.SZ", "000002.SZ", "000003.SZ"], include=["financial"],
+    ))
+
+    assert result["reviewed_count"] == 2 and result["partial_failure"]
+    shell, zero, older = result["items"]
+    assert shell["resolved_symbol"] == "000001.SZ"
+    assert shell["financial"]["snapshot"]["report_date"] == "2025-09-30"
+    assert shell["financial"]["snapshot"]["net_profit"] is None
+    assert shell["errors"][0]["error_code"] == "EMPTY_RESULT"
+    assert shell["errors"][0]["reported_period"] == "2025-09-30"
+    assert result["meta"]["section_coverage"]["000001.SZ"]["financial"] == {"present": False}
+    assert result["meta"]["section_freshness"]["000001.SZ"]["financial"]["as_of"] is None
+    assert zero["financial"]["snapshot"]["net_profit"] == 0
+    assert older["financial"]["history"][0]["net_profit"] == -5
+    assert not zero["errors"] and not older["errors"]
