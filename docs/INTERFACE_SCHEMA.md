@@ -401,3 +401,7 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 `capital_flow` 的市场与个股日期区间先筛选数据源实际提供的记录，再返回区间内最近的 `limit` 条。日期筛选不扩充数据源历史覆盖范围。
 
 `market_pool` 只在交易日历明确判定休市时回退上一交易日。日历未覆盖请求日期时，返回可重试的数据源错误，避免把旧榜单当成当前请求的数据。
+
+### ETF 份额统计日期（全量工具档）
+
+`etf_snapshot` 的 `scale` 是上交所指定统计日的基金份额，不是实时或最新份额。请求 `include: ["scale"]` 时填写 `scale_date: "YYYY-MM-DD"`；日期只作用于份额，不影响同时请求的 `spot` 或 `nav`。若未提供日期，程序不会查询 AKShare 的内置示例日：仅请求份额时返回 `INVALID_ARGUMENT`；若其他分区可用，则保留它们并通过 `section_status.scale: "date_required"` 和 `errors` 报告。若提供了非法日期，整个请求在访问数据源前被拒绝。只返回证实属于指定日期的份额记录；不补填历史日期，也不推断该日是最新统计日。

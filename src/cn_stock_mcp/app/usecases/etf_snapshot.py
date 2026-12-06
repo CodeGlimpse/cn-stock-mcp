@@ -73,9 +73,24 @@ class ETFSnapshotUseCase:
             return items[:top_n] if top_n else items
 
         spot = load("spot", load_spot) if "spot" in include else []
-        scale = load("scale", lambda: [
-            item for row in provider.get_etf_scale_sse() if matches((item := adapt_etf_scale_row(row)).symbol)
-        ]) if "scale" in include else []
+        scale = []
+        if "scale" in include:
+            scale_date = request.scale_date
+            if scale_date is None:
+                sections["scale"] = "date_required"
+                failures.append(("scale", ProviderError(
+                    "INVALID_ARGUMENT", "scale_date is required for ETF share statistics", retryable=False,
+                )))
+            else:
+                def load_scale():
+                    rows = [adapt_etf_scale_row(row) for row in
+                            provider.get_etf_scale_sse(date=scale_date.replace("-", ""))]
+                    dated = [item for item in rows if item.date == scale_date]
+                    if rows and not dated:
+                        raise ProviderError("PROVIDER_UNAVAILABLE", "No rows for requested scale_date", retryable=True)
+                    return [item for item in dated if matches(item.symbol)]
+
+                scale = load("scale", load_scale)
         nav = []
         if "nav" in include:
             # The code-only NAV endpoint must not attribute data to a
@@ -104,6 +119,7 @@ class ETFSnapshotUseCase:
         return {
             **result.model_dump(),
             "section_status": sections,
+            "requested_scale_date": request.scale_date if "scale" in include else None,
             "partial_failure": bool(failures),
             "errors": [
                 {

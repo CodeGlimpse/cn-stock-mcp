@@ -50,8 +50,8 @@ def test_etf_symbol_identity_applies_to_all_sections(monkeypatch, symbol, expect
     class RecordingProvider(FixtureProvider):
         calls = []
 
-        def get_etf_scale_sse(self):
-            return [{"基金代码": "159919", "基金简称": "Requested ETF", "基金份额": 100}]
+        def get_etf_scale_sse(self, date):
+            return [{"基金代码": "159919", "基金简称": "Requested ETF", "基金份额": 100, "统计日期": "2026-05-06"}]
 
         def get_etf_nav(self, fund):
             self.calls.append(fund)
@@ -60,7 +60,7 @@ def test_etf_symbol_identity_applies_to_all_sections(monkeypatch, symbol, expect
     provider = RecordingProvider()
     uc = ETFSnapshotUseCase()
     monkeypatch.setattr(uc.router, "get_provider", lambda name: provider)
-    data = uc.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], symbol=symbol))
+    data = uc.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], scale_date="2026-05-06", symbol=symbol))
     target = ["159919.SZ"] if expected else []
     assert [item["symbol"] for item in data["spot"]] == target
     assert [item["symbol"] for item in data["scale"]] == target
@@ -101,12 +101,12 @@ def test_etf_snapshot_preserves_independent_sections(monkeypatch, failed_section
                 raise ProviderError("PROVIDER_TIMEOUT", "synthetic private backend detail", retryable=True)
             return super().get_etf_nav(fund)
 
-        def get_etf_scale_sse(self):
+        def get_etf_scale_sse(self, date):
             return []
 
     tool = ETFSnapshotUseCase()
     monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
-    result = tool.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], symbol="159919.SZ"))
+    result = tool.execute(ETFSnapshotRequest(include=["spot", "scale", "nav"], scale_date="2026-05-06", symbol="159919.SZ"))
     assert result["partial_failure"] is True
     assert result["section_status"] == {
         "spot": "error" if failed_section == "spot" else "ok",
@@ -136,3 +136,55 @@ def test_etf_snapshot_all_attempted_errors_are_typed(monkeypatch):
         tool.execute(ETFSnapshotRequest(include=["spot", "nav"], symbol="159919.SH"))
     assert caught.value.code == "PROVIDER_TIMEOUT" and caught.value.retryable
     assert "synthetic private backend detail" not in str(caught.value)
+
+
+def test_etf_scale_missing_date_does_not_fetch_example_or_suppress_spot(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Provider(FixtureProvider):
+        def get_etf_scale_sse(self, date):
+            pytest.fail("An explicit scale_date is required before touching SSE")
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    result = tool.execute(ETFSnapshotRequest(include=["spot", "scale"]))
+    assert result["spot_count"] == 2 and result["scale_count"] == 0
+    assert result["requested_scale_date"] is None
+    assert result["section_status"] == {"spot": "ok", "scale": "date_required"}
+    assert result["partial_failure"] and result["errors"][0]["error_code"] == "INVALID_ARGUMENT"
+    with pytest.raises(ProviderError) as caught:
+        tool.execute(ETFSnapshotRequest(include=["scale"]))
+    assert caught.value.code == "INVALID_ARGUMENT" and not caught.value.retryable
+
+
+@pytest.mark.parametrize("raw_dates,want_count,want_status", [
+    (["2025-01-15", "2025-11-24", "2025-11-24garbage"], 1, "ok"),
+    (["2025-01-15"], 0, "error"),
+    (["2025-11-24garbage"], 0, "error"),
+    ([], 0, "empty"),
+])
+def test_etf_scale_only_returns_observed_requested_sse_date(monkeypatch, raw_dates, want_count, want_status):
+    class Provider(FixtureProvider):
+        def get_etf_scale_sse(self, date):
+            assert date == "20251124"
+            return [{"基金代码": "510300", "统计日期": day, "基金份额": 0} for day in raw_dates]
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    result = tool.execute(ETFSnapshotRequest(include=["spot", "scale"], scale_date="2025-11-24"))
+    assert result["spot_count"] == 2
+    assert result["requested_scale_date"] == "2025-11-24"
+    assert result["section_status"]["scale"] == want_status
+    assert result["scale_count"] == want_count
+    if want_count:
+        assert result["scale"][0]["shares"] == 0 and result["scale"][0]["date"] == "2025-11-24"
+    if want_status == "error":
+        assert result["errors"][0]["error_code"] == "PROVIDER_UNAVAILABLE"
+
+
+@pytest.mark.parametrize("bad", ["20251124", "2025-W48-1", "2025-02-30", "2025-11-24 junk"])
+def test_etf_scale_rejects_noncanonical_or_impossible_date(bad):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="scale_date"):
+        ETFSnapshotRequest(include=["scale"], scale_date=bad)

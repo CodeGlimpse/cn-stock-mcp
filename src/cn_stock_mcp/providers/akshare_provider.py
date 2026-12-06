@@ -1234,11 +1234,11 @@ class AKShareProvider:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare etf_spot failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")
 
-    def get_etf_scale_sse(self) -> list[dict]:
-        """Fetch SSE ETF share/scale from ak.fund_etf_scale_sse()."""
+    def get_etf_scale_sse(self, date: str) -> list[dict]:
+        """Fetch SSE ETF share statistics for an explicit YYYYMMDD date."""
         lib = self._require_ak()
         try:
-            df = self._call_ak_quietly(lib.fund_etf_scale_sse)
+            df = self._call_ak_quietly(lib.fund_etf_scale_sse, date=date)
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare etf_scale failed: {exc}", retryable=True) from exc
         return df.to_dict(orient="records")

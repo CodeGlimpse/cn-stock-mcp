@@ -101,7 +101,7 @@ def adapt_etf_scale_row(row: dict) -> ETFScaleItem:
         symbol=format_etf_symbol(code),
         name=str(row.get("基金简称", "")),
         etf_type=str(row.get("ETF类型", "")) or None,
-        date=str(row.get("统计日期", ""))[:10] or None,
+        date=_trade_date(row.get("统计日期")),
         shares=_to_float(row.get("基金份额")),
     )
 

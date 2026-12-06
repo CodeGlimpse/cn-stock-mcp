@@ -58,6 +58,10 @@ class ETFSnapshotRequest(BaseModel):
         default=None, min_length=1,
         description="ETF code such as 159919, 159919.SZ, or SZ159919; restricts all requested sections",
     )
+    scale_date: str | None = Field(
+        default=None,
+        description="SSE ETF share statistic date (YYYY-MM-DD); required for scale, not a latest-date query",
+    )
     sort_by: Literal["turnover", "change_percent", "discount_rate", "main_net_inflow", "volume", "total_market_cap"] = "turnover"
     descending: bool = True
     top_n: int = Field(default=20, ge=1, le=200)
@@ -68,6 +72,12 @@ class ETFSnapshotRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.scale_date is not None:
+            try:
+                if date.fromisoformat(self.scale_date).isoformat() != self.scale_date:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("scale_date must be a valid YYYY-MM-DD date") from None
         if "nav" in self.include and not self.symbol:
             raise ValueError("symbol is required when include contains 'nav'")
         if not self.include:
