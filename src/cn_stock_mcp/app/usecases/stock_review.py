@@ -4,7 +4,7 @@ from datetime import date as dt_date, datetime
 from math import isfinite
 from statistics import pstdev
 
-from cn_stock_mcp.app.models.bar import Bar
+from cn_stock_mcp.app.models.bar import Bar, observed_trade_total
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA, REVIEW_WINDOWS
@@ -423,10 +423,6 @@ class StockReviewUseCase:
             return items
         return items[-limit:]
 
-    def _sum_or_none(self, values: list[float | None]) -> float | None:
-        valid = [v for v in values if v is not None]
-        return float(sum(valid)) if valid else None
-
     def _max_or_none(self, values: list[float | None]) -> float | None:
         valid = [v for v in values if v is not None]
         return max(valid) if valid else None
@@ -478,8 +474,8 @@ class StockReviewUseCase:
                     high=self._max_or_none([b.high for b in group]),
                     low=self._min_or_none([b.low for b in group]),
                     close=last.close,
-                    volume=self._sum_or_none([b.volume for b in group]),
-                    turnover=self._sum_or_none([b.turnover for b in group]),
+                    volume=observed_trade_total(b.volume for b in group),
+                    turnover=observed_trade_total(b.turnover for b in group),
                     prev_close=first.prev_close,
                 )
             )
