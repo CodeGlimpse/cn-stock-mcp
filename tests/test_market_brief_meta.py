@@ -21,6 +21,9 @@ class _Provider:
         self.empty_overview = empty_overview
 
     def get_market_overview(self, market):
+        from datetime import timezone
+        from cn_stock_mcp.app.usecases.market_brief import datetime
+
         if self.should_fail:
             from cn_stock_mcp.providers.errors import ProviderError
 
@@ -40,6 +43,7 @@ class _Provider:
                     prev_close=100.0,
                     change=1.0,
                     change_percent=1.0,
+                    timestamp=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
                     source=self.name,
                 )
             ],
@@ -404,3 +408,44 @@ def test_historical_brief_requires_usable_target_close_and_falls_back():
     assert result["partial_failure"] is True
     assert any(err.get("symbol") == "000001.SH" and err["error_code"] == "PROVIDER_EMPTY"
                for err in result["errors"])
+
+
+def test_undated_brief_uses_only_same_day_observed_indices(monkeypatch):
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.app.usecases import market_brief
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            instant = datetime(2025, 11, 25, 2, 0, tzinfo=timezone.utc)
+            return instant.replace(tzinfo=None) if tz is None else instant.astimezone(tz)
+
+    monkeypatch.setattr(market_brief, "datetime", FixedClock)
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    provider = usecase.router.providers["akshare"]
+
+    def mixed(market):
+        quote = _Provider("akshare", should_fail=False).get_market_overview(market)["indices"][0]
+        timestamps = {
+            "000001.SH": "2025-11-25 09:50:00",
+            "399001.SZ": "2025-11-24 15:00:00",
+            "399006.SZ": None,
+            "899050.BJ": "2025-11-25 10:01:00",
+        }
+        return {"market": market, "indices": [
+            quote.model_copy(update={"symbol": symbol, "timestamp": timestamp})
+            for symbol, timestamp in timestamps.items()
+        ]}
+
+    monkeypatch.setattr(provider, "get_market_overview", mixed)
+    result = usecase.execute(MarketBriefRequest(include_pools=False))
+    assert [row["symbol"] for row in result["items"]] == ["000001.SH"]
+    assert [row.symbol for row in result["overview"]["indices"]] == ["000001.SH"]
+    assert result["reviewed_count"] == 1 and result["partial_failure"]
+    assert result["trade_date"] == "2025-11-25"
+    assert result["meta"]["overview"]["excluded_index_timestamps"] == {
+        "399001.SZ": "different_shanghai_date", "399006.SZ": "timestamp_unavailable", "899050.BJ": "timestamp_in_future",
+    }

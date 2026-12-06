@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from math import isfinite
 
 from cn_stock_mcp.app.models.quote import Quote
+from cn_stock_mcp.app.services.data_freshness import build_data_freshness
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -33,11 +34,36 @@ class MarketBriefUseCase:
     def _has_index_data(value) -> bool:
         return isinstance(value, dict) and bool(value.get("indices"))
 
-    @classmethod
-    def _has_realtime_overview(cls, value) -> bool:
-        # Some legitimate overview snapshots have no source clock. They
-        # cannot back a brief that labels and dates its observations realtime.
-        return cls._has_index_data(value) and value.get("source_timestamp_status") != "unavailable"
+    def _current_overview(self, provider, market: str, trade_date: str) -> tuple[dict, dict]:
+        payload = provider.get_market_overview(market)
+        if not self._has_index_data(payload):
+            return {}, {}
+
+        # The pool/brief date is fixed once at request start. Check quote
+        # clocks at receipt so a legitimate tick during provider I/O is not
+        # deemed future, without relabeling quotes or pools at midnight.
+        observed_at = datetime.now(timezone.utc)
+        included = []
+        excluded = {}
+        for quote in payload["indices"]:
+            freshness = build_data_freshness(
+                {"timestamp": self._value(quote, "timestamp")}, observed_at,
+                future_timestamp_skew_seconds=0,
+            )
+            if "source_time_in_future" in freshness["warnings"]:
+                reason = "timestamp_in_future"
+            elif payload.get("source_timestamp_status") == "unavailable" or freshness["status"] != "realtime":
+                reason = "timestamp_unavailable"
+            elif as_shanghai_time(datetime.fromisoformat(freshness["as_of"])).date().isoformat() != trade_date:
+                reason = "different_shanghai_date"
+            else:
+                included.append(quote)
+                continue
+            symbol = self._value(quote, "symbol")
+            if symbol:
+                excluded[symbol] = reason
+
+        return {**payload, "indices": included}, excluded
 
     def execute(self, request):
         requested_trade_date = request.trade_date or as_shanghai_time(datetime.now(timezone.utc)).date().isoformat()
@@ -62,11 +88,11 @@ class MarketBriefUseCase:
                 sec_type="index",
                 preferred=(None if request.provider == "mixed" else request.provider),
             )
-            overview, overview_meta = run_with_fallback_meta(
+            (overview, excluded), overview_meta = run_with_fallback_meta(
                 self.router,
                 overview_selection,
-                lambda provider: provider.get_market_overview(request.market),
-                should_fallback_result=lambda value: not self._has_realtime_overview(value),
+                lambda provider: self._current_overview(provider, request.market, effective_trade_date),
+                should_fallback_result=lambda value: not self._has_index_data(value[0]),
             )
             overview_meta = {
                 "selected_primary": overview_meta.selected_primary,
@@ -76,12 +102,14 @@ class MarketBriefUseCase:
                 "used_fallback": overview_meta.used_fallback,
                 "mode": "realtime",
             }
+            if excluded:
+                overview_meta["excluded_index_timestamps"] = excluded
 
-        has_overview = self._has_index_data(overview) if review_mode else self._has_realtime_overview(overview)
-        if not has_overview:
+        if not self._has_index_data(overview):
             raise ProviderError(
                 "PROVIDER_UNAVAILABLE",
-                "Market brief returned no index data from enabled providers",
+                "Market brief returned no index data from enabled providers" if review_mode else
+                "Market brief returned no index data with a verified timestamp for the current Shanghai date",
                 retryable=True,
             )
 
