@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from cn_stock_mcp.providers.errors import ProviderError
+
 from cn_stock_mcp.app.models.convertible_bond import ConvertibleBondResult
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -30,42 +34,47 @@ class ConvertibleBondUseCase:
 
         provider = self.router.get_provider("akshare")
 
-        spot = []
-        redeem = []
-        index = []
+        section_status: dict[str, str] = {}
+        failures: list[tuple[str, ProviderError]] = []
+
+        def load(section: str, fetch: Callable):
+            try:
+                rows = fetch()
+            except Exception as exc:
+                section_status[section] = "error"
+                failures.append((section, ProviderError(
+                    exc.code if isinstance(exc, ProviderError) else "INTERNAL_ERROR",
+                    f"Convertible bond section could not be loaded: {section}",
+                    retryable=isinstance(exc, ProviderError) and exc.retryable,
+                )))
+                return []
+            section_status[section] = "ok" if rows else "empty"
+            return rows
+
+        def load_spot():
+            rows = [adapt_cb_spot_row(row) for row in provider.get_cb_spot()]
+            if max_conv_premium is not None:
+                rows = [item for item in rows if item.conv_premium is not None and item.conv_premium <= max_conv_premium]
+            if min_ytm is not None:
+                rows = [item for item in rows if item.ytm is not None and item.ytm >= min_ytm]
+            if min_double_low is not None:
+                rows = [item for item in rows if item.double_low is not None and item.double_low >= min_double_low]
+            if max_double_low is not None:
+                rows = [item for item in rows if item.double_low is not None and item.double_low <= max_double_low]
+            rows = self._sort_items(rows, sort_by, descending)
+            return rows[:top_n] if top_n else rows
+
+        def load_redeem():
+            rows = [adapt_cb_redeem_row(row) for row in provider.get_cb_redeem()]
+            if call_status_filter not in (None, "all"):
+                rows = [item for item in rows if redeem_status_category(item.call_status) == call_status_filter]
+            return rows[:top_n] if top_n else rows
+
         index_evidence = None
         index_price_conflict = False
 
-        if "spot" in include:
-            rows = provider.get_cb_spot()
-            spot = [adapt_cb_spot_row(r) for r in rows]
-
-            # Filter
-            if max_conv_premium is not None:
-                spot = [s for s in spot if s.conv_premium is not None and s.conv_premium <= max_conv_premium]
-            if min_ytm is not None:
-                spot = [s for s in spot if s.ytm is not None and s.ytm >= min_ytm]
-            if min_double_low is not None:
-                spot = [s for s in spot if s.double_low is not None and s.double_low >= min_double_low]
-            if max_double_low is not None:
-                spot = [s for s in spot if s.double_low is not None and s.double_low <= max_double_low]
-
-            # Sort
-            spot = self._sort_items(spot, sort_by, descending)
-            if top_n:
-                spot = spot[:top_n]
-
-        if "redeem" in include:
-            rows = provider.get_cb_redeem()
-            redeem = [adapt_cb_redeem_row(r) for r in rows]
-
-            if call_status_filter not in (None, "all"):
-                redeem = [r for r in redeem if redeem_status_category(r.call_status) == call_status_filter]
-
-            if top_n:
-                redeem = redeem[:top_n]
-
-        if "index" in include:
+        def load_index():
+            nonlocal index_evidence, index_price_conflict
             rows = provider.get_cb_index()
             today = as_shanghai_time().date().isoformat()
             invalid_dates = future_dates = 0
@@ -92,8 +101,17 @@ class ConvertibleBondUseCase:
                 "latest_price_available": bool(index and index[-1].price is not None and not index_price_conflict),
                 "latest_price_conflict": index_price_conflict,
             }
+            return index
+
+        spot = load("spot", load_spot) if "spot" in include else []
+        redeem = load("redeem", load_redeem) if "redeem" in include else []
+        index = load("index", load_index) if "index" in include else []
+        if failures and all(status == "error" for status in section_status.values()):
+            raise failures[0][1]
 
         summary = build_cb_summary_text(spot, redeem, index, index_price_conflict=index_price_conflict)
+        if failures:
+            summary += "；部分请求分区不可用：" + "、".join(section for section, _ in failures)
 
         result = ConvertibleBondResult(
             spot=spot,
@@ -104,7 +122,18 @@ class ConvertibleBondUseCase:
             index_count=len(index),
             summary=summary,
         )
-        payload = result.model_dump()
+        payload = {
+            **result.model_dump(),
+            "section_status": section_status,
+            "partial_failure": bool(failures),
+            "errors": [
+                {
+                    "section": section, "error_code": error.code, "message": error.message,
+                    "retryable": error.retryable, "provider": "akshare",
+                }
+                for section, error in failures
+            ],
+        }
         if index_evidence is not None:
             payload["index_evidence"] = index_evidence
         return payload
