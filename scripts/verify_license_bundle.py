@@ -52,7 +52,7 @@ def _local_file(root: Path, path: Path) -> Path:
     return path
 
 
-def validate(root: Path = _ROOT) -> dict:
+def validate(root: Path = _ROOT, *, check_installed: bool = False) -> dict:
     root = root.resolve()
     bundle = root / "third_party_licenses"
     if not bundle.resolve().is_relative_to(root):
@@ -143,6 +143,20 @@ def validate(root: Path = _ROOT) -> dict:
         raise ValueError("notice directory contains names that collide on Windows")
     if actual != notice_names | {"manifest.json"}:
         raise ValueError("notice directory contains unregistered files or directories")
+    installed_runtime = None
+    if check_installed:
+        # The packaged and source-tree entrypoints use the same dependency
+        # closure checker. Pins not in the active closure are not obligations
+        # reported by this installation check.
+        if __package__:
+            from .verify_runtime_constraints import verify_installed_runtime
+        else:
+            from verify_runtime_constraints import verify_installed_runtime
+        installed_runtime = verify_installed_runtime(constraints_path, project_path)
+        missing_runtime = sorted(set(installed_runtime) - package_names)
+        if missing_runtime:
+            raise ValueError(f"missing installed runtime dependency notices: {', '.join(missing_runtime)}")
+
     return {
         "schema": _SCHEMA,
         "package_count": len(package_names),
@@ -150,15 +164,18 @@ def validate(root: Path = _ROOT) -> dict:
         "direct_dependency_count": len(direct),
         "constraints_sha256": constraints_hash,
         "constraints_hash_normalization": "lf",
+        **({"installed_runtime_dependency_count": len(installed_runtime)} if installed_runtime is not None else {}),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify the local dependency license bundle")
     parser.add_argument("--root", type=Path, default=_ROOT)
+    parser.add_argument("--installed", action="store_true",
+                        help="Also verify that the active pinned runtime dependency closure has bundled notices")
     args = parser.parse_args(argv)
     try:
-        result = validate(args.root)
+        result = validate(args.root, check_installed=args.installed)
     except (OSError, ValueError) as error:
         print(f"License bundle verification failed: {error}", file=sys.stderr)
         return 1

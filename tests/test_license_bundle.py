@@ -195,3 +195,33 @@ def test_cli_reports_missing_bundle_as_failure(tmp_path, capsys):
     output = capsys.readouterr()
     assert output.out == ""
     assert "License bundle verification failed: missing bundle file" in output.err
+
+
+def test_installed_license_check_rejects_missing_active_transitive_notice(monkeypatch, bundle, capsys):
+    from scripts import verify_runtime_constraints
+
+    root, manifest = bundle
+    monkeypatch.setattr(verify_runtime_constraints, "verify_installed_runtime", lambda *_: ["addon", "root-package"])
+    assert main(["--root", str(root), "--installed"]) == 0
+    assert json.loads(capsys.readouterr().out)["installed_runtime_dependency_count"] == 2
+
+    addon = manifest["packages"].pop()
+    (root / "third_party_licenses" / addon["licenses"][0]["file"]).unlink()
+    manifest["package_count"] = manifest["notice_file_count"] = 1
+    _write_manifest(root, manifest)
+    assert main(["--root", str(root)]) == 0  # structural check makes no active-installation claim
+    assert main(["--root", str(root), "--installed"]) == 1
+    assert "missing installed runtime dependency notices: addon" in capsys.readouterr().err
+
+
+def test_installed_license_check_does_not_require_unused_constraint(monkeypatch, bundle, capsys):
+    from scripts import verify_runtime_constraints
+
+    root, manifest = bundle
+    addon = manifest["packages"].pop()
+    (root / "third_party_licenses" / addon["licenses"][0]["file"]).unlink()
+    manifest["package_count"] = manifest["notice_file_count"] = 1
+    _write_manifest(root, manifest)
+    monkeypatch.setattr(verify_runtime_constraints, "verify_installed_runtime", lambda *_: ["root-package"])
+    assert main(["--root", str(root), "--installed"]) == 0
+    assert json.loads(capsys.readouterr().out)["installed_runtime_dependency_count"] == 1
