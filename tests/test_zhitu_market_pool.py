@@ -70,3 +70,28 @@ def test_zhitu_market_pool_supports_all_documented_pool_types(pool_type, path):
     assert len(items) == 1
     assert provider.calls[-1][0] == path
     assert items[0].extra["pool_type"] == pool_type
+
+
+@pytest.mark.parametrize("payload", [{"data": None}, {}, {"items": {}}, {"list": 0}, {"status": "unknown"}])
+def test_zhitu_market_pool_does_not_treat_missing_list_as_observed_empty(monkeypatch, payload):
+    provider = _Zhitu()
+    monkeypatch.setattr(provider, "_get_json", lambda path: payload)
+    with pytest.raises(ProviderError) as caught:
+        provider.get_market_pool("limit_down", "20260813")
+    assert caught.value.code == "PROVIDER_UNAVAILABLE" and caught.value.retryable
+
+
+@pytest.mark.parametrize("payload", [[], {"data": []}, {"items": []}, {"list": []}])
+def test_zhitu_market_pool_preserves_explicit_empty_listing(monkeypatch, payload):
+    provider = _Zhitu()
+    monkeypatch.setattr(provider, "_get_json", lambda path: payload)
+    assert provider.get_market_pool("limit_down", "20260813") == []
+
+
+def test_zhitu_market_pool_does_not_echo_raw_application_error(monkeypatch):
+    provider = _Zhitu()
+    monkeypatch.setattr(provider, "_get_json", lambda path: {"error": "private fixture canary", "data": []})
+    with pytest.raises(ProviderError) as caught:
+        provider.get_market_pool("limit_down", "20260813")
+    assert caught.value.code == "PROVIDER_UNAVAILABLE" and caught.value.retryable
+    assert "fixture canary" not in str(caught.value)

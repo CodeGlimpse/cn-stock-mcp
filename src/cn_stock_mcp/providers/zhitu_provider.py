@@ -1047,8 +1047,10 @@ class ZhituProvider:
         raw = self._get_json(path)
         if isinstance(raw, dict):
             if raw.get("error"):
-                raise ProviderError("PROVIDER_UNAVAILABLE", f"Zhitu market pool unavailable: {raw.get('error')}", retryable=True)
-            raw = raw.get("data") or raw.get("items") or raw.get("list") or []
+                raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu market pool reported an upstream error", retryable=True)
+            # Only an explicit empty list is a zero-member observation.
+            # Missing/null listings are unavailable, not a measured zero.
+            raw = next((raw[field] for field in ("data", "items", "list") if field in raw), None)
         if not isinstance(raw, list):
             raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu market pool returned an unexpected payload", retryable=True)
         if pool_type == "limit_up":
