@@ -801,23 +801,44 @@ class AKShareProvider:
             raise ProviderError("UNSUPPORTED_MARKET", f"Unsupported market: {market}", retryable=False)
 
         trade_dates = self._load_trade_dates()
+        first_known = trade_dates[0] if trade_dates else None
+        last_known = trade_dates[-1] if trade_dates else None
 
         if start_date and end_date:
-            left = bisect_left(trade_dates, start_date)
-            right = bisect_right(trade_dates, end_date)
+            # Compare the date values accepted by the request schema, rather
+            # than the original dash/compact spelling.
+            start = datetime.fromisoformat(start_date).date().isoformat()
+            end = datetime.fromisoformat(end_date).date().isoformat()
+            left = bisect_left(trade_dates, start)
+            right = bisect_right(trade_dates, end)
             items = trade_dates[left:right]
+            covered_start = max(start, first_known) if first_known else None
+            covered_end = min(end, last_known) if last_known else None
+            if covered_start is None or covered_end is None or covered_start > covered_end:
+                covered_start = covered_end = None
+                range_status = "none"
+            elif covered_start == start and covered_end == end:
+                range_status = "full"
+            else:
+                range_status = "partial"
             return {
                 "market": market,
                 "start_date": start_date,
                 "end_date": end_date,
                 "items": items,
                 "count": len(items),
+                "calendar_coverage": {
+                    "first_known_trading_date": first_known,
+                    "last_known_trading_date": last_known,
+                    "query_covered": range_status == "full",
+                    "range_status": range_status,
+                    "covered_start_date": covered_start,
+                    "covered_end_date": covered_end,
+                },
                 "source": self.name,
             }
 
         target = date or datetime.now().date().isoformat()
-        first_known = trade_dates[0] if trade_dates else None
-        last_known = trade_dates[-1] if trade_dates else None
         query_covered = first_known is not None and last_known is not None and first_known <= target <= last_known
         idx_left = bisect_left(trade_dates, target)
         is_trading_day = idx_left < len(trade_dates) and trade_dates[idx_left] == target

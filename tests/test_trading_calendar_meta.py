@@ -182,3 +182,39 @@ def test_calendar_range_does_not_use_point_query_clock(monkeypatch):
     assert result["success"] is True
     assert result["data"]["items"] == ["2026-12-02", "2026-12-03"]
     assert "session_context" not in result["data"]
+
+
+def test_calendar_range_reports_observed_window_without_inventing_closures(monkeypatch):
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    observations = ["2026-12-04", "2026-12-07"]
+    monkeypatch.setattr(AKShareProvider, "_load_trade_dates", lambda _self: observations)
+    server = create_server()
+    for start, end, status, items, covered_bounds in [
+        ("2026-12-05", "2026-12-06", "full", [], ("2026-12-05", "2026-12-06")),
+        ("2026-12-04", "2026-12-07", "full", observations, ("2026-12-04", "2026-12-07")),
+        ("2026-12-06", "2026-12-09", "partial", ["2026-12-07"], ("2026-12-06", "2026-12-07")),
+        ("2026-12-08", "2026-12-09", "none", [], (None, None)),
+        ("20261203", "20261205", "partial", ["2026-12-04"], ("2026-12-04", "2026-12-05")),
+    ]:
+        data = server.call_tool("trading_calendar", {
+            "start_date": start, "end_date": end, "provider": "akshare",
+        })["data"]
+        assert data["start_date"] == start and data["end_date"] == end
+        assert data["items"] == items and data["count"] == len(items)
+        assert "session_context" not in data
+        assert data["calendar_coverage"] == {
+            "first_known_trading_date": observations[0], "last_known_trading_date": observations[-1],
+            "query_covered": status == "full", "range_status": status,
+            "covered_start_date": covered_bounds[0], "covered_end_date": covered_bounds[1],
+        }
+
+    observations.clear()
+    data = server.call_tool("trading_calendar", {
+        "start_date": "2026-12-05", "end_date": "2026-12-06", "provider": "akshare",
+    })["data"]
+    assert data["count"] == 0 and data["calendar_coverage"] == {
+        "first_known_trading_date": None, "last_known_trading_date": None,
+        "query_covered": False, "range_status": "none", "covered_start_date": None, "covered_end_date": None,
+    }
