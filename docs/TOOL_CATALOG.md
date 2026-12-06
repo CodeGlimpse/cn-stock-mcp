@@ -5315,6 +5315,8 @@ Generate a review summary for a stock on a trade date or over a date range.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+仅接受个股代码。已识别为指数、基金或板块的代码不会发送到个股盘口端点，例如 `000001.SH`（指数）与 `000001.SZ`（个股）不可互换。
+
 收益窗口若只有一个收盘观测且没有可用的前收或开盘价，则收益为 `null`（未知），不把同一个收盘价同时作为起点和终点。
 同一交易日的重复记录不能替代另一交易日的收盘观测。源数据确实提供相同起止价格时，收益仍可为 0。
 

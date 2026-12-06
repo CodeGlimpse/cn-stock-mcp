@@ -83,3 +83,25 @@ def test_zhitu_orderbook_bj_route_keeps_bj_mmwp():
     assert "/bj/stock/real/mmwp/430017" in provider.paths
     assert orderbook.symbol == "430017.BJ"
     assert orderbook.asks[0].price == 9.83
+
+
+def test_stock_orderbook_rejects_known_non_stock_before_provider_or_cache(monkeypatch):
+    import pytest
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.usecases.stock_orderbook import OrderbookUseCase
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockOrderbookRequest
+
+    usecase = OrderbookUseCase()
+    usecase.orderbook_cache = CacheService()
+    for symbol in ("000001.SH", "399001.SZ", "899050.BJ", "510300.SH", "881001.BK"):
+        usecase.orderbook_cache.set(f"orderbook:{symbol}:stock", {"symbol": symbol, "bids": []})
+
+    def unexpected(**_):
+        pytest.fail("non-stock symbols must not reach stock orderbook routing")
+
+    monkeypatch.setattr(usecase.router, "choose_provider", unexpected)
+    for symbol in ("000001.SH", "SZ399001", "899050.BJ", "510300.SH", "881001.BK"):
+        with pytest.raises(ProviderError) as caught:
+            usecase.execute(StockOrderbookRequest(symbol=symbol))
+        assert caught.value.code == "INVALID_ARGUMENT" and not caught.value.retryable

@@ -3,6 +3,7 @@ from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.config import get_settings
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class OrderbookUseCase:
@@ -19,7 +20,14 @@ class OrderbookUseCase:
         self.orderbook_cache = OrderbookUseCase._shared_orderbook_cache
 
     def execute(self, request):
-        resolved = self.resolver.resolve(request.symbol, request.sec_type)
+        resolved = self.resolver.resolve(request.symbol)
+        if resolved.sec_type != request.sec_type:
+            # Some stock endpoints accept only a bare code. Do not lose the
+            # requested exchange/type and attach the response to an index, ETF
+            # or sector that the stock-orderbook route does not support.
+            raise ProviderError(
+                "INVALID_ARGUMENT", "stock_orderbook requires a stock symbol", retryable=False
+            )
         cache_key = f"orderbook:{resolved.symbol}:{resolved.sec_type}"
         cached = self.orderbook_cache.get(cache_key)
         if cached is not None:

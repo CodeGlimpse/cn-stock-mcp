@@ -34,19 +34,9 @@ class _Router:
         return self.providers[name]
 
 
-class _Resolver:
-    class _Resolved:
-        symbol = "688001.SH"
-        sec_type = "stock"
-
-    def resolve(self, symbol, sec_type):
-        return self._Resolved()
-
-
 def test_orderbook_response_contains_meta():
     uc = OrderbookUseCase()
     uc.router = _Router()
-    uc.resolver = _Resolver()
 
     req = type("Req", (), {"symbol": "688001.SH", "sec_type": "stock", "provider": "zhitu"})()
     result = uc.execute(req)
