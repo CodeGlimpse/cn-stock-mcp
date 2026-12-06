@@ -70,6 +70,7 @@ class HotThemeTrackerUseCase:
         unscored = [item for item in theme_items if item["theme_score"] is None]
 
         pools, pool_errors = self._build_pool_snapshot(request)
+        errors = [*rotation.get("errors", []), *self._sector_member_errors(items), *pool_errors]
         leaders = ranked[: request.top_n]
         laggards = list(reversed(ranked[-request.top_n:])) if len(ranked) > 1 else []
 
@@ -96,8 +97,8 @@ class HotThemeTrackerUseCase:
             "sentiment": rotation.get("sentiment"),
             "pool_snapshot": pools,
             "summary": self._build_summary(ranked, len(unscored), rotation.get("trade_date"), pools),
-            "partial_failure": bool(rotation.get("partial_failure", False)) or bool(pool_errors),
-            "errors": [*list(rotation.get("errors", [])), *pool_errors],
+            "partial_failure": bool(rotation.get("partial_failure", False)) or bool(errors),
+            "errors": errors,
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
@@ -129,6 +130,25 @@ class HotThemeTrackerUseCase:
                 "total_member_budget": total_member_budget,
             },
         }
+
+    @staticmethod
+    def _sector_member_errors(items: list[dict]) -> list[dict]:
+        # The rotation's top-level errors cover whole sectors. A partially
+        # reviewed sector can carry independently failed members on its card.
+        return [
+            {
+                "scope": "sector_member_review",
+                "sector_name": item.get("sector_name"),
+                "symbol": error.get("symbol"),
+                "error_code": error.get("error_code") or "PARTIAL_RESULT",
+                "message": "A member of this sector could not be reviewed",
+                "retryable": error.get("retryable") is True,
+                "provider": error.get("provider"),
+            }
+            for item in items
+            for error in (item.get("errors") or [])
+            if isinstance(error, Mapping)
+        ]
 
     def _resolve_sector_names(self, request) -> list[str]:
         if request.sector_names:

@@ -325,3 +325,34 @@ def test_discovery_reads_real_sector_models_without_changing_explicit_names(monk
     explicit = HotThemeTrackerRequest(sector_names=["Fixture Z", "Fixture A"])
     assert usecase._resolve_sector_names(explicit) == ["Fixture Z", "Fixture A"]
     assert calls == [("list", "primary", 2), ("list", "concept", 2)]
+
+
+def test_hot_theme_tracker_preserves_sector_member_failure_scope(monkeypatch):
+    usecase = HotThemeTrackerUseCase()
+
+    def rotation(request):
+        result = _SectorRotation().execute(request)
+        result["partial_failure"] = True
+        result["items"][0].update(partial_failure=True, errors=[{
+            "symbol": "300122.SZ",
+            "error_code": "PROVIDER_EMPTY",
+            "retryable": True,
+            "provider": None,
+            "message": "private synthetic input that must not cross the projection",
+        }])
+        return result
+
+    monkeypatch.setattr(usecase.sector_rotation, "execute", rotation)
+    response = usecase.execute(HotThemeTrackerRequest(
+        sector_names=["1000信息","1000工业","1000医药"], trade_date="2026-05-06", include_pool_snapshot=False,
+    ))
+    assert response["partial_failure"] and response["reviewed_count"] == 3
+    assert response["errors"] == [{
+        "scope": "sector_member_review",
+        "sector_name": "1000信息",
+        "symbol": "300122.SZ",
+        "error_code": "PROVIDER_EMPTY",
+        "message": "A member of this sector could not be reviewed",
+        "retryable": True,
+        "provider": None,
+    }]
