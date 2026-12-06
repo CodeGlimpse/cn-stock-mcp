@@ -378,3 +378,20 @@ def test_retail_sample_accepts_only_explicit_matching_exchange_alias(alias, stat
     payload = envelope("stock_quote")
     payload["data"]["items"][0]["symbol"] = alias
     assert assess("stock_quote", payload, elapsed_ms=1)["status"] == status
+
+
+@pytest.mark.parametrize("code", ["PROVIDER_DISABLED", "PROVIDER_RATE_LIMIT"])
+def test_retail_gate_preserves_configuration_and_quota_blockers(code):
+    payload = {"success": False, "error": {"error_code": code, "message": "private fixture"}}
+    result = assess("trading_calendar", payload, elapsed_ms=1, mcp_error=True)
+    assert (result["status"], result["reason"]) == ("BLOCKED", code)
+    assert "private fixture" not in json.dumps(result)
+
+
+def test_retail_gate_preserves_rate_limit_identity_in_partial_results():
+    payload = envelope("stock_quote")
+    payload["data"]["errors"] = [{"error_code": "PROVIDER_RATE_LIMIT", "message": "private fixture"}]
+    result = assess("stock_quote", payload, elapsed_ms=1)
+    assert result["status"] == "PARTIAL"
+    assert result["error_codes"] == ["PROVIDER_RATE_LIMIT"]
+    assert "private fixture" not in json.dumps(result)
