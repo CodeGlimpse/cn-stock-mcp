@@ -427,3 +427,41 @@ def test_invalid_settings_diagnostic_is_bounded_and_keeps_stdio_clean(monkeypatc
         else:
             assert value["success"] is False and value["checks"]["error_code"] == "INVALID_SETTINGS"
         assert "cache_ttl_quote_seconds" in captured.out
+
+
+def test_one_shot_tool_prints_to_console_when_worker_still_redirects_stdout(monkeypatch, capsys):
+    import json
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from threading import Event, Thread
+    from cn_stock_mcp.server.response_envelope import ok_response
+    from cn_stock_mcp.server.transport import TransportApp
+
+    writing = Event()
+    release = Event()
+    worker_output = StringIO()
+
+    def slow_provider():
+        with redirect_stdout(worker_output):
+            writing.set()
+            release.wait(timeout=10)
+
+    thread = Thread(target=slow_provider)
+
+    def synthetic(self, name, payload):
+        thread.start()
+        assert writing.wait(timeout=5)
+        return ok_response({"partial_failure": True, "errors": [{"error_code": "REQUEST_TIMEOUT"}]})
+
+    monkeypatch.setattr(TransportApp, "call_tool", synthetic)
+    try:
+        assert cli.main(["--tool", "stock_snapshot", "--payload", '{"symbols":["000001.SZ"]}']) is None
+        assert writing.is_set() and thread.is_alive()
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    value = json.loads(capsys.readouterr().out)
+    assert value["success"] is True and value["data"]["partial_failure"] is True
+    assert value["data"]["errors"][0]["error_code"] == "REQUEST_TIMEOUT"
+    assert worker_output.getvalue() == ""

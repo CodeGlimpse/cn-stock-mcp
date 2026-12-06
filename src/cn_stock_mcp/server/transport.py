@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import anyio
@@ -43,8 +44,11 @@ class TransportApp:
         return dumps_json(result, indent=2)
 
     def run_stdio_once(self, name: str, payload: dict[str, Any]) -> bool:
+        # A timed-out provider worker can still be redirecting process-wide
+        # stdout to silence its progress output. Keep the caller's stream.
+        output = sys.stdout
         result = self.call_tool(name, payload)
-        print(dumps_json(result, indent=2))
+        print(dumps_json(result, indent=2), file=output, flush=True)
         return isinstance(result, dict) and result.get("success") is True
 
     def run_stdio(self) -> None:
