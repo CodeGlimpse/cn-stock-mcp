@@ -346,21 +346,21 @@ class StockReviewUseCase:
         return result
 
     def _fetch_index_history(self, symbol: str, start_date: str, end_date: str):
-        cache_key = self._cache_key("index_history", symbol, start_date, end_date)
+        selection = self.router.choose_provider(tool_name="stock_history", symbol=symbol, sec_type="index")
+        cache_key = self._cache_key(
+            "index_history", symbol, start_date, end_date, selection.primary, *selection.fallback,
+        )
         cached = self.history_cache.get(cache_key)
         if cached is not None:
             return cached
+        first_attempt = True
+        primary_rows = None
 
-        selection = self.router.choose_provider(
-            tool_name="stock_history",
-            symbol=symbol,
-            sec_type="index",
-            preferred=None,
-        )
-        items, fallback_meta = run_with_fallback_meta(
-            self.router,
-            selection,
-            lambda provider: provider.get_history(
+        def load(provider):
+            nonlocal first_attempt, primary_rows
+            is_first = first_attempt
+            first_attempt = False
+            rows = provider.get_history(
                 symbol=symbol,
                 sec_type="index",
                 interval="1d",
@@ -368,20 +368,41 @@ class StockReviewUseCase:
                 end=end_date,
                 limit=1000,
                 adjust="none",
-            ),
+            )
+            if is_first:
+                primary_rows = rows
+            return rows
+
+        def has_comparison(rows):
+            return self._benchmark_window_return(rows, start_date, end_date)[0] is not None
+
+        items, fallback_meta = run_with_fallback_meta(
+            self.router,
+            selection,
+            load,
+            # Receiving rows is not enough: one route must provide both
+            # usable closes on the same observed dates as the stock.
+            should_fallback_result=lambda rows: start_date < end_date and not has_comparison(rows),
         )
+        aligned = has_comparison(items)
+        final_provider = fallback_meta.final_provider or selection.primary
+        if not aligned and primary_rows is not None:
+            # A second incomplete result must not replace the existing
+            # descriptive evidence from the primary. Keep attempts visible.
+            items = primary_rows
+            final_provider = selection.primary
         result = (
             items,
             {
                 "selected_primary": fallback_meta.selected_primary,
                 "selected_fallback": fallback_meta.selected_fallback,
                 "attempted": fallback_meta.attempted,
-                "final_provider": fallback_meta.final_provider or selection.primary,
-                "used_fallback": fallback_meta.used_fallback,
+                "final_provider": final_provider,
+                "used_fallback": final_provider != selection.primary,
                 "interval": "1d",
             },
         )
-        if self._benchmark_window_return(items, start_date, end_date)[0] is not None:
+        if aligned:
             self.history_cache.set(cache_key, result)
         return result
 
@@ -617,14 +638,19 @@ class StockReviewUseCase:
 
     def _build_benchmark_context(self, resolved, start_date: str, end_date: str, range_mode: bool):
         benchmark_ref = self._benchmark_for(resolved)
-        cache_key = self._cache_key("benchmark", benchmark_ref["symbol"], start_date, end_date, range_mode)
-        cached = self.benchmark_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
         comparison = {"basis": "close_to_close", "start_date": start_date, "end_date": end_date,
                       "observed_start_date": None, "observed_end_date": None}
         try:
+            selection = self.router.choose_provider(
+                tool_name="stock_history", symbol=benchmark_ref["symbol"], sec_type="index",
+            )
+            cache_key = self._cache_key(
+                "benchmark", benchmark_ref["symbol"], start_date, end_date, range_mode,
+                selection.primary, *selection.fallback,
+            )
+            cached = self.benchmark_cache.get(cache_key)
+            if cached is not None:
+                return cached
             bars, meta = self._fetch_index_history(benchmark_ref["symbol"], start_date=start_date, end_date=end_date)
             bench_return, status, observed = self._benchmark_window_return(bars, start_date, end_date)
             comparison.update(

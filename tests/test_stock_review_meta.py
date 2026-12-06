@@ -506,3 +506,55 @@ def test_stock_review_rejects_recognized_nonstocks_before_data_access(monkeypatc
             usecase.execute(StockReviewRequest(symbol=symbol, trade_date="2025-11-25"))
         assert error.value.code == "INVALID_ARGUMENT"
         assert not error.value.retryable
+
+
+def test_review_benchmark_retries_incomplete_route_without_splicing_or_leaking_cache():
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    uc = StockReviewUseCase()
+    uc.history_cache = CacheService(maxsize=16, ttl=60)
+    uc.benchmark_cache = CacheService(maxsize=16, ttl=60)
+    first = _Bar("2026-04-29", 100, 100, 100, 100)
+    last = _Bar("2026-04-30", 100, 100, 100, 100)
+    rows = {"zhitu": [first], "akshare": [first, last]}
+    calls = []
+    enabled = True
+
+    def get_provider(name):
+        def get_history(**kwargs):
+            assert kwargs["symbol"] == "000001.SH"
+            calls.append(name)
+            return rows[name]
+        return SimpleNamespace(get_history=get_history)
+
+    uc.router = SimpleNamespace(
+        get_provider=get_provider,
+        choose_provider=lambda **_: ProviderSelection(primary="zhitu", fallback=["akshare"] if enabled else []),
+    )
+    def benchmark():
+        return uc._build_benchmark_context(_Resolver._Resolved(), first.time, last.time, range_mode=True)
+
+    recovered = benchmark()
+    assert recovered["return_pct"] == 0.0
+    assert recovered["source"] == "akshare" and recovered["meta"]["used_fallback"]
+    assert recovered["comparison"]["status"] == "aligned_endpoints"
+    assert calls == ["zhitu", "akshare"]
+    assert benchmark() == recovered and calls == ["zhitu", "akshare"]
+
+    enabled = False
+    limited = benchmark()
+    assert limited["return_pct"] is None and limited["source"] == "zhitu"
+    assert limited["comparison"]["status"] == "incomplete_endpoints"
+    assert calls == ["zhitu", "akshare", "zhitu"]
+
+    enabled = True
+    uc.history_cache = CacheService(maxsize=16, ttl=60)
+    uc.benchmark_cache = CacheService(maxsize=16, ttl=60)
+    rows["akshare"] = [last]
+    limited = benchmark()
+    assert limited["return_pct"] is None and limited["comparison"]["status"] == "incomplete_endpoints"
+    assert limited["source"] == "zhitu" and not limited["meta"]["used_fallback"]
+    assert calls[-2:] == ["zhitu", "akshare"]
