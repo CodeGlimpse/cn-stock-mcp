@@ -706,6 +706,9 @@ class ZhituProvider:
             raw = self._unwrap_record(self._get_json(f"/fund/real/ssjy/{code}"), "quote")
             return self._checked_single_quote(raw, normalized, sec_type, exchange=exchange, board="fund")
 
+        if sec_type == "stock" and code.startswith("688") and exchange != "SH":
+            raise ProviderError("INVALID_ARGUMENT", "STAR Market quote requires a Shanghai security", retryable=False)
+
         if sec_type == "stock" and normalized.endswith(".BJ"):
             raw = self._unwrap_record(self._get_json(f"/bj/stock/real/ssjy/{code}"), "quote")
             return self._checked_single_quote(raw, normalized, sec_type, exchange="BJ", board="beijing")

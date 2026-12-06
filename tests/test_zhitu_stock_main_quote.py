@@ -80,3 +80,15 @@ def test_metadata_only_batch_row_uses_single_quote_and_preserves_zero(monkeypatc
     assert quotes[1].change_percent == 0
     assert "/hs/real/ssjy/600519" in paths and "/hs/real/ssjy/000001" not in paths
     assert meta["per_symbol"]["600519.SH"]["batch_fallback_used"] is True
+
+
+def test_star_single_quote_rejects_incompatible_exchange_without_request():
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = _Zhitu()
+    for alias in ("688001.SZ", "688001.BJ", "bj688001"):
+        with pytest.raises(ProviderError) as exc:
+            provider.get_quote(alias, "stock")
+        assert exc.value.code == "INVALID_ARGUMENT"
+    assert provider.paths == []

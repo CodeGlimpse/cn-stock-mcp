@@ -35,3 +35,36 @@ def test_akshare_index_history_accepts_both_api_names(monkeypatch, endpoint):
     assert [bar.time for bar in bars] == ["2026-05-06"]
     assert bars[0].prev_close == 10.0
     assert bars[0].close == 12.0
+
+
+def test_star_quote_requires_exchange_identity(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    def fetch():
+        return DataFrame([
+            {"代码": "sh688001", "名称": "Requested Shanghai row", "最新价": 12.0},
+            {"代码": "sz688001", "名称": "Conflicting exchange row", "最新价": 999.0},
+            {"代码": "688002", "名称": "Legacy bare code", "最新价": 13.0},
+        ])
+
+    provider = AKShareProvider()
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace(stock_zh_a_spot_sina=fetch))
+
+    assert provider.get_quote("688001.SH", "stock").price == 12.0
+    assert provider.get_quote("688002", "stock").price == 13.0
+    bj_calls = []
+
+    def bj_spot():
+        bj_calls.append(True)
+        return {"920001": {"代码": "920001", "名称": "Beijing fixture", "最新价": 15.0}}
+
+    monkeypatch.setattr(provider, "_get_bj_spot_map", bj_spot)
+    for alias in ("688001.SZ", "688001.BJ", "bj688001"):
+        with pytest.raises(ProviderError) as exc:
+            provider.get_quote(alias, "stock")
+        assert exc.value.code == "INVALID_ARGUMENT"
+    mixed = ["688001.SZ", "688001.BJ", "bj688001", "sh688001"]
+    assert [quote.symbol for quote in provider.get_quotes(mixed, "stock")] == ["688001.SH"]
+    assert not bj_calls
+    assert provider.get_quote("920001.BJ", "stock").price == 15.0
+    assert len(bj_calls) == 1

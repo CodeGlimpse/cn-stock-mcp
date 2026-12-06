@@ -393,10 +393,11 @@ class AKShareProvider:
 
         code_map: dict[str, dict] = {}
         for _, row in df.iterrows():
-            raw_code = str(row.get("代码", "")).strip()
-            # Sina returns codes like "sh688001" — extract the 6-digit code
-            code = raw_code.lstrip("sh").lstrip("sz")
-            if code.startswith("688") and len(code) == 6:
+            # Sina reports an exchange-qualified security (e.g. sh688001).
+            # Do not let a conflicting identity replace the Shanghai row.
+            normalized = normalize_symbol(str(row.get("代码", "")))
+            code, _, exchange = normalized.partition(".")
+            if exchange == "SH" and code.startswith("688") and len(code) == 6 and code.isascii() and code.isdigit():
                 code_map[code] = row.to_dict()
         self._kc_spot_cache = (now, code_map)
         return code_map
@@ -404,6 +405,9 @@ class AKShareProvider:
     def get_quote(self, symbol: str, sec_type: str):
         normalized = normalize_symbol(symbol)
         code = normalized.split(".", 1)[0]
+
+        if sec_type == "stock" and code.startswith("688") and not normalized.endswith(".SH"):
+            raise ProviderError("INVALID_ARGUMENT", "STAR Market quote requires a Shanghai security", retryable=False)
 
         if sec_type == "stock" and normalized.endswith(".BJ"):
             spot_map = self._get_bj_spot_map()
@@ -430,10 +434,13 @@ class AKShareProvider:
         other_symbols = []
         for sym in symbols:
             normalized = normalize_symbol(sym)
-            if resolved_sec_type == "stock" and normalized.endswith(".BJ"):
+            if resolved_sec_type == "stock" and normalized.startswith("688"):
+                if normalized.endswith(".SH"):
+                    kc_symbols.append(sym)
+                else:
+                    other_symbols.append(sym)
+            elif resolved_sec_type == "stock" and normalized.endswith(".BJ"):
                 bj_symbols.append(sym)
-            elif resolved_sec_type == "stock" and normalized.split(".", 1)[0].startswith("688"):
-                kc_symbols.append(sym)
             else:
                 other_symbols.append(sym)
 
