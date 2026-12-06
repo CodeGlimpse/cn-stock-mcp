@@ -356,3 +356,37 @@ def test_stdio_check_preserves_user_python_install_scheme_without_provider_crede
     assert env["PYTHONUSERBASE"] == "/fixture/custom-user-root"
     assert env["PYTHONNOUSERSITE"] == "1"
     assert "ZHITU_TOKEN" not in env and "never-include-this" not in env.values()
+
+
+@pytest.mark.parametrize("tool,payload,error_code", [
+    ("unknown_cli_test_tool", "{}", "TOOL_NOT_FOUND"),
+    ("stock_quote", '{"symbols":[]}', "INVALID_ARGUMENT"),
+])
+def test_one_shot_tool_failure_preserves_json_and_returns_nonzero(monkeypatch, capsys, tool, payload, error_code):
+    import json
+    from cn_stock_mcp.server.transport import TransportApp
+
+    monkeypatch.setattr(cli, "TransportApp", lambda: TransportApp(profile_override="retail_v1_preview"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--tool", tool, "--payload", payload])
+    assert exc.value.code == 1
+    value = json.loads(capsys.readouterr().out)
+    assert value["success"] is False and value["error"]["error_code"] == error_code
+
+
+def test_one_shot_tool_success_keeps_partial_evidence_and_calls_once(monkeypatch, capsys):
+    import json
+    from cn_stock_mcp.server.response_envelope import ok_response
+    from cn_stock_mcp.server.transport import TransportApp
+
+    calls = []
+
+    def synthetic(self, name, payload):
+        calls.append((name, payload))
+        return ok_response({"partial_failure": True, "items": []})
+
+    monkeypatch.setattr(TransportApp, "call_tool", synthetic)
+    assert cli.main(["--tool", "stock_quote", "--payload", '{"symbols":["000001.SZ"]}']) is None
+    assert calls == [("stock_quote", {"symbols": ["000001.SZ"]})]
+    value = json.loads(capsys.readouterr().out)
+    assert value["success"] is True and value["data"]["partial_failure"] is True

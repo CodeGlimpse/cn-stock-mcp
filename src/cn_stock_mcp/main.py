@@ -258,7 +258,8 @@ def main(argv: list[str] | None = None) -> None:
         if not isinstance(payload, dict):
             print("Invalid --payload JSON; the top-level value must be an object", file=sys.stderr)
             raise SystemExit(2)
-        app.run_stdio_once(args.tool, payload)
+        if not app.run_stdio_once(args.tool, payload):
+            raise SystemExit(1)
         return
 
     print("cn-stock-mcp ready")

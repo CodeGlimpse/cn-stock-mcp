@@ -42,8 +42,10 @@ class TransportApp:
         result = self.call_tool(name, payload)
         return dumps_json(result, indent=2)
 
-    def run_stdio_once(self, name: str, payload: dict[str, Any]) -> None:
-        print(self.to_stdio_payload(name, payload))
+    def run_stdio_once(self, name: str, payload: dict[str, Any]) -> bool:
+        result = self.call_tool(name, payload)
+        print(dumps_json(result, indent=2))
+        return isinstance(result, dict) and result.get("success") is True
 
     def run_stdio(self) -> None:
         anyio.run(run_stdio_server, build_fastmcp_server())

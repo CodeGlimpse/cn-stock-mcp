@@ -50,6 +50,8 @@
 
 ---
 
+单次命令 `cn-stock-mcp --tool ...` 保留标准输出中的 JSON envelope：`success: false` 时进程退出码为 1，`success: true` 时为 0（包括携带 `partial_failure` 的结果，调用方仍应检查内容）。命令参数或 `--payload` 的 JSON 格式错误退出码仍为 2。此规则不影响常驻 MCP stdio 服务。
+
 ## 1. 统一字段约定
 
 有限小数以 JSON 数字传输（例如行情价格 `99.5`，不是字符串 `"99.5"`）。非有限浮点值仍转为 `null`，原本作为字符串提供的精度文本和证券代码不会被转为数字。
