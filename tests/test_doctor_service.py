@@ -181,3 +181,37 @@ def test_doctor_both_disabled_reports_configuration_failure_without_network():
     assert report.exit_code == 1
     assert "no enabled market data providers" in render_doctor_report(report)
     assert "--init-config" not in render_doctor_report(report)
+
+
+def test_doctor_warns_when_path_command_runs_a_different_installation(monkeypatch, tmp_path):
+    from importlib import metadata
+    from importlib.metadata import PackagePath
+
+    from cn_stock_mcp.app.services import doctor
+
+    installed = tmp_path / "expected"
+    foreign = tmp_path / "other"
+    for directory in (installed, foreign):
+        directory.mkdir()
+        (directory / "cn-stock-mcp").write_text("synthetic command; not executed")
+    package_file = installed / "cn_stock_mcp" / "__init__.py"
+
+    class Distribution:
+        files = [PackagePath("cn_stock_mcp/__init__.py"), PackagePath("cn-stock-mcp")]
+
+        def locate_file(self, record):
+            return installed / record
+
+    monkeypatch.setattr(metadata, "distribution", lambda _: Distribution())
+    monkeypatch.setattr(doctor, "_PACKAGE_FILE", package_file, raising=False)
+    command = foreign / "cn-stock-mcp"
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: str(command))
+    report = collect_doctor_report(_Settings(), _AppOK())
+    check = next(check for check in report.checks if check.name == "command")
+    assert check.status == "WARN"
+    assert "different installation" in check.detail
+    assert str(installed / "cn-stock-mcp") in check.detail
+
+    command = installed / "cn-stock-mcp"
+    report = collect_doctor_report(_Settings(), _AppOK())
+    assert next(check for check in report.checks if check.name == "command").status == "OK"

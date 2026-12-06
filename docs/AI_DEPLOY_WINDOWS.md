@@ -73,7 +73,7 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 (Resolve-Path -LiteralPath $mcpExe).Path
 ```
 
-不要假设该用户专用虚拟环境已加入 `PATH`。
+不要假设该用户专用虚拟环境已加入 `PATH`。如果 `--doctor` 报告 `PATH` 无命令或指向另一份安装，不需要更改系统 `PATH`；请在 Host 中使用上面确认的绝对路径。
 
 安装后的客户文档可通过以下命令定位；wheel 已携带部署文档和 Skill：
 

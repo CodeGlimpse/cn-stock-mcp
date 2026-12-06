@@ -4,8 +4,11 @@ import json
 import shutil
 import sys
 from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from cn_stock_mcp import __file__ as _PACKAGE_FILE
 from cn_stock_mcp.infra.config import Settings
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.server.transport import TransportApp
@@ -57,6 +60,47 @@ class DoctorReport:
         }
 
 
+def _installed_commands() -> tuple[Path, ...]:
+    """Locate launchers recorded by the distribution actually imported here."""
+    try:
+        installed = metadata.distribution("cn-stock-mcp")
+        if installed.locate_file("cn_stock_mcp/__init__.py").resolve() != Path(_PACKAGE_FILE).resolve():
+            return ()
+        commands = set()
+        for record in installed.files or ():
+            if record.name.lower() not in {"cn-stock-mcp", "cn-stock-mcp.exe"}:
+                continue
+            if record.anchor or PureWindowsPath(str(record)).anchor:
+                continue
+            path = installed.locate_file(record).resolve()
+            if path.is_file():
+                commands.add(path)
+        return tuple(sorted(commands))
+    except (metadata.PackageNotFoundError, OSError, RuntimeError):
+        return ()
+
+
+def _command_check() -> DoctorCheck:
+    hit = shutil.which("cn-stock-mcp")
+    commands = _installed_commands()
+    if not hit:
+        detail = "cn-stock-mcp command not found in PATH"
+        if commands:
+            detail += f"; use the pinned runtime command by absolute path: {commands[0]}"
+        return DoctorCheck("WARN", "command", detail)
+    try:
+        if Path(hit).resolve() in commands:
+            return DoctorCheck("OK", "command", hit)
+    except (OSError, RuntimeError):
+        pass
+    if commands:
+        return DoctorCheck(
+            "WARN", "command",
+            f"PATH resolves a different installation ({hit}); use the pinned runtime command by absolute path: {commands[0]}",
+        )
+    return DoctorCheck("WARN", "command", f"PATH found {hit}, but its link to this runtime could not be verified")
+
+
 def collect_doctor_report(
     settings: Settings,
     app: TransportApp,
@@ -68,14 +112,7 @@ def collect_doctor_report(
     checks.append(DoctorCheck("OK", "python", sys.executable))
     checks.append(DoctorCheck("OK", "package", f"{settings.mcp_server_name} {settings.mcp_server_version}"))
 
-    cn_cmd = shutil.which("cn-stock-mcp")
-    checks.append(
-        DoctorCheck(
-            "OK" if cn_cmd else "WARN",
-            "command",
-            cn_cmd or "cn-stock-mcp command not found in PATH (this is normal in some local source/dev environments; installed package users should see OK)",
-        )
-    )
+    checks.append(_command_check())
 
     zhitu_enabled = getattr(settings, "zhitu_enabled", True)
     akshare_enabled = getattr(settings, "akshare_enabled", True)
