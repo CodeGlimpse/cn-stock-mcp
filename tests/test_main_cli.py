@@ -269,6 +269,8 @@ def test_offline_preflight_stdin_size_limit(monkeypatch, capsys):
 def test_doctor_stdio_uses_real_subprocess_and_retail_profile(monkeypatch, capsys, tmp_path):
     import json
 
+    from cn_stock_mcp.app.services.tool_profiles import RETAIL_V1_PREVIEW
+
     config = tmp_path / "retail-config.json"
     config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
     monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(config))
@@ -281,6 +283,7 @@ def test_doctor_stdio_uses_real_subprocess_and_retail_profile(monkeypatch, capsy
     result = json.loads(output.out)
     assert result["success"] is True
     assert result["checks"]["tool_count"] == 10
+    assert result["checks"]["tool_names"] == sorted(RETAIL_V1_PREVIEW)
     assert result["checks"]["invalid_call_error"] == "INVALID_ARGUMENT"
     assert result["checks"]["successful_call"] is None
     assert "retail-config.json" not in output.out + output.err

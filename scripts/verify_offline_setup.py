@@ -53,7 +53,7 @@ def _run(
 
 
 def _verify_launcher(
-    command: str, *, expected_tools: int, expected_version: str,
+    command: str, *, expected_tools: int, expected_version: str, expected_tool_names: frozenset[str],
     cwd: Path | None, env: dict[str, str] | None,
 ) -> bool:
     # The launcher's offline doctor probes a Python module. The host instead
@@ -68,7 +68,7 @@ def _verify_launcher(
             anyio.run(partial(
                 verify_stdio, command=command, args=["--stdio"],
                 expected_tools=expected_tools, expected_version=expected_version,
-                expected_server="cn-stock-mcp", cwd=cwd, env=env,
+                expected_server="cn-stock-mcp", expected_tool_names=expected_tool_names, cwd=cwd, env=env,
                 inherit_verifier_environment=env is None,
                 timeout_seconds=_TIMEOUT_SECONDS, errlog=errlog,
             ))
@@ -122,7 +122,18 @@ def verify_offline_setup(
                         error = "STDIO_CONTRACT_MISMATCH"
                     elif expected_version is not None and version != expected_version:
                         error = "VERSION_MISMATCH"
-                    elif not _verify_launcher(command, expected_tools=count, expected_version=version, cwd=cwd, env=env):
+                    elif (
+                        not isinstance(names := details.get("tool_names"), list)
+                        or len(names) != count
+                        or any(not isinstance(name, str) or not name for name in names)
+                        or len(set(names)) != count
+                        or _TOOL not in names
+                    ):
+                        error = "STDIO_CONTRACT_MISMATCH"
+                    elif not _verify_launcher(
+                        command, expected_tools=count, expected_version=version,
+                        expected_tool_names=frozenset(names), cwd=cwd, env=env,
+                    ):
                         error = "STDIO_LAUNCHER_FAILED"
                     else:
                         check["tool_count"] = count

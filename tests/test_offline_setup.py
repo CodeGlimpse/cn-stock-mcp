@@ -18,6 +18,7 @@ def _doctor(count=10, version="0.2.3"):
     return {"success": True, "checks": {
         "server": "cn-stock-mcp", "tool_count": count, "version": version,
         "invalid_call_error": "INVALID_ARGUMENT", "successful_call": None,
+        "tool_names": ["stock_quote", *(f"tool_{i}" for i in range(count - 1))],
     }}
 
 
@@ -158,6 +159,7 @@ def test_setup_rejects_launcher_that_only_passes_its_module_doctor(monkeypatch):
         assert command == "configured wrapper"
         assert kwargs["expected_tools"] == 10
         assert kwargs["expected_version"] == "0.2.3"
+        assert kwargs["expected_tool_names"] == frozenset(_doctor()["checks"]["tool_names"])
         return False
 
     monkeypatch.setattr(setup.subprocess, "run", run)
@@ -176,10 +178,11 @@ def test_launcher_probe_preserves_explicit_environment(monkeypatch, tmp_path):
 
     monkeypatch.setattr(setup, "verify_stdio", verify)
     env = {"TOOL_PROFILE": "retail_v1_preview"}
-    assert setup._verify_launcher("configured wrapper", expected_tools=10, expected_version="0.2.3", cwd=tmp_path, env=env)
+    assert setup._verify_launcher("configured wrapper", expected_tools=10, expected_version="0.2.3", expected_tool_names=frozenset({"stock_quote"}), cwd=tmp_path, env=env)
     assert observed[0]["command"] == "configured wrapper"
     assert observed[0]["args"] == ["--stdio"]
     assert observed[0]["cwd"] == tmp_path
+    assert observed[0]["expected_tool_names"] == frozenset({"stock_quote"})
     assert observed[0]["env"] == env
     assert observed[0]["inherit_verifier_environment"] is False
     assert observed[0].get("success_call") is None
@@ -195,6 +198,21 @@ def test_launcher_probe_suppresses_sdk_diagnostics_and_restores_logger(monkeypat
 
     monkeypatch.setattr(setup, "verify_stdio", verify)
     assert not setup._verify_launcher("configured wrapper", expected_tools=10, expected_version="0.2.3",
-                                      cwd=None, env=None)
+                                      expected_tool_names=frozenset({"stock_quote"}), cwd=None, env=None)
     assert "not for the acceptance report" not in caplog.text
     assert logger.disabled is False
+
+
+@pytest.mark.parametrize("bad_names", [None, ["stock_quote"] * 10, [None] * 10, ["unknown"]])
+def test_missing_or_malformed_reference_registry_cannot_certify_launcher(monkeypatch, ok_launcher, bad_names):
+    def run(args, **_kwargs):
+        assert args[1] == "--doctor-stdio"
+        doctor = _doctor()
+        doctor["checks"]["tool_names"] = bad_names
+        return _reply(args, 0, doctor)
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    report = setup.verify_offline_setup("configured wrapper")
+    assert report["status"] == "FAIL"
+    assert report["checks"][0]["error_code"] == "STDIO_CONTRACT_MISMATCH"
+    assert "tool_names" not in report["checks"][0]

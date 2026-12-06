@@ -84,6 +84,7 @@ def _doctor_stdio(*, json_output: bool = False) -> int:
                 timeout_seconds=15,
                 errlog=errlog,
             ))
+        details["tool_names"] = sorted(registry.tools)
     except TimeoutError:
         details = {"error_code": "MCP_STDIO_TIMEOUT", "message": "Local MCP stdio check timed out"}
     except AssertionError as exc:
