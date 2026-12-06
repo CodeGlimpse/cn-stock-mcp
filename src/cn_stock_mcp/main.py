@@ -6,6 +6,7 @@ import os
 import sys
 from functools import partial
 from importlib import metadata
+from math import isfinite
 from pathlib import Path, PureWindowsPath
 
 import anyio
@@ -107,6 +108,17 @@ def _reject_json_constant(_value: str) -> None:
     raise ValueError("Non-finite numbers are not JSON")
 
 
+def _parse_json_float(value: str) -> float:
+    parsed = float(value)
+    if not isfinite(parsed):
+        raise ValueError("JSON number is outside the finite floating-point range")
+    return parsed
+
+
+def _load_cli_json(text: str):
+    return json.loads(text, parse_constant=_reject_json_constant, parse_float=_parse_json_float)
+
+
 _MAX_PREFLIGHT_FILE_BYTES = 1024 * 1024
 
 
@@ -133,7 +145,7 @@ def _read_preflight_payload(inline: str | None, path: str | None) -> dict:
         except UnicodeError:
             raise ValueError("Validation payload must use UTF-8 encoding") from None
     try:
-        payload = json.loads(text, parse_constant=_reject_json_constant)
+        payload = _load_cli_json(text)
     except (ValueError, RecursionError):
         payload = None
     if not isinstance(payload, dict):
@@ -289,8 +301,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.tool:
         try:
-            payload = json.loads(args.payload or "{}")
-        except json.JSONDecodeError:
+            payload = _load_cli_json(args.payload if args.payload is not None else "{}")
+        except (ValueError, RecursionError):
             print("Invalid --payload JSON; provide a JSON object", file=sys.stderr)
             raise SystemExit(2)
         if not isinstance(payload, dict):

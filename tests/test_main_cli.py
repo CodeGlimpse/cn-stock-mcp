@@ -468,3 +468,29 @@ def test_one_shot_tool_prints_to_console_when_worker_still_redirects_stdout(monk
     assert value["success"] is True and value["data"]["partial_failure"] is True
     assert value["data"]["errors"][0]["error_code"] == "REQUEST_TIMEOUT"
     assert worker_output.getvalue() == ""
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+def test_cli_preflight_and_one_shot_reject_nonfinite_filters_before_dispatch(monkeypatch, capsys, number):
+    import json
+
+    class NoDispatch:
+        def run_stdio_once(self, *_args, **_kwargs):
+            pytest.fail("invalid JSON must not dispatch a tool")
+
+        @property
+        def server(self):
+            pytest.fail("invalid JSON must not reach schema validation")
+
+    monkeypatch.setattr(cli, "TransportApp", NoDispatch)
+    payload = '{"symbols":["000001.SZ"],"min_return":' + number + ',"watchlist_name":"synthetic private input"}'
+    for mode in ("--validate-tool", "--tool"):
+        with pytest.raises(SystemExit) as exc:
+            cli.main([mode, "watchlist_review", "--payload", payload])
+        output = capsys.readouterr()
+        assert exc.value.code == 2
+        assert "synthetic private input" not in output.out + output.err
+        if mode == "--validate-tool":
+            assert json.loads(output.out)["error"]["error_code"] == "INVALID_ARGUMENT"
+        else:
+            assert not output.out and "Invalid --payload JSON" in output.err
