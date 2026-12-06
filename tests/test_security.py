@@ -50,3 +50,34 @@ def test_exception_mapper_removes_known_token_even_without_label(monkeypatch, tm
     result = serialize_exception(RuntimeError("failed UNLABELED_SECRET_VALUE upstream"))
 
     assert "UNLABELED_SECRET_VALUE" not in result["message"]
+
+
+def test_cli_log_handler_never_emits_raw_transport_or_credential_urls(monkeypatch, capsys):
+    import logging
+
+    from cn_stock_mcp.infra.logging import log_event, setup_logging
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    setup_logging("DEBUG")
+
+    markers = ["synthetic-query-secret", "synthetic-proxy-secret", "synthetic-header-secret", "synthetic-fragment-secret"]
+    for name in ("httpx", "httpcore.http11", "httpx2", "httpcore2", "urllib3.connectionpool"):
+        logger = logging.getLogger(name)
+        logger.info("HTTP Request: GET https://fixture.invalid/quote?token=%s", markers[0])
+        logger.debug("headers=%r", [(b"x-fixture", markers[2])])
+    app = logging.getLogger("cn_stock_mcp.fixture")
+    try:
+        raise RuntimeError(
+            f"https://fixture-user:{markers[1]}@fixture.invalid/connect?signature={markers[0]}#{markers[3]}"
+        )
+    except RuntimeError:
+        app.exception("synthetic operation failed")
+    log_event(app, "tool_call_success", request_id="req_fixture", tool="stock_orderbook")
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert all(marker not in captured.err for marker in markers)
+    assert "HTTP Request" not in captured.err and "headers=" not in captured.err
+    assert "synthetic operation failed" in captured.err and "<redacted-url>" in captured.err
+    assert "tool_call_success" in captured.err and "req_fixture" in captured.err
