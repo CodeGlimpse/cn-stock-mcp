@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any
 
 from pydantic import BaseModel
@@ -22,6 +23,28 @@ from cn_stock_mcp.server.schemas import (
     StockProfileRequest,
     StockQuoteRequest,
 )
+
+
+class _SectionProgress:
+    """A worker publishes only fully evaluated groups before the deadline."""
+
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+        self.lock = Lock()
+        self.sections: dict[str, Any] = {}
+        self.errors: list[dict[str, Any]] = []
+        self.finished: set[str] = set()
+
+    def publish(self, finished: set[str], sections: dict, errors: list[dict]) -> None:
+        with self.lock:
+            if time.monotonic() < self.deadline:
+                self.sections = dict(sections)
+                self.errors = list(errors)
+                self.finished.update(finished)
+
+    def snapshot(self) -> tuple[dict, list[dict], set[str]]:
+        with self.lock:
+            return dict(self.sections), list(self.errors), set(self.finished)
 
 
 class StockSnapshotUseCase:
@@ -119,15 +142,12 @@ class StockSnapshotUseCase:
         return failures
 
     def _load_symbol_sections(
-        self, raw_symbol: str, resolved_symbol: str, request, include: set[str], deadline: float,
-    ) -> dict[str, Any]:
-        # A queued worker may start just as the caller exhausts its budget.
-        if time.monotonic() >= deadline:
-            raise FuturesTimeoutError
+        self, raw_symbol: str, resolved_symbol: str, request, include: set[str], progress: _SectionProgress,
+    ) -> None:
         sections: dict[str, Any] = {}
         errors: list[dict[str, Any]] = []
 
-        if "history" in include:
+        if "history" in include and time.monotonic() < progress.deadline:
             try:
                 history = self.history.execute(
                     StockHistoryRequest(
@@ -148,8 +168,9 @@ class StockSnapshotUseCase:
                 }
             except Exception as exc:
                 errors.append(self._error(raw_symbol, "history", exc))
+            progress.publish({"history"}, sections, errors)
 
-        if "financial" in include:
+        if "financial" in include and time.monotonic() < progress.deadline:
             try:
                 financial = self.financial.execute(
                     StockFinancialRequest(
@@ -166,9 +187,10 @@ class StockSnapshotUseCase:
                 }
             except Exception as exc:
                 errors.append(self._error(raw_symbol, "financial", exc))
+            progress.publish({"financial"}, sections, errors)
 
         profile_sections = self._profile_sections(include)
-        if profile_sections:
+        if profile_sections and time.monotonic() < progress.deadline:
             profile_include = ["profile"]
             if "valuation" in profile_sections:
                 profile_include.append("valuation")
@@ -208,7 +230,7 @@ class StockSnapshotUseCase:
                 for section in sorted(profile_sections):
                     errors.append(self._error(raw_symbol, section, exc))
 
-        return {"sections": sections, "errors": errors}
+            progress.publish(profile_sections, sections, errors)
 
     def execute(self, request) -> dict[str, Any]:
         started_at = time.perf_counter()
@@ -270,7 +292,7 @@ class StockSnapshotUseCase:
 
             # Admit independent work before waiting on the quote. A completed
             # section can still be collected after a slow quote reaches deadline.
-            section_futures: list[tuple[int, Future]] = []
+            section_futures: list[tuple[int, Future, _SectionProgress]] = []
             section_items = resolved_items if other_sections else []
             for index, raw_symbol, resolved_symbol in section_items:
                 if time.monotonic() >= deadline:
@@ -279,6 +301,7 @@ class StockSnapshotUseCase:
                     items[index]["errors"].append(error)
                     top_errors.append(error)
                     continue
+                progress = _SectionProgress(deadline)
                 section_futures.append(
                     (
                         index,
@@ -288,8 +311,9 @@ class StockSnapshotUseCase:
                             resolved_symbol,
                             request,
                             other_sections,
-                            deadline,
+                            progress,
                         ),
+                        progress,
                     )
                 )
 
@@ -334,18 +358,21 @@ class StockSnapshotUseCase:
                         items[index]["errors"].append(error)
                         top_errors.append(error)
 
-            for index, future in section_futures:
+            for index, future, progress in section_futures:
                 raw_symbol = items[index]["symbol"]
                 try:
-                    loaded = future.result(timeout=max(0, deadline - time.monotonic()))
-                    for section, value in loaded["sections"].items():
-                        items[index][section] = value
-                    items[index]["errors"].extend(loaded["errors"])
-                    top_errors.extend(loaded["errors"])
+                    future.result(timeout=max(0, deadline - time.monotonic()))
                 except FuturesTimeoutError:
-                    timed_out = True
                     future.cancel()
-                    error = self._timeout_error(raw_symbol, "snapshot")
+
+                sections, errors, finished = progress.snapshot()
+                for section, value in sections.items():
+                    items[index][section] = value
+                items[index]["errors"].extend(errors)
+                top_errors.extend(errors)
+                if pending := other_sections - finished:
+                    timed_out = True
+                    error = {**self._timeout_error(raw_symbol, "snapshot"), "pending_sections": sorted(pending)}
                     items[index]["errors"].append(error)
                     top_errors.append(error)
         finally:

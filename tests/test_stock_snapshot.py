@@ -343,3 +343,101 @@ def test_snapshot_propagates_only_relevant_profile_failures_without_losing_rows(
     valuation = uc.execute(StockSnapshotRequest(symbols=[sym], include=["valuation"]))
     assert not valuation["partial_failure"]
     assert valuation["errors"] == []
+
+
+def test_snapshot_timeout_retains_preceding_same_symbol_sections_and_skips_later_group(monkeypatch):
+    from threading import Event
+
+    release = Event()
+    stopped = Event()
+    started = []
+    profile_calls = []
+    uc = StockSnapshotUseCase()
+    uc.history = _History()
+
+    class SlowFinancial:
+        def execute(self, request):
+            started.append(request.symbol)
+            release.wait(timeout=5)
+            return _Financial().execute(request)
+
+    class Profile(_Profile):
+        def execute(self, request):
+            profile_calls.append(request.symbol)
+            return super().execute(request)
+
+    uc.financial = SlowFinancial()
+    uc.profile = Profile()
+    original = uc._load_symbol_sections
+
+    def observed_worker(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(uc, "_load_symbol_sections", observed_worker)
+    request = StockSnapshotRequest(symbols=["600519.SH"], include=["history", "financial", "valuation"])
+    # Shorten just this in-process budget; the wire schema retains its floor.
+    request = request.model_copy(update={"max_total_timeout_seconds": 0.5})
+    try:
+        result = uc.execute(request)
+        assert started == ["600519.SH"] and not stopped.is_set()
+        item = result["items"][0]
+        assert item["history"]["count"] == 1
+        assert item["financial"] is None and item["valuation"] is None
+        assert result["meta"]["timed_out"] and result["meta"]["background_requests_may_continue"]
+        assert result["partial_failure"] and result["errors"][0]["error_code"] == "PROVIDER_TIMEOUT"
+        assert result["errors"][0]["pending_sections"] == ["financial", "valuation"]
+    finally:
+        release.set()
+        assert stopped.wait(timeout=5)
+    assert profile_calls == []
+    assert item["financial"] is None and item["valuation"] is None
+    assert item["history"]["count"] == 1
+
+
+def test_snapshot_does_not_publish_history_completed_after_shared_deadline(monkeypatch):
+    from threading import Event
+
+    release = Event()
+    stopped = Event()
+    started = Event()
+    calls = []
+    uc = StockSnapshotUseCase()
+
+    class LateHistory(_History):
+        def execute(self, request):
+            calls.append("history")
+            started.set()
+            release.wait(timeout=5)
+            return super().execute(request)
+
+    class Financial(_Financial):
+        def execute(self, request):
+            calls.append("financial")
+            return super().execute(request)
+
+    uc.history = LateHistory()
+    uc.financial = Financial()
+    original = uc._load_symbol_sections
+
+    def observed_worker(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(uc, "_load_symbol_sections", observed_worker)
+    request = StockSnapshotRequest(symbols=["600519.SH"], include=["history", "financial"])
+    request = request.model_copy(update={"max_total_timeout_seconds": 0.5})
+    try:
+        result = uc.execute(request)
+        assert started.is_set() and not stopped.is_set()
+        assert result["meta"]["timed_out"]
+    finally:
+        release.set()
+        assert stopped.wait(timeout=5)
+    assert calls == ["history"]
+    assert result["items"][0]["history"] is None and result["items"][0]["financial"] is None
+    assert result["errors"][0]["pending_sections"] == ["financial", "history"]

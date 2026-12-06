@@ -214,7 +214,7 @@ Last Updated: 2026-09-05
     - `turnover`：成交额，单位为 **元**。
     - `pe`：Zhitu 股票实时行情口径为 **动态市盈率**。
     - `market_cap` / `float_market_cap`：Zhitu 股票实时行情口径为 **百元**（即 `元口径市值 / 100`）；例如返回 `16692135830.84` 表示约 `1,669,213,583,084` 元，即约 `1.67` 万亿元。
-- `stock_snapshot`：受控综合快照；默认最多 5 个股票标的、历史最多 60 根日线、总超时预算 30 秒。可组合行情、最近历史、财务摘要、估值、事件和风险标签。行情与其他分区在同一总预算内并行调度，实际并行度取决于供应商；行情超时不会丢掉已经完成的历史等分区。逐标的/逐 section 失败写入 `errors`，不执行交易。超时取消是 best-effort；已经进入第三方同步调用的线程可能继续运行到 Provider 自身超时，响应会在 `meta.background_requests_may_continue` 标明这一点。
+- `stock_snapshot`：受控综合快照；默认最多 5 个股票标的、历史最多 60 根日线、总超时预算 30 秒。可组合行情、最近历史、财务摘要、估值、事件和风险标签。行情与其他分区在同一总预算内并行调度，实际并行度取决于供应商；行情或同一标的的后续分区超时，不会丢掉已在期限内完成的历史等分区；快照超时错误中的 `pending_sections` 列出尚未完成的请求分区（如有）。逐标的/逐 section 失败写入 `errors`，不执行交易。超时取消是 best-effort；已经进入第三方同步调用的线程可能继续运行到 Provider 自身超时，响应会在 `meta.background_requests_may_continue` 标明这一点。
 - `trading_calendar`：除交易日与最近交易日外，点查询返回 `session_context`，包括 `session_status`、`is_market_open`、`latest_valid_market_date`、`last_completed_trading_date` 和 `data_may_be_close_data`。上下文按 `Asia/Shanghai` 和 A 股 09:30–11:30、13:00–15:00 计算；显式过去日期标记为 `historical`，未来日期标记为 `future`。`query_date` 是此次查的日历日期；未传任何日期时，按 `Asia/Shanghai` 的当日处理，并使用同一个市场时钟生成会话上下文；`latest_valid_market_date` 不超过最近已开市的交易日，`last_completed_trading_date` 不超过最近已收市的交易日。两者根据返回日历证据推算，缺少证据时可为 `null`，均不是实际行情时间。 点查询还提供 `calendar_coverage`，列出首末已知交易日和 `query_covered`。查询日期超出日历窗口（或日历为空）时，`is_trading_day`、`is_market_open` 及最新/已完成交易日推断均为 `null`，会话状态为 `unknown`，而不是确认休市。可用的上一个已知交易日仍由 `previous_trading_day` 提供，不能把它当作当前市场状态。 区间查询也返回同名 `calendar_coverage`，用 `range_status` 区分完全重合（`full`）、部分重合（`partial`）和无重合（`none`），并给出与该源已知窗口的交集日期。列表和 `count` 只统计返回的观测交易日；窗口外的空结果不证明休市，也不把窗口内的证据当作官方保证。
 - hot_theme_tracker：当前通过上层聚合复用 `sector_rotation_review + market_pool`
 
