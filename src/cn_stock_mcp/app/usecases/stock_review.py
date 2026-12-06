@@ -66,12 +66,9 @@ class StockReviewUseCase:
 
         # A missing target-session bar does not mean the last known bar
         # belongs to that session. Also discard any later rows before metrics.
-        daily = sorted(
-            (bar for bar in daily if str(bar.time)[:10] <= effective_trade_date),
-            key=lambda bar: str(bar.time),
-        )
+        daily = self._bars_in_date_range(daily, None, effective_trade_date)
         latest = daily[-1] if daily else None
-        if latest is None or str(latest.time)[:10] != effective_trade_date:
+        if latest is None or self._session_date(latest) != effective_trade_date:
             raise ProviderError(
                 "PROVIDER_EMPTY",
                 f"No daily history for {resolved.symbol} on {effective_trade_date}",
@@ -260,14 +257,16 @@ class StockReviewUseCase:
             },
         }
 
-    @staticmethod
-    def _bars_in_date_range(bars, start_date: str, end_date: str):
-        # Upstream responses are not necessarily ordered or clipped to the
-        # requested window (in particular the alternative history provider).
-        return sorted(
-            (bar for bar in bars if start_date <= str(bar.time)[:10] <= end_date),
-            key=lambda bar: str(bar.time),
-        )
+    @classmethod
+    def _bars_in_date_range(cls, bars, start_date: str | None, end_date: str):
+        # Upstream responses are not necessarily ordered or clipped.
+        observed = [
+            (day, bar) for bar in bars
+            if (day := cls._session_date(bar)) is not None
+            and day <= end_date and (start_date is None or start_date <= day)
+        ]
+        observed.sort(key=lambda pair: (pair[0], str(pair[1].time)))
+        return [bar for _, bar in observed]
 
     def _cache_key(self, prefix: str, *parts) -> str:
         return "::".join([prefix, *["" if part is None else str(part) for part in parts]])
@@ -300,10 +299,8 @@ class StockReviewUseCase:
             sec_type="stock",
             preferred="akshare",
         )
-        items, fallback_meta = run_with_fallback_meta(
-            self.router,
-            selection,
-            lambda provider: provider.get_history(
+        def load(provider):
+            rows = provider.get_history(
                 symbol=symbol,
                 sec_type="stock",
                 interval=interval,
@@ -311,8 +308,19 @@ class StockReviewUseCase:
                 end=end_date,
                 limit=limit,
                 adjust=adjust,
-            ),
-            should_fallback_result=lambda rows: not rows,
+            )
+            if interval != "1d" or end_date is None:
+                return rows
+            scoped = self._bars_in_date_range(rows, start_date, end_date)
+            # For the single-day review, keep earlier inputs for the
+            # metrics only when the provider also observed the exact day.
+            # A range only requires an in-range observation, not full coverage.
+            if start_date is None and (not scoped or self._session_date(scoped[-1]) != end_date):
+                return []
+            return scoped
+
+        items, fallback_meta = run_with_fallback_meta(
+            self.router, selection, load, should_fallback_result=lambda rows: not rows,
         )
         result = (
             items,
@@ -325,8 +333,8 @@ class StockReviewUseCase:
                 "interval": interval,
             },
         )
-        # An upstream can recover or publish the requested rows after an
-        # empty response. Do not suppress a subsequent attempt for the TTL.
+        # An upstream can publish the requested rows after an empty or
+        # off-window response. Do not suppress a subsequent attempt.
         if items:
             self.history_cache.set(cache_key, result)
         return result

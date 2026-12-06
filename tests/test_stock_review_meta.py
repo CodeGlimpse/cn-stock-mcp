@@ -430,3 +430,61 @@ def test_review_uses_distinct_finite_closes_when_preferred_baselines_are_missing
     assert uc._window_return([first, last.model_copy(update={"time": first.time})], None) is None
     for invalid in (None, 0, -1, float("nan"), float("inf")):
         assert uc._window_return([first, last.model_copy(update={"close": invalid})], None) is None
+
+
+def test_review_history_falls_back_if_primary_has_only_off_scope_bars(monkeypatch):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    from datetime import date
+    before = Bar(time="2025-11-24", close=9)
+    # Nov 25 in Shanghai despite the UTC date in the provider timestamp.
+    target = Bar(time="2025-11-24T16:30:00+00:00", close=10)
+    after = Bar(time="2025-11-26", close=999)
+    malformed = Bar(time="2025-11-25-extraneous", close=999)
+    for start, expected in ((None, [before, target]), ("2025-11-25", [target])):
+        usecase = StockReviewUseCase()
+        usecase.history_cache = CacheService()
+        monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="akshare", fallback=["zhitu"]))
+        calls = []
+
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+
+            def get_history(self, **kwargs):
+                calls.append(self.name)
+                return [after, before, malformed] if self.name == "akshare" else [after, target, before, malformed]
+
+        monkeypatch.setattr(usecase.router, "get_provider", Provider)
+        args = {"start_date": start, "end_date": date(2025, 11, 25).isoformat(), "limit": 20}
+        bars, meta = usecase._fetch_history("000001.SZ", "1d", **args)
+        assert bars == expected and meta["final_provider"] == "zhitu"
+        assert meta["attempted"] == ["akshare", "zhitu"]
+        assert usecase._fetch_history("000001.SZ", "1d", **args) == (bars, meta)
+        assert calls == ["akshare", "zhitu"]
+
+
+def test_review_does_not_cache_off_scope_history_for_selected_session(monkeypatch):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    usecase = StockReviewUseCase()
+    usecase.history_cache = CacheService()
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="akshare", fallback=[]))
+    calls = []
+
+    class Provider:
+        def get_history(self, **kwargs):
+            calls.append(kwargs["symbol"])
+            day = "2025-11-24" if len(calls) == 1 else "2025-11-25"
+            return [Bar(time=day, close=10)]
+
+    monkeypatch.setattr(usecase.router, "get_provider", lambda _: Provider())
+    args = {"end_date": "2025-11-25", "limit": 20}
+    assert usecase._fetch_history("000001.SZ", "1d", **args)[0] == []
+    assert [row.time for row in usecase._fetch_history("000001.SZ", "1d", **args)[0]] == ["2025-11-25"]
+    usecase._fetch_history("000001.SZ", "1d", **args)
+    assert calls == ["000001.SZ", "000001.SZ"]
