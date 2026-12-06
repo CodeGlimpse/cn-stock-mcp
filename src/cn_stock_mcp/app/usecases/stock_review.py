@@ -44,7 +44,13 @@ class StockReviewUseCase:
         self.benchmark_cache = StockReviewUseCase._shared_benchmark_cache
 
     def execute(self, request):
-        resolved = self.resolver.resolve(request.symbol, "stock")
+        resolved = self.resolver.resolve(request.symbol, None)
+        if resolved.sec_type != "stock":
+            raise ProviderError(
+                "INVALID_ARGUMENT",
+                f"stock_review only supports stocks (received {resolved.sec_type})",
+                retryable=False,
+            )
         if request.start_date and request.end_date:
             return self._execute_range_review(resolved, request)
         return self._execute_trade_date_review(resolved, request)

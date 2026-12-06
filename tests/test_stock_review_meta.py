@@ -488,3 +488,21 @@ def test_review_does_not_cache_off_scope_history_for_selected_session(monkeypatc
     assert [row.time for row in usecase._fetch_history("000001.SZ", "1d", **args)[0]] == ["2025-11-25"]
     usecase._fetch_history("000001.SZ", "1d", **args)
     assert calls == ["000001.SZ", "000001.SZ"]
+
+
+def test_stock_review_rejects_recognized_nonstocks_before_data_access(monkeypatch):
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    usecase = StockReviewUseCase()
+
+    def forbidden(**_kwargs):
+        pytest.fail("a recognized non-stock request must not query the calendar")
+
+    monkeypatch.setattr(usecase, "_get_trading_calendar", forbidden)
+    for symbol in ("000001.SH", "SH000001", "510300.SH", "SZ159915", "PRIMARY:Fixture"):
+        with pytest.raises(ProviderError) as error:
+            usecase.execute(StockReviewRequest(symbol=symbol, trade_date="2025-11-25"))
+        assert error.value.code == "INVALID_ARGUMENT"
+        assert not error.value.retryable
