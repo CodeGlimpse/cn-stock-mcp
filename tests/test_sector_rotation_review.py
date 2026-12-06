@@ -545,3 +545,30 @@ def test_sector_rotation_membership_all_unexpected_errors_are_not_empty(monkeypa
     result = SectorRotationReviewUseCase().execute(request)
     assert not result["partial_failure"] and result["looked_up_count"] == 2
     assert [item["member_count"] for item in result["items"]] == [0, 0]
+
+
+def test_sector_card_preserves_benchmark_coverage_for_theme_scores():
+    from cn_stock_mcp.app.usecases.hot_theme_tracker import HotThemeTrackerUseCase
+
+    rotation = SectorRotationReviewUseCase()
+    tracker = HotThemeTrackerUseCase()
+    for observed_ratio in (None, 0.0, 0.5):
+        result = {
+            "sector_name": "Fixture",
+            "reviewed_count": 2,
+            "breadth": {"positive_count": 0, "stronger_than_benchmark_count": int(observed_ratio != 0)},
+            "stats": {"avg_return": 0.0, "avg_relative_strength": 0.0},
+            "structure": {"stronger_ratio": observed_ratio},
+            "rotation": {"score": 0.0},
+            "sentiment": {"normalized_score": 50.0},
+        }
+        sector = rotation._to_sector_card(result, "primary", 1)
+        theme = tracker._to_theme_item(sector)
+        assert sector["stronger_ratio"] == observed_ratio
+        assert theme["stronger_ratio"] == observed_ratio
+        if observed_ratio is None:
+            assert theme["theme_score"] is None
+            assert "stronger_ratio" in theme["missing_score_components"]
+        else:
+            assert theme["theme_score"] is not None
+            assert "stronger_ratio" not in theme["missing_score_components"]

@@ -326,7 +326,10 @@ class SectorRotationReviewUseCase:
         structure = result.get("structure", {})
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else None
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else None
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else None
+        # Sector review has already checked whether this ratio has complete
+        # benchmark comparisons. A nonempty member sample is not evidence
+        # that all its members have comparable benchmark data.
+        stronger_ratio = structure.get("stronger_ratio")
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else None
         sources = result.get("meta", {}).get("batch_review", {}).get("sources")
         if sources is None:
