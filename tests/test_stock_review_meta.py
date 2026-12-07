@@ -558,3 +558,26 @@ def test_review_benchmark_retries_incomplete_route_without_splicing_or_leaking_c
     assert limited["return_pct"] is None and limited["comparison"]["status"] == "incomplete_endpoints"
     assert limited["source"] == "zhitu" and not limited["meta"]["used_fallback"]
     assert calls[-2:] == ["zhitu", "akshare"]
+
+
+def test_review_does_not_use_impossible_prices_as_risk_signals():
+    import pytest
+
+    tool = StockReviewUseCase()
+    rows = [_Bar("2025-11-20", 10, 10, 10, 10, 10), _Bar("2025-11-21", 10, 10, 10, 0, 10)]
+    assert tool._max_drawdown(rows) is None
+    assert tool._volatility(rows) is None
+    assert tool._streaks(rows) == {"up_streak": 0, "down_streak": 0}
+    assert tool._distance_to_level(0, 10) is None
+
+    rows[-1].close = 10
+    assert tool._max_drawdown(rows) == 0
+    assert tool._volatility(rows) == 0
+    rows[-1].close = 9
+    assert tool._max_drawdown(rows) == pytest.approx(10)
+    assert tool._volatility(rows) == pytest.approx(5)
+
+    for invalid in (None, -1, float("nan"), float("inf")):
+        rows[-1].close = invalid
+        assert tool._max_drawdown(rows) is None
+        assert tool._volatility(rows) is None

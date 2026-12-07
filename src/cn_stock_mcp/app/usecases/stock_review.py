@@ -87,12 +87,9 @@ class StockReviewUseCase:
         weekly_meta = self._derived_history_meta(daily_meta, "1w", "natural_week")
         monthly_meta = self._derived_history_meta(daily_meta, "1M", "natural_month")
 
-        latest_close = latest.close
-        daily_change = None
-        daily_change_percent = None
-        if latest.close is not None and latest.prev_close not in (None, 0):
-            daily_change = latest.close - latest.prev_close
-            daily_change_percent = (daily_change / latest.prev_close) * 100
+        latest_close = latest.close if self._usable_price(latest.close) else None
+        daily_change_percent = self._price_return(latest.prev_close, latest.close)
+        daily_change = latest.close - latest.prev_close if daily_change_percent is not None else None
 
         streaks = self._streaks(daily)
         stats = {
@@ -498,34 +495,31 @@ class StockReviewUseCase:
         return self._close_to_close(first, last)
 
     def _volatility(self, bars):
-        returns = []
-        for bar in bars:
-            if bar.close is not None and bar.prev_close not in (None, 0):
-                returns.append(((bar.close - bar.prev_close) / bar.prev_close) * 100)
-        if len(returns) < 2:
-            return None
-        return pstdev(returns)
+        returns = [
+            value for bar in bars
+            if (value := self._price_return(bar.prev_close, bar.close)) is not None
+        ]
+        return pstdev(returns) if len(returns) >= 2 else None
 
     def _max_drawdown(self, bars):
-        closes = [bar.close for bar in bars if bar.close is not None]
-        if len(closes) < 2:
+        closes = [bar.close for bar in bars]
+        # A missing or impossible price cannot bound the observed drawdown
+        # for the requested bar sample. Do not turn it into a false plunge
+        # (or quietly remove it and claim complete-window drawdown).
+        if len(closes) < 2 or not all(self._usable_price(close) for close in closes):
             return None
         peak = closes[0]
         max_dd = 0.0
         for close in closes:
-            if close > peak:
-                peak = close
-            if peak not in (None, 0):
-                drawdown = ((peak - close) / peak) * 100
-                if drawdown > max_dd:
-                    max_dd = drawdown
+            peak = max(peak, close)
+            max_dd = max(max_dd, ((peak - close) / peak) * 100)
         return max_dd
 
     def _streaks(self, bars):
         up = 0
         down = 0
         for bar in reversed(bars):
-            if bar.close is None or bar.prev_close in (None, 0):
+            if not self._usable_price(bar.close) or not self._usable_price(bar.prev_close):
                 break
             if bar.close > bar.prev_close:
                 if down > 0:
@@ -552,9 +546,7 @@ class StockReviewUseCase:
         return latest / avg
 
     def _distance_to_level(self, latest_close, level):
-        if latest_close is None or level in (None, 0):
-            return None
-        return ((latest_close - level) / level) * 100
+        return self._price_return(level, latest_close)
 
     def _benchmark_for(self, resolved):
         if resolved.exchange == "BJ":
