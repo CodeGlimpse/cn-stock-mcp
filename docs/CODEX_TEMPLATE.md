@@ -2,7 +2,7 @@
 
 适用版本：`cn-stock-mcp==0.2.3`。官方资料核对日期：2026-09-07。本页提供配置方法，本轮未进行 Host 连接或行情实测。
 
-先完成 [Windows 共同准备](WINDOWS_AGENT_SETUP.md)，取得实际程序和配置路径。将示例中的 `YOUR_NAME` 及路径替换为本机值；按共同准备说明备份、合并配置。MCP 使用独立的普通 CPython 3.13 环境。
+先完成 [Windows 共同准备](WINDOWS_AGENT_SETUP.md)，取得实际程序和配置路径。将示例中的三个路径占位符逐项替换为已核验的 `$mcpExe`、运行目录 `$runtimeRoot` 和单独的 `$configPath`；按共同准备说明备份、合并配置。MCP 使用独立的普通 CPython 3.13 环境。
 
 
 
@@ -19,24 +19,25 @@
 
 ```toml
 [mcp_servers.cn_stock_mcp]
-command = 'C:\Users\YOUR_NAME\AppData\Local\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe'
+command = '<VERIFIED_ABSOLUTE_MCP_EXE>'
 args = ["--stdio"]
-cwd = 'C:\Users\YOUR_NAME\AppData\Local\cn-stock-mcp\runtime'
+cwd = '<EXISTING_ABSOLUTE_RUNTIME_DIR>'
 startup_timeout_sec = 30
 tool_timeout_sec = 60
 enabled_tools = ["stock_search", "market_brief", "stock_snapshot", "stock_quote", "stock_history", "stock_review", "watchlist_review", "trading_calendar", "sector_review", "hot_theme_tracker"]
 
 [mcp_servers.cn_stock_mcp.env]
-CN_STOCK_MCP_CONFIG = 'C:\Users\YOUR_NAME\AppData\Local\cn-stock-mcp\config.json'
+CN_STOCK_MCP_CONFIG = '<CUSTOMER_ABSOLUTE_CONFIG_PATH>'
 TOOL_PROFILE = "retail_v1_preview"
 PYTHONUTF8 = "1"
 ```
 
-也可用 CLI 添加基础配置，随后按上面的 TOML 设置工作目录、超时和白名单：
+也可在运行过共同准备块的同一会话用 CLI 添加基础配置，随后按上面的 TOML 设置工作目录、超时和白名单：
 
 ```powershell
-$mcpExe = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe'
-$configPath = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\config.json'
+if (-not $mcpExe -or -not $configPath -or -not (Test-Path -LiteralPath $mcpExe -PathType Leaf)) {
+    throw 'Run the shared preparation block and verify the launcher path first.'
+}
 codex mcp add cn_stock_mcp --env "CN_STOCK_MCP_CONFIG=$configPath" --env TOOL_PROFILE=retail_v1_preview --env PYTHONUTF8=1 -- $mcpExe --stdio
 ```
 

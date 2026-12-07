@@ -8,20 +8,42 @@
 
 先按 [Windows 部署说明](AI_DEPLOY_WINDOWS.md) 完成固定 wheel 与约束文件的 SHA256 核验、独立 venv 安装和客户本人填写 Token。已经完成安装时复用经过确认的运行目录。
 
-安装后在 Windows PowerShell 中取得路径：
+安装时记下安装说明打印的、已验证的启动器绝对路径。以下是本组指南共用的 PowerShell 准备块：每个新会话先执行它并粘贴该路径，已有 `$mcpExe` 时沿用。新建了恢复环境也不要回退到默认 venv。路径不明或检查失败就停止，回到安装说明确认，不要从 PATH 猜测。
 
 ```powershell
-$runtimeRoot = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime'
-$mcpExe = Join-Path $runtimeRoot 'venv\Scripts\cn-stock-mcp.exe'
-$configPath = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\config.json'
-$mcpExe
-$configPath
+if ([string]::IsNullOrWhiteSpace($mcpExe)) {
+    $mcpExe = Read-Host 'Paste the verified absolute cn-stock-mcp.exe path'
+}
+$onWindows = [IO.Path]::DirectorySeparatorChar -eq '\'
+$windowsAbsolutePath = '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+[\\/])'
+if (-not [IO.Path]::IsPathRooted($mcpExe) -or
+    ($onWindows -and $mcpExe -notmatch $windowsAbsolutePath) -or
+    [IO.Path]::GetFileName($mcpExe) -ne 'cn-stock-mcp.exe' -or
+    -not (Test-Path -LiteralPath $mcpExe -PathType Leaf)) {
+    throw 'The verified absolute cn-stock-mcp.exe path is required.'
+}
+$mcpExe = [IO.Path]::GetFullPath($mcpExe)
+$scriptsPath = [IO.Path]::GetDirectoryName($mcpExe)
+$python = Join-Path $scriptsPath 'python.exe'
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+    throw 'Python was not found next to the verified launcher.'
+}
+$runtimeRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($scriptsPath))
+if ([string]::IsNullOrWhiteSpace($configPath)) {
+    $configPath = $env:CN_STOCK_MCP_CONFIG
+    if ([string]::IsNullOrWhiteSpace($configPath)) {
+        $configPath = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\config.json'
+    }
+}
+if (-not [IO.Path]::IsPathRooted($configPath) -or ($onWindows -and $configPath -notmatch $windowsAbsolutePath)) {
+    throw 'The customer config path must be absolute.'
+}
+$env:CN_STOCK_MCP_CONFIG = $configPath
 ```
 
-- `mcpExe`：要让 Agent 启动的 `cn-stock-mcp.exe` 绝对路径。
-- `configPath`：客户自己保管的 MCP 配置文件路径；Token 只在这个文件中手动填写。
-- 若实际安装目录不同，用实际路径替换所有模板。`YOUR_NAME` 是占位符，不能原样保留。
-- Agent 自身的 Python/Node 环境与 MCP 的独立 venv 可以不同；配置指向 MCP 的可执行文件。
+- `$mcpExe` 与 `$python`：始终使用通过同一安装验证的启动器与它旁边的解释器。
+- `$configPath`：客户单独保管的 MCP 配置。如果曾使用自定义位置，先设置 `$configPath` 为记录的配置文件绝对路径；不会随 venv 更改，也不要把 Token 值放进这些变量。
+- Agent 自身的 Python/Node 环境与 MCP 的独立 venv 可以不同。各 Host 模板的路径都是占位示例；填写确认的 `$mcpExe`、`$configPath` 和（需要时）`$runtimeRoot`。
 
 ## 2. 配置值怎样填写
 
@@ -32,7 +54,7 @@ $configPath
 | `CN_STOCK_MCP_CONFIG` | 只填配置文件路径 |
 | `TOOL_PROFILE` | `retail_v1_preview` |
 | `PYTHONUTF8` | 字符串 `1` |
-| 工作目录 | Host 支持该字段时，填已经存在的 `cn-stock-mcp\runtime` 目录 |
+| 工作目录 | Host 支持该字段时，填共同准备块计算出的现有 `$runtimeRoot` 目录 |
 
 这些环境变量保存路径和运行选项。Token 值不放进 Host 配置、环境变量、命令行、提示词或聊天。
 
@@ -61,8 +83,7 @@ if (Test-Path -LiteralPath $hostConfigPath) {
 本地检查命令如下；仅在客户自己已准备好配置时执行：
 
 ```powershell
-$mcpExe = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe'
-$runtimeRoot = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime'
+if (-not $mcpExe -or -not $runtimeRoot) { throw 'Run the shared preparation block first.' }
 Set-Location -LiteralPath $runtimeRoot
 & $mcpExe --version
 & $mcpExe --doctor --json

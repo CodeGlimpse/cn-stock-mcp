@@ -4,16 +4,28 @@
 
 ## 1. 安装与协议检查
 
-先按 [AI_DEPLOY_WINDOWS.md](AI_DEPLOY_WINDOWS.md) 验证 wheel 与依赖约束 SHA256，完成安装、`pip check`、`--version` 和本地 `--doctor`。安装包自带验收工具：
+先按 [AI_DEPLOY_WINDOWS.md](AI_DEPLOY_WINDOWS.md) 验证 wheel 与依赖约束 SHA256，完成安装、`pip check`、`--version` 和本地 `--doctor`。按 [Windows 共同准备第 1 节](WINDOWS_AGENT_SETUP.md#1-安装一次记录两个路径) 在本会话明确选中已验证的启动器和配置路径。验收只使用该启动器的同目录 Python 和其发行包提供的文档与工具；缺少其中任一项时停止，不回退到默认安装。
 
 ```powershell
-$venv = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv"
-$python = Join-Path $venv "Scripts\python.exe"
-$mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
-$docs = (& $mcpExe --docs-path).Trim()
-$tools = Join-Path (Split-Path $docs -Parent) "tools"
-$constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.txt"
-& $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
+if (-not $mcpExe -or -not $python) { throw 'Run the shared preparation block first.' }
+$docs = & $mcpExe --docs-path
+if ($LASTEXITCODE -ne 0 -or $docs -isnot [string] -or -not $docs.Trim()) {
+    throw 'Could not locate docs from the verified launcher.'
+}
+$docs = $docs.Trim()
+if (-not (Test-Path -LiteralPath $docs -PathType Container)) {
+    throw 'The verified launcher did not report an installed docs directory.'
+}
+$bundle = [IO.Path]::GetDirectoryName($docs)
+$tools = Join-Path $bundle 'tools'
+$constraints = Join-Path $bundle 'constraints-windows-py313.txt'
+$verifyRuntime = Join-Path $tools 'verify_runtime_constraints.py'
+if (-not (Test-Path -LiteralPath $verifyRuntime -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $constraints -PathType Leaf)) {
+    throw 'The verified installation is missing its runtime verifier or constraints.'
+}
+& $python $verifyRuntime $constraints --installed
+if ($LASTEXITCODE -ne 0) { throw 'Installed runtime verification failed.' }
 ```
 
 约束检查会确认当前解释器安装了与随包清单相同的 `cn-stock-mcp` 版本，并校验随包声明和已安装发行包声明的依赖闭包。通过不等于 wheel 哈希匹配；安装前仍应单独校验 SHA256。
@@ -23,9 +35,15 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 ## 2. 先展示真实查询计划
 
 ```powershell
-$configPath = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\config.json"
-$acceptance = Join-Path $tools "verify_retail_acceptance.py"
+if (-not $tools -or -not $mcpExe -or -not $python -or -not $configPath) {
+    throw 'Complete the verified runtime checks and confirm the config path first.'
+}
+$acceptance = Join-Path $tools 'verify_retail_acceptance.py'
+if (-not (Test-Path -LiteralPath $acceptance -PathType Leaf)) {
+    throw 'The verified installation is missing its retail acceptance script.'
+}
 & $python $acceptance --command $mcpExe --config $configPath --expected-version 0.2.3
+if ($LASTEXITCODE -ne 0) { throw 'Could not generate the retail acceptance plan.' }
 ```
 
 不加 `--run-live` 时只输出计划，不启动服务、不读取配置、不访问上游。确认客户自己的 Token 已手动配置，并获得本次真实请求授权后才能执行下一节。
@@ -47,7 +65,7 @@ $acceptance = Join-Path $tools "verify_retail_acceptance.py"
 
 ## 3. 执行与保存报告
 
-选择新的报告文件，不覆盖以往证据：
+在通过上文检查和确认计划的同一会话，继续用同一 `$mcpExe`、`$python` 和 `$configPath`。选择新的报告文件，不覆盖以往证据：
 
 ```powershell
 $reports = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\acceptance"

@@ -33,11 +33,10 @@
 
 正式交付统一按 [AI_DEPLOY_WINDOWS.md](AI_DEPLOY_WINDOWS.md) 的固定版本安装步骤执行：下载同版本 wheel、约束与校验清单，分别验证 SHA256，再安装并检查依赖。公开 Release 或校验项缺失时停止，不使用无版本安装或 GitHub main。
 
-完成安装后记录路径：
+完成安装后记录通过验证的启动器绝对路径。每个 PowerShell 会话先完成 [Windows 共同准备第 1 节](WINDOWS_AGENT_SETUP.md#1-安装一次记录两个路径)，再使用检查过的 `$mcpExe`、它旁边的 `$python` 和独立的 `$configPath`：
 
 ```powershell
-$venv = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv"
-$mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
+if (-not $mcpExe) { throw 'Run the shared preparation block first.' }
 & $mcpExe --version
 ```
 
@@ -45,10 +44,11 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 
 ### 创建配置文件
 
-建议由最终使用者本人在自己的 Windows 账号下运行：
+仅当已选配置不存在时，由最终使用者在自己的 Windows 账号下运行；恢复安装继续使用原来的配置，不重新初始化：
 
 ```powershell
-& $mcpExe --init-config
+if (-not $mcpExe -or -not $configPath) { throw 'Run the shared preparation block first.' }
+if (-not (Test-Path -LiteralPath $configPath)) { & $mcpExe --init-config }
 ```
 
 默认配置文件：
@@ -84,7 +84,7 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 用记事本打开配置文件。保存时请选择 UTF-8；带或不带 UTF-8 BOM 均可读取：
 
 ```powershell
-notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
+notepad $configPath
 ```
 
 只修改 `primary` 的值，结构类似：
@@ -152,17 +152,17 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 
 ### `cn-stock-mcp` 找不到
 
-虚拟环境的 Scripts 目录未必在 PATH 中。使用绝对路径：
+虚拟环境的 Scripts 目录未必在 PATH 中。先在本会话完成 [共同准备](WINDOWS_AGENT_SETUP.md)，再调用记录的绝对路径，不检查原默认目录来替代恢复环境：
 
 ```powershell
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --version
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --docs-path
+& $mcpExe --version
+& $mcpExe --docs-path
 ```
 
 也可以确认安装：
 
 ```powershell
-& "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\python.exe" -m pip show cn-stock-mcp
+& $python -m pip show cn-stock-mcp
 ```
 
 ### 配置文件没有权限打开
@@ -173,7 +173,7 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 
 ```powershell
 whoami
-$config = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\config.json"
+$config = $configPath
 icacls $config
 ```
 
@@ -188,11 +188,7 @@ icacls $config /grant:r "$($me):(F)" "SYSTEM:(F)"
 
 ### `--doctor` 显示 token 缺失
 
-确认用户填写的是：
-
-```text
-%LOCALAPPDATA%\cn-stock-mcp\config.json
-```
+确认客户填写的是共同准备块记录的 `$configPath`。如果约定了自定义路径，检查那个文件，不要改查默认位置。
 
 并且 JSON 结构中存在 `zhitu.tokens.primary`。不要把 token 放到命令行或 Host 的 `env` 中。Agent 可以读取状态，但不应读取或回显 token 值。
 
@@ -239,13 +235,7 @@ icacls $config /grant:r "$($me):(F)" "SYSTEM:(F)"
 
 升级前备份 Host 配置，并保留 token 文件。安装新版本后重新运行 `--version`、`--doctor` 和 `--list-tools`。如果 Host 连接异常，先恢复 Host 配置备份。
 
-卸载时只删除本项目虚拟环境：
-
-```powershell
-Remove-Item -LiteralPath "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv" -Recurse
-```
-
-删除前请确认路径确实是本项目虚拟环境。token 配置文件由用户自行决定是否保留或删除；不要把它上传到工单、网盘或代码仓库。
+如需卸载，先关闭使用该环境的 Host 连接，再由客户核对记录的安装路径，手动选择要移除的本项目虚拟环境。不要自动删除默认目录或恢复环境。Token 配置文件独立存放，由客户自行决定保留或删除；不要把它上传到工单、网盘或代码仓库。
 
 ## 8. 免责声明与数据授权边界
 

@@ -102,7 +102,7 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 (Resolve-Path -LiteralPath $mcpExe).Path
 ```
 
-后续命令继续使用安装块选定的 `$venv`、`$python` 和这里得到的 `$mcpExe`。换 PowerShell 会话时，用记录的同一虚拟环境绝对路径重新设置它们，不回退到旧环境。不要假设该用户专用虚拟环境已加入 `PATH`。如果 `--doctor` 报告 `PATH` 无命令或指向另一份安装，不需要更改系统 `PATH`；请在 Host 中使用上面确认的绝对路径。
+后续命令继续使用安装块选定的 `$venv`、`$python` 和这里得到的 `$mcpExe`。前往客户部署、验收或 Host 指南，以及换 PowerShell 会话时，按 [共同准备](WINDOWS_AGENT_SETUP.md#1-安装一次记录两个路径) 载入记录的同一启动器绝对路径。不回退到旧环境；原配置文件的位置单独保留。不要假设该用户专用虚拟环境已加入 `PATH`。如果 `--doctor` 报告 `PATH` 无命令或指向另一份安装，不需要更改系统 `PATH`；请在 Host 中使用上面确认的绝对路径。
 
 安装后的客户文档可通过以下命令定位；wheel 已携带部署文档和 Skill： 即使环境变量或工作目录的 `.env` 存在无效设置，`--help`、`--version` 和 `--docs-path` 仍可用于恢复；诊断会指出可识别的设置名称，不输出对应值。
 
