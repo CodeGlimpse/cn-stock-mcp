@@ -287,3 +287,41 @@ def test_empty_candidate_universe_preserves_operational_failure_evidence():
         assert exc.value.code == code
         assert exc.value.retryable is retryable
         assert "untrusted provider diagnostic" not in str(exc.value)
+
+
+def test_candidate_scan_distinguishes_missing_score_evidence_from_measured_zero(monkeypatch):
+    from cn_stock_mcp.app.usecases.stock_candidate_scan import StockCandidateScanUseCase
+    from cn_stock_mcp.server.schemas import StockCandidateScanRequest
+
+    tool = StockCandidateScanUseCase()
+    rows = [
+        {"symbol": "000001.SZ", "close": 10, "return": None, "relative_strength": float("nan"), "stats": {}},
+        {"symbol": "000002.SZ", "close": 10, "return": 0.0, "stats": {}},
+        {"symbol": "000003.SZ", "close": 9, "return": -10.0, "stats": {}},
+    ]
+    monkeypatch.setattr(tool.batch_review, "execute", lambda request: {
+        "mode": "range_review", "items": [row for row in rows if row["symbol"] in request.symbols],
+    })
+    args = {"symbols": [row["symbol"] for row in rows], "start_date": "2025-11-20", "end_date": "2025-11-21"}
+    result = tool.execute(StockCandidateScanRequest(**args))
+    assert result["reviewed_count"] == 3 and result["breadth"]["unknown_count"] == 1
+    cards = {row["symbol"]: row for row in result["items"]}
+    assert cards["000001.SZ"]["candidate_score"] is None
+    assert cards["000001.SZ"]["candidate_label"] == "unknown"
+    assert cards["000001.SZ"]["candidate_score_breakdown"]["total"] is None
+    assert cards["000002.SZ"]["candidate_score"] == 0.0
+    assert cards["000003.SZ"]["candidate_score"] == -3.0
+    assert [r["symbol"] for r in result["leaders"]] == ["000002.SZ", "000003.SZ"]
+    assert result["rankings"]["leaders_by_relative_strength"] == []
+    assert result["stats"]["avg_candidate_score"] == -1.5
+    assert result["meta"]["ranked_count"] == 2
+
+    ranked = tool.execute(StockCandidateScanRequest(**args, return_mode="ranked_only"))
+    assert [r["symbol"] for r in ranked["items"]] == ["000002.SZ", "000003.SZ"]
+    assert ranked["stats"] == result["stats"]
+    threshold = tool.execute(StockCandidateScanRequest(**args, min_candidate_score=0))
+    assert [r["symbol"] for r in threshold["items"]] == ["000002.SZ"]
+    only_missing = tool.execute(StockCandidateScanRequest(**{**args, "symbols": ["000001.SZ"]}))
+    assert only_missing["sentiment"]["label"] == "unknown"
+    assert only_missing["sentiment"]["normalized_score"] is None
+    assert only_missing["leaders"] == []

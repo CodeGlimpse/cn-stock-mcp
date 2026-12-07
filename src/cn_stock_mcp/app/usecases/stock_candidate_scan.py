@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     REVIEW_METRIC_SCHEMA,
     SENTIMENT_SCORE_SCHEMA,
+    SENTIMENT_SCORE_SCHEMA_NAME,
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
@@ -68,13 +70,16 @@ class StockCandidateScanUseCase:
         filtered_items = self._apply_filters(scored_items, request)
         sorted_items = self._sort_items(filtered_items, request.sort_by, request.descending)
         return_mode = getattr(request, "return_mode", "full")
-        output_items = sorted_items[: request.top_n] if return_mode == "ranked_only" else sorted_items
+        ranked_display = self._rank_by_metric(sorted_items, request.sort_by, request.descending, request.top_n)
+        output_items = ranked_display if return_mode == "ranked_only" else sorted_items
 
         # Display trimming does not change the filtered population being analyzed.
         analysis_items = sorted_items
         breadth = self._build_breadth(analysis_items)
         stats = self._build_stats(analysis_items)
-        sentiment = self._build_sentiment(stats, breadth)
+        sentiment = self._build_sentiment(stats, breadth, has_sample=any(
+            item["candidate_score"] is not None for item in analysis_items
+        ))
         benchmark_summary = self._build_benchmark_summary(analysis_items)
         continuity = self._build_continuity(analysis_items)
         structure = self._build_structure(analysis_items, len(symbols), breadth, stats, sentiment)
@@ -137,6 +142,7 @@ class StockCandidateScanUseCase:
                         "watchlist": "4 <= score < 8",
                         "observe": "0 <= score < 4",
                         "risk_alert": "score < 0 or severe risk dominates",
+                        "unknown": "no usable score input; score is null and the card is not score-ranked",
                     },
                 },
                 "universe": {
@@ -166,7 +172,7 @@ class StockCandidateScanUseCase:
                 },
                 "filtered_from": len(scored_items),
                 "filtered_count": len(filtered_items),
-                "ranked_count": min(len(sorted_items), request.top_n),
+                "ranked_count": len(ranked_display),
                 "batch_review": {
                     "sort_by": batch_resp.get("sort_by"),
                     "descending": batch_resp.get("descending"),
@@ -309,7 +315,11 @@ class StockCandidateScanUseCase:
             "review_tags": item.get("tags", []),
         }
 
-    def _candidate_signal(self, item: dict) -> tuple[float, str, list[str], list[str], dict]:
+    @staticmethod
+    def _observed_metric(value) -> int | float | None:
+        return value if type(value) in (int, float) and isfinite(value) else None
+
+    def _candidate_signal(self, item: dict) -> tuple[float | None, str, list[str], list[str], dict]:
         score = 0.0
         reasons: list[str] = []
         risks: list[str] = []
@@ -321,13 +331,21 @@ class StockCandidateScanUseCase:
             "streak": 0.0,
         }
 
-        relative_strength = item.get("relative_strength")
-        return_pct = item.get("return")
-        max_drawdown = item.get("max_drawdown")
-        volume_ratio = item.get("volume_ratio")
+        relative_strength = self._observed_metric(item.get("relative_strength"))
+        return_pct = self._observed_metric(item.get("return"))
+        max_drawdown = self._observed_metric(item.get("max_drawdown"))
+        volume_ratio = self._observed_metric(item.get("volume_ratio"))
         stats = item.get("stats", {}) or {}
         up_streak = int(stats.get("up_streak", 0) or 0)
         down_streak = int(stats.get("down_streak", 0) or 0)
+
+        if (
+            all(value is None for value in (relative_strength, return_pct, max_drawdown, volume_ratio))
+            and up_streak < 2 and down_streak < 2
+        ):
+            return None, "unknown", ["insufficient_score_evidence"], [], {
+                **{key: None for key in breakdown}, "total": None,
+            }
 
         if relative_strength is not None:
             if relative_strength >= 10:
@@ -445,8 +463,10 @@ class StockCandidateScanUseCase:
     def _apply_filters(self, items: list[dict], request) -> list[dict]:
         filtered = []
         for item in items:
-            if request.min_candidate_score is not None and item.get("candidate_score") < request.min_candidate_score:
-                continue
+            if request.min_candidate_score is not None:
+                score = item.get("candidate_score")
+                if score is None or score < request.min_candidate_score:
+                    continue
             if request.min_relative_strength is not None:
                 if item.get("relative_strength") is None or item.get("relative_strength") < request.min_relative_strength:
                     continue
@@ -487,9 +507,10 @@ class StockCandidateScanUseCase:
         return filtered
 
     def _sort_value(self, value, descending: bool):
-        if value is None:
+        observed = self._observed_metric(value)
+        if observed is None:
             return float("-inf") if descending else float("inf")
-        return value
+        return observed
 
     def _sort_items(self, items: list[dict], sort_by: str, descending: bool) -> list[dict]:
         key_map = {
@@ -503,8 +524,7 @@ class StockCandidateScanUseCase:
         return sorted(items, key=lambda item: self._sort_value(item.get(key_name), descending), reverse=descending)
 
     def _metric_values(self, items: list[dict], key: str) -> list[float]:
-        values = [item.get(key) for item in items if item.get(key) is not None]
-        return [float(v) for v in values]
+        return [float(value) for item in items if (value := self._observed_metric(item.get(key))) is not None]
 
     def _avg_or_none(self, values: list[float]) -> float | None:
         return (sum(values) / len(values)) if values else None
@@ -521,6 +541,7 @@ class StockCandidateScanUseCase:
             "candidate_count": sum(1 for item in items if item.get("candidate_label") == "candidate"),
             "watchlist_count": sum(1 for item in items if item.get("candidate_label") == "watchlist"),
             "observe_count": sum(1 for item in items if item.get("candidate_label") == "observe"),
+            "unknown_count": sum(1 for item in items if item.get("candidate_label") == "unknown"),
             "risk_alert_count": sum(1 for item in items if item.get("candidate_label") == "risk_alert"),
         }
 
@@ -547,7 +568,12 @@ class StockCandidateScanUseCase:
             "candidate_score_stddev": pstdev(candidate_scores) if len(candidate_scores) >= 2 else None,
         }
 
-    def _build_sentiment(self, stats: dict, breadth: dict) -> dict:
+    def _build_sentiment(self, stats: dict, breadth: dict, *, has_sample: bool) -> dict:
+        if not has_sample:
+            return {
+                "score": None, "normalized_score": None, "label": "unknown",
+                "label_zh": "未知", "score_semantics": SENTIMENT_SCORE_SCHEMA_NAME,
+            }
         score = 0.0
         avg_return = stats.get("avg_return")
         avg_rs = stats.get("avg_relative_strength")
@@ -659,7 +685,8 @@ class StockCandidateScanUseCase:
         }
 
     def _rank_by_metric(self, items: list[dict], metric: str, descending: bool, top_n: int) -> list[dict]:
-        return sorted(items, key=lambda item: self._sort_value(item.get(metric), descending), reverse=descending)[:top_n]
+        observed = [item for item in items if self._observed_metric(item.get(metric)) is not None]
+        return sorted(observed, key=lambda item: item[metric], reverse=descending)[:top_n]
 
     def _build_rankings(self, items: list[dict], top_n: int) -> dict:
         return {

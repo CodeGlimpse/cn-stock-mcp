@@ -429,3 +429,6 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 
 有 `section_status` 的返回中，未请求分区为兼容接口保留的空数组不会触发 `data_quality.flags` 中的 `empty_result`；失败分区由 `partial_failure` 单独反映。已请求且确实没有返回记录（包括已响应但被条件筛空的结果），或所有请求分区均不适用时，仍会标为结果为空。该标记不代表市场中没有相关事件。
+
+
+`stock_candidate_scan` 缺乏有限评分指标及可计分连续涨跌证据时保留复盘卡片，但分数为 `null`、标签为 `unknown`，不进入评分榜或通过最低分阈值。命名榜单和 `ranked_only` 只展开相应排序指标有观测的卡片，可能少于 `top_n`；真实零值仍可参与。没有可评分卡片时，候选池情绪为未知，而非中性。
