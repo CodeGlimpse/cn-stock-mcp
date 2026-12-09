@@ -54,7 +54,11 @@ class InsiderTradeUseCase:
             if top_n:
                 change = change[:top_n]
 
-        summary = build_insider_summary(top10, change, resolved.symbol, effective_quarter)
+        summary = build_insider_summary(
+            top10, change, resolved.symbol,
+            top10_report_date=top10_report_date,
+            include_change="change" in include,
+        )
 
         result = InsiderTradeResult(
             top10=top10,
