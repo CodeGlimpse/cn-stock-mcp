@@ -148,3 +148,59 @@ def test_trade_date_caps_history_and_indicator_observations():
         assert card["timeframe_return"] == 2
         assert card["indicator_snapshot"]["ma"]["time"] == "2026-05-06T15:00:00"
     assert requests == [(None, "2026-05-06")] * 4
+
+
+def _score_case(values_by_indicator, closes=(100, 100, 100, 100, 100)):
+    class History:
+        def execute(self, req):
+            return {"items": [_Bar(close) for close in closes], "source": "akshare"}
+
+    class Indicators:
+        def execute(self, req):
+            return {"items": [{"time": "2026-05-06", "values": values_by_indicator[req.indicator]}],
+                    "source": "akshare"}
+
+    uc = _build_usecase()
+    uc.stock_history = History()
+    uc.technical_indicator = Indicators()
+    result = uc.execute(_req(intervals=["1d"], indicators=["macd", "kdj"]))
+    assert not result["partial_failure"]
+    return result["items"][0]
+
+
+def test_multi_timeframe_zero_components_score_the_same_for_both_spellings():
+    for raw, expected, label in (
+        ({"macd": {"dif": 0.0, "dea": -1.0}, "kdj": {"k": 1.0, "d": 0.0}}, 2.5, "bullish"),
+        ({"macd": {"dif": -1.0, "dea": 0.0}, "kdj": {"k": 0.0, "d": 1.0}}, -2.5, "bearish"),
+    ):
+        old_spelling = {name: {key.upper(): value for key, value in row.items()} for name, row in raw.items()}
+        a, b = (_score_case(x) for x in (raw, old_spelling))
+        assert a["trend_score"] == b["trend_score"] == expected
+        assert a["trend_label"] == b["trend_label"] == label
+        assert {name: snap["values"] for name, snap in a["indicator_snapshot"].items()} == raw
+
+
+def test_multi_timeframe_missing_components_remain_unknown_and_uppercase_fallback_works():
+    missing = _score_case({"macd": {"dea": -1.0, "dif": None}, "kdj": {"k": 1.0}})
+    assert missing["trend_score"] == 0.0
+    assert missing["trend_label"] == "neutral"
+
+    present = _score_case({"macd": {"dif": None, "DIF": 0.0, "dea": -1.0},
+                           "kdj": {"k": 1.0, "d": None, "D": 0.0}})
+    assert present["trend_score"] == 2.5
+    assert present["trend_label"] == "bullish"
+
+
+def test_multi_timeframe_explicit_primary_macd_zero_does_not_select_a_conflicting_alias():
+    card = _score_case({"macd": {"dif": 0.5, "dea": 0.1, "macd": 0.0, "MACD": -1.0},
+                        "kdj": {}}, closes=(100, 101, 103))
+    assert card["latest_close"] == 103
+    assert card["indicator_snapshot"]["macd"]["values"]["macd"] == 0.0
+    assert not card["conflict_notes"]
+
+
+def test_multi_timeframe_legacy_blank_lowercase_keeps_uppercase_fallback():
+    card = _score_case({"macd": {"dif": "", "DIF": 0.0, "dea": -1.0},
+                        "kdj": {"k": 1.0, "d": False, "D": 0.0}})
+    assert card["trend_score"] == 2.5
+    assert card["trend_label"] == "bullish"

@@ -212,6 +212,14 @@ class MultiTimeframeReviewUseCase:
             return point.get("values", {}) or {}
         return getattr(point, "values", {}) or {}
 
+    @staticmethod
+    def _indicator_value(values: dict[str, float | None], key: str) -> float | None:
+        # Both spellings are supported. A measured zero is not a missing component.
+        value = values.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0:
+            return value
+        return value or values.get(key.upper())
+
     def _evaluate_timeframe(self, interval: str, bars, indicator_payloads: dict) -> tuple[float, str, list[str], list[str]]:
         score = 0.0
         tags: list[str] = []
@@ -251,9 +259,9 @@ class MultiTimeframeReviewUseCase:
         macd_payload = indicator_payloads.get("macd")
         if isinstance(macd_payload, dict) and macd_payload.get("items"):
             values = self._point_values(macd_payload["items"][-1])
-            dif = values.get("dif") or values.get("DIF")
-            dea = values.get("dea") or values.get("DEA")
-            macd = values.get("macd") or values.get("MACD")
+            dif = self._indicator_value(values, "dif")
+            dea = self._indicator_value(values, "dea")
+            macd = self._indicator_value(values, "macd")
             if dif is not None and dea is not None:
                 if dif >= dea:
                     score += 1.5
@@ -267,8 +275,8 @@ class MultiTimeframeReviewUseCase:
         kdj_payload = indicator_payloads.get("kdj")
         if isinstance(kdj_payload, dict) and kdj_payload.get("items"):
             values = self._point_values(kdj_payload["items"][-1])
-            k = values.get("k") or values.get("K")
-            d = values.get("d") or values.get("D")
+            k = self._indicator_value(values, "k")
+            d = self._indicator_value(values, "d")
             if k is not None and d is not None:
                 if k >= d:
                     score += 1.0
