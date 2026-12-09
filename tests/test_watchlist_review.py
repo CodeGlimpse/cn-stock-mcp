@@ -370,3 +370,50 @@ def test_watchlist_range_reports_actual_bounds_for_each_visible_ranking_sample()
     assert ranked["meta"]["range_sample_evidence"]["returned_card_count"] == 1
     assert ranked["meta"]["range_sample_evidence"]["missing_effective_boundary_count"] == 0
     assert "实际日线样本区间不一致" not in ranked["summary"]
+
+
+def test_range_watchlist_freshness_uses_returned_stock_bars_not_benchmarks():
+    from cn_stock_mcp.server.mcp_server import MCPServerStub, MCPTool
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    class SingleRangeReview:
+        def execute(self, request):
+            old = request.symbol == "000001.SZ"
+            return {
+                "symbol": request.symbol,
+                "mode": "range_review",
+                "start_date": request.start_date,
+                "end_date": request.end_date,
+                "stats": {"return_pct": 5 if old else 1},
+                "benchmark": {"latest_bar": {"time": "2026-04-28"}},
+                "meta": {"daily_session_evidence": {
+                    "observed_start_date": "2026-04-28" if old else request.start_date,
+                    "observed_end_date": "2026-04-29" if old else request.end_date,
+                    "start_observed": not old,
+                    "end_observed": not old,
+                }},
+            }
+
+    usecase = WatchlistReviewUseCase()
+    usecase.batch_review.single = SingleRangeReview()
+    server = MCPServerStub(name="test", version="1")
+    server.register_tool(MCPTool(
+        name="watchlist_review", description="", input_model=WatchlistReviewRequest, handler=usecase.execute,
+    ))
+    request = {
+        "symbols": ["000001.SZ", "600519.SH"],
+        "start_date": "2026-04-27", "end_date": "2026-04-30",
+        "top_n": 1, "sort_by": "return",
+    }
+    for options, expected, state in (
+        ({}, "2026-04-30", "mixed"),
+        ({"return_mode": "ranked_only"}, "2026-04-29", "agreed"),
+        ({"min_return": 10}, None, "unavailable"),
+    ):
+        result = server.call_tool("watchlist_review", {**request, **options})
+        assert result["success"]
+        assert result["meta"]["freshness"]["as_of"] == expected
+        assert result["data"]["meta"]["source_date"] == expected
+        assert result["data"]["meta"]["range_sample_evidence"]["status"] == state
+        assert result["data"]["trade_date"] is None
+        assert result["data"]["reviewed_count"] == 2

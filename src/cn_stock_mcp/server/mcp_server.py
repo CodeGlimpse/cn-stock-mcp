@@ -232,6 +232,12 @@ class MCPServerStub(BaseModel):
                 )
             elif name == "stock_snapshot":
                 freshness = build_snapshot_freshness(data)
+            elif name == "watchlist_review" and isinstance(data, Mapping) and data.get("mode") == "range_review":
+                # A nested benchmark bar can be older than the stock evidence.
+                # Do not use it, or the requested bounds, as a substitute.
+                watchlist_meta = data.get("meta")
+                source_date = watchlist_meta.get("source_date") if isinstance(watchlist_meta, Mapping) else None
+                freshness = build_data_freshness({"meta": {"source_date": source_date}})
             elif (
                 name == "trading_calendar" and isinstance(data, Mapping)
                 and isinstance(coverage := data.get("calendar_coverage"), Mapping)

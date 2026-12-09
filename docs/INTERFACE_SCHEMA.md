@@ -392,6 +392,8 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 单日观察池复盘中，`requested_trade_date` 是请求的日历日期；`trade_date` 是所有成功复盘卡片一致采用的交易日，节假日可能不同。筛选和 `top_n` 不改变这个日期；无已知日期、部分卡片无日期或日期冲突时返回 `null`，分别用 `meta.trade_date_evidence.status` 的 `unavailable`、`partial`、`mixed` 区分；一致时为 `agreed`。成员失败仍见 `partial_failure` / `errors`，该日期不表示所有成员都已成功复盘。区间复盘继续使用 `start_date` / `end_date`。
 
+区间 `watchlist_review` 的 `data.meta.source_date` 和响应外层 `meta.freshness.as_of` 取实际返回卡片的股票日线中最新的可核验日期。筛选与 `ranked_only` 可改变该样本；没有可核验的返回卡片时为 `null`，不以指数基准日期或请求日期代替。该日期不表示所有卡片共用同一天或区间完整；各卡片的实际区间及基准数据仍分别保留。
+
 同一证券的不同代码写法只参与一次 `watchlist_review`。成员数及覆盖率按唯一证券计算；`meta.watchlist.requested_symbols` 保留输入写法，`resolved_symbols` 给出实际复盘的去重标准代码。
 
 `index_enhance` 指定任意日期边界时，历史查询仅提供基准指数收益，并将组合成分与暴露标注为当前数据源快照。当前快照不是历史成分记录；同期成分收益及超额收益不可用（`summary.method=historical_benchmark_only`）。不传日期的快照模式不变。

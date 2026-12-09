@@ -82,8 +82,10 @@ class WatchlistReviewUseCase:
             summarize_reviewed_sessions(scored_items) if effective_mode == "trade_date_review" else (None, None)
         )
         range_evidence = None
+        source_date = None
         if effective_mode == "range_review":
             sample = summarize_range_samples(output_items)
+            source_date = max((bounds["end_date"] for bounds in sample["observed_ranges"]), default=None)
             if output_items:
                 summary += range_sample_warning(sample)
             range_evidence = {
@@ -120,7 +122,7 @@ class WatchlistReviewUseCase:
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "trade_date_evidence": date_evidence,
-                **({"range_sample_evidence": range_evidence} if range_evidence is not None else {}),
+                **({"range_sample_evidence": range_evidence, "source_date": source_date} if range_evidence is not None else {}),
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "watchlist_score_schema": {
