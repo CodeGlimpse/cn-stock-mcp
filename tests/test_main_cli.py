@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from cn_stock_mcp import main as cli
@@ -289,6 +291,36 @@ def test_doctor_stdio_uses_real_subprocess_and_retail_profile(monkeypatch, capsy
     assert "retail-config.json" not in output.out + output.err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="XDG is used by the POSIX config resolution path")
+def test_doctor_stdio_keeps_xdg_config_root_in_the_real_subprocess(monkeypatch, capsys, tmp_path):
+    import json
+
+    from cn_stock_mcp.app.services.tool_profiles import RETAIL_V1_PREVIEW
+
+    home = tmp_path / "home root"
+    home.mkdir()
+    xdg = tmp_path / "local config root"
+    config = xdg / "cn-stock-mcp" / "config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+    for name in list(os.environ):
+        if name.lower() in {"tool_profile", "zhitu_token_config_path", "cn_stock_mcp_config"}:
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--doctor-stdio", "--json"])
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    assert result["success"] is True, result
+    assert exc.value.code == 0
+    assert result["checks"]["tool_names"] == sorted(RETAIL_V1_PREVIEW)
+    assert result["checks"]["invalid_call_error"] == "INVALID_ARGUMENT"
+    assert str(xdg) not in output.out + output.err
+
+
 @pytest.mark.parametrize("exception,error_code", [
     (TimeoutError(), "MCP_STDIO_TIMEOUT"),
     (AssertionError("MCP tool names do not match"), "MCP_STDIO_CONTRACT"),
@@ -353,10 +385,14 @@ def test_stdio_check_preserves_user_python_install_scheme_without_provider_crede
     from cn_stock_mcp.server.stdio_check import _server_environment
 
     monkeypatch.setenv("PYTHONUSERBASE", "/fixture/custom-user-root")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/fixture/custom-config-root")
+    monkeypatch.setenv("UNRELATED_ENV_CANARY", "do-not-forward-arbitrary-environment")
     monkeypatch.setenv("PYTHONNOUSERSITE", "1")
     monkeypatch.setenv("ZHITU_TOKEN", "never-include-this")
     env = _server_environment()
     assert env["PYTHONUSERBASE"] == "/fixture/custom-user-root"
+    assert env["XDG_CONFIG_HOME"] == "/fixture/custom-config-root"
+    assert "UNRELATED_ENV_CANARY" not in env
     assert env["PYTHONNOUSERSITE"] == "1"
     assert "ZHITU_TOKEN" not in env and "never-include-this" not in env.values()
 

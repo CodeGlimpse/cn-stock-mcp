@@ -15,6 +15,7 @@ from mcp.client.stdio import stdio_client
 def _server_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     allowed = (
         "CN_STOCK_MCP_CONFIG",
+        "XDG_CONFIG_HOME",  # Keep the parent's POSIX user config root in the diagnostic child.
         "PYTHONPATH",
         "PYTHONUTF8",
         "PYTHONIOENCODING",
