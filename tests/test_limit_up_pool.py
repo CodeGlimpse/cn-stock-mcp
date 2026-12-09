@@ -1,6 +1,8 @@
 """Tests for limit_up_pool usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.limit_up_pool import LimitUpPoolUseCase
 from cn_stock_mcp.server.schemas import LimitUpPoolRequest
 
@@ -195,3 +197,64 @@ def test_limit_up_pool_broken_rate_requires_both_observed_pools():
     assert empty["observed_pools"] == ["limit_up", "broken"]
     provider.get_limit_up_pool_raw.return_value = []
     assert run(["limit_up", "broken"], "20260515")["broken_rate"] is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "observed", "missing", "up", "ratio", "summary_detail"),
+    [
+        ([3, -2, 0, None], 3, 1, 1, None, "已观测涨跌 3/4"),
+        ([None, "--"], 0, 2, 0, None, "未观测到涨跌幅"),
+        ([0, -2, float("nan"), float("inf"), -float("inf")], 2, 3, 0, None, "已观测涨跌 2/5"),
+        ([0, -2], 2, 0, 0, 0, "(续涨 0)"),
+        ([3, -2, 0], 3, 0, 1, 1 / 3, "(续涨 1)"),
+    ],
+)
+def test_previous_up_ratio_requires_observed_changes_for_full_cohort(
+    changes, observed, missing, up, ratio, summary_detail,
+):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = LimitUpPoolUseCase()
+    uc.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_previous_limit_pool.return_value = [
+        {**_make_previous_rows()[0], "代码": str(600001 + i), "涨跌幅": change}
+        for i, change in enumerate(changes)
+    ]
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        result = uc.execute(LimitUpPoolRequest(include=["previous"], trade_date="20260513", top_n=1))
+
+    sentiment = result["sentiment"]
+    assert result["previous_count"] == 1
+    assert sentiment["observed_pools"] == ["previous"]
+    assert sentiment["previous_total"] == len(changes)
+    assert sentiment["previous_up_ratio"] == ratio
+    assert sentiment["previous_up_count"] == up
+    assert sentiment["previous_observed_change_count"] == observed
+    assert sentiment["previous_missing_change_count"] == missing
+    assert summary_detail in result["summary"]
+    assert ("比例未知" in result["summary"]) is bool(missing)
+    if not observed:
+        assert "续涨 0" not in result["summary"]
+
+
+def test_previous_change_coverage_distinguishes_omitted_empty_and_unavailable():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    uc = LimitUpPoolUseCase()
+    uc.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_previous_limit_pool.return_value = []
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        omitted = uc.execute(LimitUpPoolRequest(include=[], trade_date="20260513"))["sentiment"]
+        provider.get_previous_limit_pool.assert_not_called()
+        empty = uc.execute(LimitUpPoolRequest(include=["previous"], trade_date="20260513"))["sentiment"]
+        provider.get_previous_limit_pool.side_effect = ProviderError("PROVIDER_UNAVAILABLE", "offline fixture", retryable=True)
+        with pytest.raises(ProviderError) as error:
+            uc.execute(LimitUpPoolRequest(include=["previous"], trade_date="20260514"))
+        assert error.value.code == "PROVIDER_UNAVAILABLE"
+    assert omitted["observed_pools"] == [] and empty["observed_pools"] == ["previous"]
+    assert omitted["previous_up_ratio"] is None and empty["previous_up_ratio"] is None
+    for key in ("previous_observed_change_count", "previous_missing_change_count"):
+        assert omitted[key] is None and empty[key] == 0

@@ -2410,6 +2410,8 @@ Get limit-up/limit-down pool analysis (涨停/跌停股池历史分析): limit-u
 
 Provider route: `akshare`; fallback: `none`
 
+`sentiment.previous_up_ratio` 是完整昨日涨停股池中的续涨比例，仅当股池非空且每只股票都有可核实的今日涨跌幅时才返回。平盘（实际 0%）计为已观测，缺失不算平盘或下跌。`previous_observed_change_count` 与 `previous_missing_change_count` 描述完整股池，不受 `top_n` 影响；已返回空池时两者均为 0，未查询时均为 `null`。
+
 最小示例：
 
 ```json

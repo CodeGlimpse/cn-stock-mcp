@@ -130,6 +130,8 @@ class LimitUpPoolSentiment(BaseModel):
     highest_consecutive_limit: int | None = None
     previous_up_count: int = 0
     previous_up_ratio: float | None = None
+    previous_observed_change_count: int | None = None
+    previous_missing_change_count: int | None = None
     broken_rate: float | None = None
     limit_up_seal_amount_sum: float | None = None
     limit_down_seal_amount_sum: float | None = None

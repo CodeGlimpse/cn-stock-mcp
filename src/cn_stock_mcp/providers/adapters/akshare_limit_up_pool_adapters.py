@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from math import isfinite
 
 from cn_stock_mcp.app.models.limit_up_pool import (
     BrokenItem,
@@ -168,8 +169,13 @@ def build_limit_up_sentiment(
 ) -> LimitUpPoolSentiment:
     multi_limit_total = sum(1 for i in lu if i.consecutive_limit is not None and i.consecutive_limit >= 2)
     highest_consecutive_limit = max((i.consecutive_limit or 0 for i in lu), default=0) or None
-    previous_up_count = sum(1 for i in prev if i.change_pct is not None and i.change_pct > 0)
-    previous_up_ratio = (previous_up_count / len(prev)) if prev else None
+    previous_changes = [i.change_pct for i in prev if i.change_pct is not None and isfinite(i.change_pct)]
+    previous_up_count = sum(change > 0 for change in previous_changes)
+    observed_change_count = missing_change_count = None
+    if "previous" in observed_pools:
+        observed_change_count = len(previous_changes)
+        missing_change_count = len(prev) - observed_change_count
+    previous_up_ratio = (previous_up_count / len(prev)) if prev and missing_change_count == 0 else None
     broken_denominator = len(lu) + len(broken)
     broken_rate = None
     if {"limit_up", "broken"}.issubset(observed_pools) and broken_denominator > 0:
@@ -201,6 +207,8 @@ def build_limit_up_sentiment(
         highest_consecutive_limit=highest_consecutive_limit,
         previous_up_count=previous_up_count,
         previous_up_ratio=previous_up_ratio,
+        previous_observed_change_count=observed_change_count,
+        previous_missing_change_count=missing_change_count,
         broken_rate=broken_rate,
         limit_up_seal_amount_sum=sum(seal_amounts_up) if seal_amounts_up else None,
         limit_down_seal_amount_sum=sum(seal_amounts_down) if seal_amounts_down else None,
@@ -322,7 +330,15 @@ def build_limit_up_summary(lu, ld, strong, prev, sub, broken, sentiment: LimitUp
         parts.append(f"强势 {len(strong)} 只")
     if prev:
         still_up = sentiment.previous_up_count if sentiment is not None else len([i for i in prev if i.change_pct and i.change_pct > 0])
-        parts.append(f"昨涨停 {len(prev)} 只(续涨 {still_up})")
+        if sentiment is not None and sentiment.previous_missing_change_count:
+            observed = sentiment.previous_observed_change_count
+            if observed:
+                detail = f"已观测涨跌 {observed}/{len(prev)} 只，其中续涨 {still_up}，全池续涨比例未知"
+            else:
+                detail = "未观测到涨跌幅，续涨比例未知"
+            parts.append(f"昨涨停 {len(prev)} 只({detail})")
+        else:
+            parts.append(f"昨涨停 {len(prev)} 只(续涨 {still_up})")
     if sub:
         parts.append(f"次新 {len(sub)} 只")
     if broken:
