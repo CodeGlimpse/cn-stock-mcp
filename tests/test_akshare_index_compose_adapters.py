@@ -78,3 +78,35 @@ def test_index_compose_request_schema():
 
     with pytest.raises(ValueError):
         IndexComposeRequest(index_code="  ")
+
+
+@pytest.mark.parametrize(
+    "dates, expected",
+    [
+        pytest.param(["2025-12-31", "2025-12-31"], "2025-12-31", id="common-date"),
+        pytest.param(["2025-12-31", "2025-12-30"], None, id="mixed-date"),
+        pytest.param(["2025-12-30", "2025-12-31"], None, id="mixed-in-reverse"),
+        pytest.param(["2025-12-31", None], None, id="missing-date"),
+        pytest.param(["2025-12-31", "NaT"], None, id="coerced-unknown"),
+        pytest.param(["2025-02-30", "2025-02-30"], None, id="invalid-common-date"),
+        pytest.param(["NaT", "NaT"], None, id="all-dates-unknown"),
+        pytest.param(["2025-12-30"], "2025-12-30", id="single-returned-row"),
+    ],
+)
+def test_index_compose_as_of_date_requires_a_common_verified_sample_date(dates, expected):
+    items = [
+        IndexConstituentItem(symbol=f"fixture-{i}", name="Fixture", date=day, weight=weights)
+        for i, (day, weights) in enumerate(zip(dates, [80.0, 20.0]))
+    ]
+    summary = build_index_compose_summary("000300", items)
+    assert summary.as_of_date == expected
+    assert summary.total_weight == (100.0 if len(dates) == 2 else 80.0)
+    assert [item.date for item in items] == dates
+    text = build_index_compose_summary_text(summary)
+    if expected is not None:
+        assert f"，{expected}，" in text
+        assert "无法确认同一日期" not in text
+    else:
+        assert "返回样本日期不一致或缺失，无法确认同一日期" in text
+        assert "样本总权重100.00%" in text
+        assert "样本前10权重100.00%" in text

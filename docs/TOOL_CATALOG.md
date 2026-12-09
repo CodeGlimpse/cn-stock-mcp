@@ -1711,6 +1711,8 @@ Input schema：
 
 Get index constituents and weights for index benchmarking/enhanced strategy construction. CSI rows must identify the requested index. If the weight workbook is unavailable or has no matching members, the same CSI index may fall back to the constituents-only workbook without weights. `endpoint_evidence` reports which workbooks were used and which rows were discarded; it does not establish whole-index or historical completeness.
 
+`summary.as_of_date` 只在本次返回的所有成分行都有同一有效日期时给出。若日期不一致或无法核验，则为 `null`；这时权重只汇总返回样本，不能当作同日或全指数权重。
+
 Provider route: `akshare`; fallback: `none`
 
 最小示例：

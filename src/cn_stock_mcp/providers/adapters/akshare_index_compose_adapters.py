@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from math import isfinite
 import re
 
@@ -80,9 +81,22 @@ def adapt_index_compose_rows(rows: list[dict], include_weight: bool = True) -> l
     return items
 
 
+def _common_sample_date(items: list[IndexConstituentItem]) -> str | None:
+    dates = {item.date for item in items}
+    if len(dates) != 1:
+        return None
+    common = next(iter(dates))
+    if not common:
+        return None
+    try:
+        return common if date.fromisoformat(common).isoformat() == common else None
+    except ValueError:
+        return None
+
+
 def build_index_compose_summary(index_code: str, items: list[IndexConstituentItem]) -> IndexComposeSummary:
     index_name = items[0].index_name if items else None
-    as_of_date = items[0].date if items else None
+    as_of_date = _common_sample_date(items)
     weights = [it.weight for it in items if it.weight is not None]
 
     total_weight = sum(weights) if weights else None
@@ -109,13 +123,17 @@ def build_index_compose_summary_text(summary: IndexComposeSummary) -> str:
     parts = [f"{summary.index_code}"]
     if summary.index_name:
         parts.append(summary.index_name)
+    has_unknown_sample_date = summary.constituent_count > 0 and summary.as_of_date is None
     if summary.as_of_date:
         parts.append(summary.as_of_date)
+    elif has_unknown_sample_date:
+        parts.append("返回样本日期不一致或缺失，无法确认同一日期")
     parts.append(f"成分股{summary.constituent_count}只")
+    weight_scope = "样本" if has_unknown_sample_date else ""
     if summary.total_weight is not None:
-        parts.append(f"总权重{summary.total_weight:.2f}%")
+        parts.append(f"{weight_scope}总权重{summary.total_weight:.2f}%")
     if summary.top10_weight is not None:
-        parts.append(f"前10权重{summary.top10_weight:.2f}%")
+        parts.append(f"{weight_scope}前10权重{summary.top10_weight:.2f}%")
     if summary.max_weight is not None:
-        parts.append(f"最大权重{summary.max_weight:.2f}%")
+        parts.append(f"{weight_scope}最大权重{summary.max_weight:.2f}%")
     return "，".join(parts)
