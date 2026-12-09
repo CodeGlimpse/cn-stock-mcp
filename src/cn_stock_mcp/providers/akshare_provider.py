@@ -1212,7 +1212,15 @@ class AKShareProvider:
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare northbound history failed: {exc}", retryable=True) from exc
         rows = df.to_dict(orient="records")
-        records = [adapt_em_hist_row(row) for row in rows]
+        records = []
+        for row in rows:
+            # AKShare sorts unparseable dates after valid dates. A missing
+            # date cannot occupy a slot in the most recent dated history.
+            try:
+                datetime.fromisoformat(str(row.get("日期", "")))
+            except ValueError:
+                continue
+            records.append(adapt_em_hist_row(row))
         if limit:
             records = records[-limit:]
         return records

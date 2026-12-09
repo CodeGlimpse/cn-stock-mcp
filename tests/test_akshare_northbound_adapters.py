@@ -242,3 +242,51 @@ def test_northbound_totals_use_same_northbound_session_and_preserve_zero():
     text = build_northbound_summary_text(summary, [])
     assert "成交净买额0.00亿" in text
     assert "净流入" not in text and "净流出" not in text
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected_dates"),
+    [
+        (None, ["2025-12-30", "2025-12-31"]),
+        (1, ["2025-12-31"]),
+        (2, ["2025-12-30", "2025-12-31"]),
+    ],
+)
+def test_northbound_history_keeps_recent_dated_observations(limit, expected_dates):
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import pandas
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    rows = [
+        {"日期": date(2025, 12, 30), "当日成交净买额": None, "持股市值": 111},
+        {"日期": datetime(2025, 12, 31, 0, 0), "当日成交净买额": 0, "持股市值": 333},
+        {"日期": None, "持股市值": 900},
+        {"日期": pandas.NaT, "持股市值": 998},
+        {"日期": "2025-02-30", "持股市值": 999},
+    ]
+    fetch = MagicMock(return_value=SimpleNamespace(to_dict=lambda orient: rows))
+    provider = AKShareProvider.__new__(AKShareProvider)
+    provider._require_ak = lambda: SimpleNamespace(stock_hsgt_hist_em=fetch)
+    provider._call_ak_quietly = lambda endpoint, **kwargs: endpoint(**kwargs)
+
+    observed = provider.get_northbound_history(limit=limit)
+    assert [r.date for r in observed] == expected_dates
+    assert observed[-1].net_buy_amount == 0
+    assert observed[-1].hold_market_cap == 333
+    if len(observed) == 2:
+        assert observed[0].net_buy_amount is None
+    fetch.assert_called_once_with(symbol="北向资金")
+
+
+def test_northbound_history_all_unverifiable_has_no_dated_observations():
+    from types import SimpleNamespace
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    rows = [{"日期": None, "持股市值": 999}, {"日期": "NaT", "当日成交净买额": 0}]
+    provider = AKShareProvider.__new__(AKShareProvider)
+    provider._require_ak = lambda: SimpleNamespace(stock_hsgt_hist_em=lambda **kwargs: None)
+    provider._call_ak_quietly = lambda endpoint, **kwargs: SimpleNamespace(to_dict=lambda orient: rows)
+    assert provider.get_northbound_history(limit=1) == []

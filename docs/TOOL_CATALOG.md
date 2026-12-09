@@ -3263,6 +3263,8 @@ Get northbound capital data: daily flow summary and historical trend.
 
 Provider route: `akshare`; fallback: `none`
 
+`history_n` 仅计入日期可核验的历史记录；历史摘要不会使用日期缺失或无效的记录。
+
 最小示例：
 
 ```json
