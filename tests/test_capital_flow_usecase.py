@@ -131,3 +131,42 @@ def test_capital_flow_direction_uses_latest_observed_signed_amount(monkeypatch, 
     assert text in result["summary"]
     assert "9.00亿" not in result["summary"]
     assert "nan" not in result["summary"] and "inf" not in result["summary"]
+
+
+@pytest.mark.parametrize("flow_type", ["concept", "industry"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_sector_summary_does_not_infer_money_units_for_rank_fallback(monkeypatch, flow_type, fallback):
+    from cn_stock_mcp.app.models.capital_flow import SectorFundFlowItem
+
+    net_amount = 235_000_000.0 if fallback else 2.35
+    endpoint = "stock_fund_flow_sector_rank_em" if fallback else (
+        f"stock_fund_flow_{flow_type}_ths"
+    )
+    provider = MagicMock()
+    provider.name = "akshare"
+    provider.last_capital_flow_meta = {
+        "endpoint_used": endpoint,
+        "used_fallback_endpoint": fallback,
+    }
+    provider.get_sector_capital_flow.return_value = [
+        SectorFundFlowItem(sector_name="流入样本", net_amount=net_amount),
+        SectorFundFlowItem(sector_name="零值样本", net_amount=0),
+        SectorFundFlowItem(sector_name="流出样本", net_amount=-net_amount),
+    ]
+    monkeypatch.setattr(CapitalFlowUseCase, "_shared_cache", None)
+    tool = CapitalFlowUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: provider)
+    data = tool.execute(CapitalFlowRequest(flow_type=flow_type))
+    summary = data["summary"]
+    assert data["meta"]["endpoint_used"] == endpoint
+    assert data["meta"]["used_fallback_endpoint"] is fallback
+    assert [item.net_amount for item in data["items"]] == [net_amount, 0, -net_amount]
+    assert "主力净流入前三: 流入样本" in summary and "主力净流出前三: 流出样本" in summary
+    assert "零值样本" not in summary
+    if fallback:
+        assert data["meta"]["sector_net_amount_unit"] == "unverified"
+        assert "金额单位未核实" in summary
+        assert "235000000" not in summary and "亿" not in summary
+    else:
+        assert "sector_net_amount_unit" not in data["meta"]
+        assert "流入样本(2.4亿)" in summary and "流出样本(-2.4亿)" in summary

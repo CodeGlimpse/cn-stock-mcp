@@ -94,19 +94,30 @@ class CapitalFlowUseCase:
             items_sorted = items_sorted[:top_n]
         return items_sorted
 
-    def _build_sector_summary(self, items: list[SectorFundFlowItem]) -> str:
+    def _build_sector_summary(
+        self, items: list[SectorFundFlowItem], *, amount_unit_verified: bool = True,
+    ) -> str:
         if not items:
             return "无板块资金流向数据"
         inflow_sectors = [it for it in items if it.net_amount is not None and it.net_amount > 0]
         outflow_sectors = [it for it in items if it.net_amount is not None and it.net_amount < 0]
+
+        def display(item: SectorFundFlowItem) -> str:
+            if amount_unit_verified:
+                return f"{item.sector_name}({item.net_amount:.1f}亿)"
+            return item.sector_name
+
         parts = []
         if inflow_sectors:
-            top3 = ", ".join(f"{s.sector_name}({s.net_amount:.1f}亿)" for s in inflow_sectors[:3])
+            top3 = ", ".join(display(item) for item in inflow_sectors[:3])
             parts.append(f"主力净流入前三: {top3}")
         if outflow_sectors:
-            bot3 = ", ".join(f"{s.sector_name}({s.net_amount:.1f}亿)" for s in outflow_sectors[-3:])
+            bot3 = ", ".join(display(item) for item in outflow_sectors[-3:])
             parts.append(f"主力净流出前三: {bot3}")
-        return "; ".join(parts) if parts else "板块资金流向数据暂无显著方向"
+        summary = "; ".join(parts) if parts else "板块资金流向数据暂无显著方向"
+        if not amount_unit_verified:
+            summary += "；备用数据源金额单位未核实，摘要不显示金额"
+        return summary
 
     def _build_flow_summary_text(
         self,
@@ -115,6 +126,8 @@ class CapitalFlowUseCase:
         records: list[CapitalFlowRecord] | None,
         summary: MarketFundFlowSummary | None,
         sector_items: list[SectorFundFlowItem] | None,
+        *,
+        sector_amount_unit_verified: bool = True,
     ) -> str:
         def amount_text(value: float | None) -> str:
             amount = observed_flow_amount(value)
@@ -145,7 +158,7 @@ class CapitalFlowUseCase:
         if flow_type in ("industry", "concept"):
             if not sector_items:
                 return f"{'行业' if flow_type == 'industry' else '概念'}板块资金流向数据暂无"
-            return self._build_sector_summary(sector_items)
+            return self._build_sector_summary(sector_items, amount_unit_verified=sector_amount_unit_verified)
 
         if flow_type == "individual":
             if not records:
@@ -215,7 +228,14 @@ class CapitalFlowUseCase:
                     return self._with_cache_meta(cache_entry["payload"], age_seconds, stale=True)
             raise
 
-        summary_text = self._build_flow_summary_text(flow_type, symbol, records, summary, sector_items)
+        provider_meta = getattr(provider, "last_capital_flow_meta", {})
+        if not isinstance(provider_meta, dict):
+            provider_meta = {}
+        sector_rank_fallback = flow_type in ("industry", "concept") and provider_meta.get("used_fallback_endpoint") is True
+        summary_text = self._build_flow_summary_text(
+            flow_type, symbol, records, summary, sector_items,
+            sector_amount_unit_verified=not sector_rank_fallback,
+        )
 
         result: dict = {
             "flow_type": flow_type,
@@ -241,9 +261,6 @@ class CapitalFlowUseCase:
         if start_date or end_date:
             result["date_range"] = {"start_date": start_date, "end_date": end_date}
 
-        provider_meta = getattr(provider, "last_capital_flow_meta", {})
-        if not isinstance(provider_meta, dict):
-            provider_meta = {}
         result["meta"] = {
             "provider_used": getattr(provider, "name", None) or "akshare",
             "fallback_chain": [getattr(provider, "name", None) or "akshare"],
@@ -252,6 +269,10 @@ class CapitalFlowUseCase:
             "stale": False,
             **provider_meta,
         }
+        if sector_rank_fallback:
+            # Keep raw structured values; the EastMoney rank contract does
+            # not establish the unit used by the primary THS summary.
+            result["meta"]["sector_net_amount_unit"] = "unverified"
         self.cache.set(
             cache_key,
             {

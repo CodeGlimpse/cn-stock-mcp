@@ -87,3 +87,64 @@ def test_fund_flow_workflows_use_the_available_akshare_api(monkeypatch, market_a
     assert provider.last_capital_flow_meta["endpoint_used"] == stock_api
     assert provider.get_sector_capital_flow("industry")
     assert provider.last_capital_flow_meta["endpoint_used"] == industry_api
+
+
+@pytest.mark.parametrize(("primary", "fallback"), [
+    ("stock_fund_flow_concept_ths", "stock_fund_flow_sector_rank_em"),
+    ("stock_fund_flow_concept", "stock_sector_fund_flow_rank"),
+])
+@pytest.mark.parametrize("primary_ok", [True, False])
+def test_concept_capital_flow_uses_installed_endpoint_and_preserves_provenance(
+    monkeypatch, primary, fallback, primary_ok,
+):
+    from pandas import DataFrame
+
+    calls = []
+
+    def concept(*, symbol="即时"):
+        calls.append((primary, symbol))
+        rows = [{"行业": "同花顺样本", "净额": 0.0}] if primary_ok else []
+        return DataFrame(rows)
+
+    def sector_rank(*, indicator, sector_type):
+        calls.append((fallback, indicator, sector_type))
+        return DataFrame([{"名称": "东财样本", "今日主力净流入-净额": 235_000_000.0}])
+
+    provider = AKShareProvider()
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace(**{
+        primary: concept, fallback: sector_rank,
+    }))
+    items = provider.get_sector_capital_flow("concept")
+
+    assert calls == [(primary, "即时")] + ([] if primary_ok else [(fallback, "今日", "概念资金流")])
+    assert [(item.sector_name, item.net_amount) for item in items] == (
+        [("同花顺样本", 0.0)] if primary_ok else [("东财样本", 235_000_000.0)]
+    )
+    assert provider.last_capital_flow_meta == {
+        "endpoint_used": primary if primary_ok else fallback,
+        "used_fallback_endpoint": not primary_ok,
+        "primary_endpoint": primary,
+        "fallback_endpoint": fallback,
+    }
+
+
+def test_industry_capital_flow_keeps_industry_type_for_installed_rank_fallback(monkeypatch):
+    from pandas import DataFrame
+
+    calls = []
+
+    def industry():
+        calls.append("industry")
+        return DataFrame([])
+
+    def ranking(*, indicator, sector_type):
+        calls.append((indicator, sector_type))
+        return DataFrame([{"名称": "东财行业样本", "今日主力净流入-净额": 0.0}])
+
+    provider = AKShareProvider()
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace(
+        stock_fund_flow_industry_ths=industry, stock_fund_flow_sector_rank_em=ranking,
+    ))
+    assert provider.get_sector_capital_flow("industry")[0].net_amount == 0
+    assert calls == ["industry", ("今日", "行业资金流")]
+    assert provider.last_capital_flow_meta["endpoint_used"] == "stock_fund_flow_sector_rank_em"

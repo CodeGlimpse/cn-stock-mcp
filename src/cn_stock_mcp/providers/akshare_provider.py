@@ -1021,13 +1021,16 @@ class AKShareProvider:
     def get_sector_capital_flow(self, flow_type: str = "industry") -> list[SectorFundFlowItem]:
         lib = self._require_ak()
         if flow_type == "concept":
-            primary_endpoint = "stock_fund_flow_concept"
-            primary_fn = getattr(lib, primary_endpoint, None)
+            primary_endpoint, primary_fn = self._fund_flow_api(
+                lib, "stock_fund_flow_concept_ths", "stock_fund_flow_concept"
+            )
         else:
             primary_endpoint, primary_fn = self._fund_flow_api(
                 lib, "stock_fund_flow_industry_ths", "stock_fund_flow_industry"
             )
-        fallback_endpoint = "stock_sector_fund_flow_rank"
+        fallback_endpoint, fallback_fn = self._fund_flow_api(
+            lib, "stock_fund_flow_sector_rank_em", "stock_sector_fund_flow_rank"
+        )
         self.last_capital_flow_meta = {
             "endpoint_used": primary_endpoint,
             "used_fallback_endpoint": False,
@@ -1036,7 +1039,7 @@ class AKShareProvider:
             (primary_endpoint, primary_fn, {}, False),
             (
                 fallback_endpoint,
-                getattr(lib, fallback_endpoint, None),
+                fallback_fn,
                 {
                     "indicator": "今日",
                     "sector_type": "概念资金流" if flow_type == "concept" else "行业资金流",
