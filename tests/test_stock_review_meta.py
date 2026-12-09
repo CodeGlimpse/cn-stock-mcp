@@ -581,3 +581,25 @@ def test_review_does_not_use_impossible_prices_as_risk_signals():
         rows[-1].close = invalid
         assert tool._max_drawdown(rows) is None
         assert tool._volatility(rows) is None
+
+
+def test_range_review_distinguishes_calendar_bounds_from_return_sample(monkeypatch):
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    use_case = StockReviewUseCase()
+    use_case.resolver = _Resolver()
+    monkeypatch.setattr(use_case, "_get_trading_calendar", lambda **kwargs: {"is_trading_day": True})
+    bars = [_Bar("2026-04-28", 10, 10, 10, 10, 10), _Bar("2026-04-29", 10, 10, 10, 10, 10)]
+    monkeypatch.setattr(use_case, "_fetch_history", lambda *a, **kw: (bars, {"final_provider": "zhitu"}))
+    monkeypatch.setattr(use_case, "_compare_benchmark", lambda *a, **kw: {"comparison": {"stock_close_return_pct": None}})
+    result = use_case.execute(StockReviewRequest(
+        symbol="600519.SH", start_date="2026-04-27", end_date="2026-04-30",
+    ))
+    assert result["start_date"] == "2026-04-27" and result["end_date"] == "2026-04-30"
+    assert result["stats"]["return_pct"] == 0
+    assert result["meta"]["source_date"] == "2026-04-29"
+    assert result["meta"]["daily_session_evidence"] == {
+        "observed_start_date": "2026-04-28", "observed_end_date": "2026-04-29",
+        "start_observed": False, "end_observed": False,
+    }
+    assert "实际样本 2026-04-28~2026-04-29" in result["summary"]

@@ -5309,6 +5309,8 @@ Input schema：
 
 ### `stock_review`
 
+区间复盘的 `start_date` / `end_date` 是交易日历调整后的查询边界；`meta.daily_session_evidence` 分别报告实际返回的首末日线日期及是否观测到两端，`meta.source_date` 为末条日线日期。缺少边界时，摘要会注明实际样本，区间指标仍仅根据返回样本计算；观测到两端也不保证中间交易日完整。
+
 Relative strength compares first-to-last observed closing prices for the stock and benchmark over the same observed endpoints, not the stock’s standalone window return basis. `benchmark.comparison` identifies that scope; missing or unusable endpoints leave relative strength unknown. Matching endpoints does not prove a complete trading-session series.
 
 Generate a review summary for a stock on a trade date or over a date range.

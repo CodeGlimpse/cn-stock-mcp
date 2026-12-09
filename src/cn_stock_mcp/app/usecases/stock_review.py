@@ -189,6 +189,10 @@ class StockReviewUseCase:
         monthly_meta = self._derived_history_meta(daily_meta, "1M", "natural_month")
 
         latest = daily[-1]
+        observed_start = self._session_date(daily[0])
+        observed_end = self._session_date(latest)
+        start_observed = observed_start == effective_start
+        end_observed = observed_end == effective_end
         total_return = self._window_return(daily, None)
 
         streaks = self._streaks(daily)
@@ -220,6 +224,8 @@ class StockReviewUseCase:
             requested_end=request.end_date,
             effective_start=effective_start,
             effective_end=effective_end,
+            observed_start=observed_start,
+            observed_end=observed_end,
             stats=stats,
             benchmark=benchmark,
             adjusted=(effective_start != request.start_date or effective_end != request.end_date),
@@ -245,6 +251,13 @@ class StockReviewUseCase:
             "meta": {
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "metric_windows": REVIEW_WINDOWS.get("range_review", {}),
+                "source_date": observed_end,
+                "daily_session_evidence": {
+                    "observed_start_date": observed_start,
+                    "observed_end_date": observed_end,
+                    "start_observed": start_observed,
+                    "end_observed": end_observed,
+                },
                 "calendar": {
                     "requested_start_date": request.start_date,
                     "requested_end_date": request.end_date,
@@ -701,11 +714,14 @@ class StockReviewUseCase:
             f"量比(5日) {self._fmt_ratio(stats.get('volume_ratio'))}{benchmark_part}。"
         )
 
-    def _build_range_summary(self, symbol: str, requested_start: str, requested_end: str, effective_start: str, effective_end: str, stats: dict, benchmark: dict, adjusted: bool):
+    def _build_range_summary(self, symbol: str, requested_start: str, requested_end: str, effective_start: str, effective_end: str,
+                             observed_start: str, observed_end: str, stats: dict, benchmark: dict, adjusted: bool):
         if adjusted:
             prefix = f"{requested_start}~{requested_end}（按 {effective_start}~{effective_end} 复盘）"
         else:
             prefix = f"{effective_start}~{effective_end} 区间复盘"
+        if observed_start != effective_start or observed_end != effective_end:
+            prefix += f"（实际样本 {observed_start}~{observed_end}，指标仅基于返回的日线样本）"
         benchmark_part = ""
         if benchmark.get("return_pct") is not None:
             benchmark_part = f"；相对{benchmark.get('name')} 强弱 {self._fmt_pct(stats.get('relative_strength_pct'))}"
