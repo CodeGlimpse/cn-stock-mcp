@@ -220,9 +220,13 @@ class Settings(BaseSettings):
         data, status, _message = self._read_zhitu_token_config()
         if status not in {"ok", "missing"}:
             return SAFE_FALLBACK_PROFILE
-        configured = data.get("tool_profile") if isinstance(data, dict) else None
         profile = str(self.tool_profile or "full").strip()
-        if profile == "full" and isinstance(configured, str) and configured.strip():
+        if profile == "full" and "tool_profile" in data:
+            configured = data["tool_profile"]
+            # A missing key preserves the legacy default. An explicit but
+            # malformed selection is not consent to expose the full registry.
+            if not isinstance(configured, str) or not configured.strip():
+                return SAFE_FALLBACK_PROFILE
             profile = configured.strip()
         profile = profile or "full"
         if profile not in TOOL_PROFILES:

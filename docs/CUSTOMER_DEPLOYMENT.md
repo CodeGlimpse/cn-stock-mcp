@@ -146,7 +146,7 @@ notepad $configPath
 
 本轮只进行官方资料和离线核对，没有实际连接 Host 或调用行情。客户需要进一步验证时，按 [RETAIL_ACCEPTANCE.md](RETAIL_ACCEPTANCE.md) 先查看计划再决定执行，并如实保留未执行或部分失败状态。
 
-默认使用 `retail_v1_preview`。它包含 10 个高层工具；只有在用户明确需要时才切换 `full` 工具档。
+默认使用 `retail_v1_preview`。它包含 10 个高层工具；只有在用户明确需要时才切换 `full` 工具档。 配置文件显式填写 `tool_profile` 时使用这两个字符串之一；空值（包括 `null`）或其他无效值不会打开全量工具。未写该字段时，保留此前的工具档选择规则。
 
 ## 6. 常见问题排查
 
