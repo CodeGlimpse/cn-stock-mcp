@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime
 from math import isfinite
 
 from cn_stock_mcp.app.models.financial import (
@@ -51,11 +52,24 @@ def _to_float(value) -> float | None:
     return number if isfinite(number) else None
 
 
+_REPORT_DAY = re.compile(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})")
+_REPORT_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:[.,][0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?"
+)
+
+
 def normalize_report_date(value) -> str | None:
+    text = str(value).strip()
     try:
-        return date.fromisoformat(str(value).strip()[:10]).isoformat()
+        if _REPORT_DAY.fullmatch(text):
+            return date.fromisoformat(text).isoformat()
+        if _REPORT_TIMESTAMP.fullmatch(text):
+            # Validate the whole timestamp, then retain the provider's calendar day.
+            return datetime.fromisoformat(text).date().isoformat()
     except ValueError:
-        return None
+        pass
+    return None
 
 
 def _abstract_field_evidence(rows: list[dict], metric_map: dict[str, str]) -> tuple[dict[str, float], list[str]]:

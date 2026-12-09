@@ -4,6 +4,7 @@ from cn_stock_mcp.providers.adapters.akshare_financial_adapters import (
     build_financial_history_from_abstract,
     adapt_akshare_financial_detail_row,
     build_financial_summary_text,
+    normalize_report_date,
 )
 from cn_stock_mcp.app.models.financial import (
     FinancialSnapshot,
@@ -87,6 +88,37 @@ def _make_multi_period_rows() -> list[dict]:
         elif row["metric_name"] == "index_weighted_avg_roe":
             row["value"] = 0.0938
     return rows + rows2
+
+
+@pytest.mark.parametrize("reported,expected", [
+    ("2026-03-31", "2026-03-31"),
+    (20260331, "2026-03-31"),
+    (" 20260331 ", "2026-03-31"),
+    ("2026-06-30 00:00:00", "2026-06-30"),
+    ("2026-06-30T00:00:00.123456789+08:00", "2026-06-30"),
+    ("2026-03-31 23:59:59-0530", "2026-03-31"),
+    ("2026-03-31T00:00:00Z", "2026-03-31"),
+    ("2026-06-31 00:00:00", None),
+    ("2026-06-30 24:00:00", None),
+    ("2026-06-30 13:60:00", None),
+    ("2026-06-30T00:00:00+00:60", None),
+    ("2026-06-30T00:00:00-24:00", None),
+    ("2026-06-30T00:00:00Zjunk", None),
+    ("2026-06-30?", None),
+    ("2026-06-30X00:00:00", None),
+    ("2026-W27-2", None),
+])
+def test_normalize_report_date_requires_valid_full_provider_value(reported, expected):
+    assert normalize_report_date(reported) == expected
+
+
+def test_financial_detail_never_assigns_malformed_timestamp_to_a_report_day():
+    detail = adapt_akshare_financial_detail_row({
+        "report_date": "2026-06-30T24:00:00", "metric_name": "total_current_assets", "value": 0,
+    })
+    # The existing string field still represents an unknown report date as blank.
+    assert detail.report_date == ""
+    assert detail.value == 0
 
 
 # ---- build_financial_snapshot_from_abstract ----
