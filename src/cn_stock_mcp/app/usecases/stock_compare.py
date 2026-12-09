@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from cn_stock_mcp.app.models.financial import FinancialSnapshot
 from cn_stock_mcp.app.models.stock_compare import StockCompareItem, StockCompareResult
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
@@ -9,6 +10,7 @@ from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 from cn_stock_mcp.providers.adapters.akshare_dividend_rank_adapters import historical_average_dividend_yield
+from cn_stock_mcp.providers.adapters.akshare_financial_adapters import normalize_report_date
 from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_stock_compare_adapters import (
     build_compare_summary,
@@ -41,6 +43,7 @@ class StockCompareUseCase:
 
         items = [StockCompareItem(symbol=sym, name="") for sym in resolved_map]
         layer_meta: dict = {}
+        summary_suffix = ""
 
         if "quote" in include:
             items, layer_errors, layer_info = self._merge_quote_layer(
@@ -60,9 +63,13 @@ class StockCompareUseCase:
             layer_meta["valuation"] = layer_info
 
         if "financial" in include:
-            items, layer_errors = self._merge_financial_layer(items)
+            items, layer_errors, report_periods = self._merge_financial_layer(items)
             errors.extend(layer_errors)
-            layer_meta["financial"] = {"provider": "akshare"}
+            layer_meta["financial"] = {"provider": "akshare", "report_periods_by_symbol": report_periods}
+            dates = {period["financial_report_date"] for period in report_periods.values()
+                     if period["financial_report_date"] is not None}
+            if len(dates) > 1:
+                summary_suffix = "；财务指标来自不同报告期结束日"
 
         if "dividend" in include:
             items, layer_errors, layer_info = self._merge_dividend_layer(items)
@@ -73,7 +80,7 @@ class StockCompareUseCase:
             items=items,
             total_count=len(items),
             symbols_compared=list(resolved_map.keys()),
-            summary=build_compare_summary(items, include),
+            summary=build_compare_summary(items, include) + summary_suffix,
             partial_failure=bool(errors),
             errors=errors,
             meta={"layers": layer_meta},
@@ -233,14 +240,21 @@ class StockCompareUseCase:
             errors.append({"layer": "valuation", **serialize_exception(exc)})
             return items, errors, {}
 
-    def _merge_financial_layer(self, items: list[StockCompareItem]) -> tuple[list[StockCompareItem], list[dict]]:
-        """Fetch the current tuple-based AKShare financial contract."""
+    def _merge_financial_layer(
+        self, items: list[StockCompareItem],
+    ) -> tuple[list[StockCompareItem], list[dict], dict[str, dict[str, str | None]]]:
+        """Keep the period evidence of the exact snapshot used for each comparison row."""
 
         errors: list[dict] = []
+        # A financial period end is not a quote date or a disclosure timestamp.
+        periods: dict[str, dict[str, str | None]] = {
+            item.symbol: {"financial_report_date": None, "financial_quarter_name": None}
+            for item in items
+        }
         try:
             provider = self.router.get_provider("akshare")
         except Exception as exc:
-            return items, [{"layer": "financial", **serialize_exception(exc)}]
+            return items, [{"layer": "financial", **serialize_exception(exc)}], periods
 
         result: list[StockCompareItem] = []
         for item in items:
@@ -248,8 +262,20 @@ class StockCompareUseCase:
             try:
                 raw_result = provider.get_financial_abstract(symbol=code)
                 merged = merge_financial(item, raw_result)
-                result.append(merged)
-                if not merged.source_financial:
+                if merged.source_financial:
+                    if isinstance(raw_result, tuple):
+                        snapshot = raw_result[1] if len(raw_result) > 1 else None
+                    elif isinstance(raw_result, Mapping):
+                        snapshot = raw_result.get("snapshot")
+                    else:
+                        snapshot = raw_result
+                    if isinstance(snapshot, FinancialSnapshot):
+                        label = snapshot.quarter_name
+                        periods[item.symbol] = {
+                            "financial_report_date": normalize_report_date(snapshot.report_date),
+                            "financial_quarter_name": label if isinstance(label, str) and label.strip() else None,
+                        }
+                else:
                     errors.append(
                         {
                             "layer": "financial",
@@ -259,10 +285,11 @@ class StockCompareUseCase:
                             "retryable": True,
                         }
                     )
+                result.append(merged)
             except Exception as exc:
                 result.append(item)
                 errors.append({"layer": "financial", "symbol": item.symbol, **serialize_exception(exc)})
-        return result, errors
+        return result, errors, periods
 
     @staticmethod
     def _quote_sequence(value) -> list:
