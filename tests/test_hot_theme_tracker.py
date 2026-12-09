@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.hot_theme_tracker import HotThemeTrackerUseCase
 from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.server.schemas import HotThemeTrackerRequest
@@ -356,3 +358,58 @@ def test_hot_theme_tracker_preserves_sector_member_failure_scope(monkeypatch):
         "retryable": True,
         "provider": None,
     }]
+
+
+@pytest.mark.parametrize(("short_sample", "undated", "status", "warning"), [
+    (True, False, "mixed", "实际日线样本区间不一致"),
+    (False, True, "partial", "不能确认统计和排行按同一区间比较"),
+    (True, True, "unavailable", "不能确认统计和排行按同一区间比较"),
+    (False, False, "agreed", None),
+])
+def test_hot_theme_range_keeps_actual_member_bounds_beyond_display(short_sample, undated, status, warning):
+    from cn_stock_mcp.app.services.review_sessions import summarize_range_samples
+
+    start, end = "2026-05-06", "2026-05-13"
+    full = {"daily_session_evidence": {"observed_start_date": start, "observed_end_date": end,
+                                      "start_observed": True, "end_observed": True}}
+    short = {"daily_session_evidence": {"observed_start_date": "2026-05-07", "observed_end_date": end,
+                                       "start_observed": False, "end_observed": True}}
+    first = {} if undated and short_sample else summarize_range_samples([full])
+    second_samples = [{}, {}] if undated else [full, short if short_sample else full]
+    second = summarize_range_samples(second_samples)
+    if not first:
+        first = summarize_range_samples([{}])
+
+    class SectorReview:
+        def execute(self, request):
+            left = request.sector_name == "1000信息"
+            return {
+                "mode": "range_review", "start_date": start, "end_date": end,
+                "sector_name": request.sector_name, "reviewed_count": 1 if left else 2,
+                "stats": {"avg_return": 1 if left else 0, "avg_relative_strength": 0},
+                "breadth": {"positive_count": 1 if left else 0},
+                "structure": {"stronger_ratio": 0},
+                "rotation": {"score": 0}, "sentiment": {"normalized_score": 50},
+                "leaders": [{"symbol": "600001.SH" if left else "600002.SH"}],
+                "meta": {"range_sample_evidence": first if left else second},
+            }
+
+    uc = HotThemeTrackerUseCase()
+    uc.sector_rotation.sector_review = SectorReview()
+    response = uc.execute(HotThemeTrackerRequest(sector_names=["1000信息", "1000工业"],
+        start_date=start, end_date=end, include_pool_snapshot=False, top_n=1, member_top_n=1))
+    assert response["meta"]["range_sample_evidence"] == {
+        "basis": "returned_theme_members_observed_daily_bar_date_bounds", "status": status,
+        "sample_card_count": 3, "dated_card_count": (0 if short_sample else 1) if undated else 3,
+        "missing_effective_boundary_count": int(short_sample and not undated),
+        "observed_ranges": second["observed_ranges"] if not undated else first["observed_ranges"],
+    }
+    assert [item["range_sample_evidence"] for item in response["themes"]] == [first, second]
+    assert len(response["leaders"]) == 1
+    assert [item["theme_score"] for item in response["themes"]] == [63.0, 40.0]
+    headline = "热点跟踪；主线偏向 1000信息(warm, 63.0)；相对偏弱 1000工业(cool, 40.0)"
+    assert response["summary"].startswith(headline)
+    if warning:
+        assert warning in response["summary"]
+    else:
+        assert response["summary"] == headline

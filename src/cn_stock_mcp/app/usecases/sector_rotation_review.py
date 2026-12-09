@@ -344,6 +344,8 @@ class SectorRotationReviewUseCase:
             "requested_trade_date": result.get("requested_trade_date"),
             "start_date": result.get("start_date"),
             "end_date": result.get("end_date"),
+            **({"range_sample_evidence": result.get("meta", {}).get("range_sample_evidence")}
+               if result.get("mode") == "range_review" else {}),
             "member_count": member_count,
             "reviewed_count": reviewed_count,
             "avg_return": stats.get("avg_return"),

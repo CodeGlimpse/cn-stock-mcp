@@ -8,6 +8,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     REVIEW_ENVELOPE_SCHEMA,
     SENTIMENT_SCORE_SCHEMA,
 )
+from cn_stock_mcp.app.services.review_sessions import range_sample_warning
 from cn_stock_mcp.app.usecases.market_pool import MarketPoolUseCase
 from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
 from cn_stock_mcp.app.usecases.sector_rotation_review import SectorRotationReviewUseCase
@@ -73,6 +74,13 @@ class HotThemeTrackerUseCase:
         errors = [*rotation.get("errors", []), *self._sector_member_errors(items), *pool_errors]
         leaders = ranked[: request.top_n]
         laggards = list(reversed(ranked[-request.top_n:])) if len(ranked) > 1 else []
+        summary = self._build_summary(ranked, len(unscored), rotation.get("trade_date"), pools)
+        range_evidence = None
+        if rotation.get("mode") == "range_review":
+            range_evidence = self._range_sample_evidence(items)
+            warning = range_sample_warning(range_evidence)
+            if warning:
+                summary += f"；{warning}"
 
         return {
             "subject_type": "hot_theme_tracker",
@@ -96,10 +104,11 @@ class HotThemeTrackerUseCase:
             "rotation": rotation.get("rotation"),
             "sentiment": rotation.get("sentiment"),
             "pool_snapshot": pools,
-            "summary": self._build_summary(ranked, len(unscored), rotation.get("trade_date"), pools),
+            "summary": summary,
             "partial_failure": bool(rotation.get("partial_failure", False)) or bool(errors),
             "errors": errors,
             "meta": {
+                **({"range_sample_evidence": range_evidence} if range_evidence is not None else {}),
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "theme_score_schema": {
@@ -129,6 +138,37 @@ class HotThemeTrackerUseCase:
                 "effective_member_limit": effective_member_limit,
                 "total_member_budget": total_member_budget,
             },
+        }
+
+    @staticmethod
+    def _range_sample_evidence(items: list[dict]) -> dict:
+        # Aggregate the verified bounds for all reviewed theme members, not
+        # just the displayed leaders and laggards. Shared members count once
+        # for each theme that used their sample.
+        observed = set()
+        dated_count = missing_boundary_count = 0
+        for item in items:
+            evidence = item.get("range_sample_evidence")
+            if evidence is not None:
+                observed.update((row["start_date"], row["end_date"]) for row in evidence["observed_ranges"])
+                dated_count += evidence["dated_card_count"]
+                missing_boundary_count += evidence["missing_effective_boundary_count"]
+        total_count = sum(item.get("reviewed_count", 0) for item in items)
+        if not observed:
+            status = "unavailable"
+        elif len(observed) > 1:
+            status = "mixed"
+        elif dated_count != total_count:
+            status = "partial"
+        else:
+            status = "agreed"
+        return {
+            "basis": "returned_theme_members_observed_daily_bar_date_bounds",
+            "status": status,
+            "sample_card_count": total_count,
+            "dated_card_count": dated_count,
+            "missing_effective_boundary_count": missing_boundary_count,
+            "observed_ranges": [{"start_date": start, "end_date": end} for start, end in sorted(observed)],
         }
 
     @staticmethod
@@ -204,6 +244,8 @@ class HotThemeTrackerUseCase:
 
         return {
             "sector_name": item.get("sector_name"),
+            **({"range_sample_evidence": item.get("range_sample_evidence")}
+               if item.get("mode") == "range_review" else {}),
             "theme_score": score,
             "theme_label": label,
             "missing_score_components": missing,
