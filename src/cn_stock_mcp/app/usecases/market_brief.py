@@ -322,6 +322,20 @@ class MarketBriefUseCase:
             return next((bar for bar in reversed(bars)
                          if str(bar.time)[:10] == session and usable_close(bar.close)), None)
 
+        def load_index_bars(provider, symbol: str):
+            # Use only a reported previous close or a separately observed
+            # bar from the exact preceding trading session for day change.
+            fetch = getattr(provider, "get_index_history_for_day_change", provider.get_history)
+            return fetch(
+                symbol=symbol,
+                sec_type="index",
+                interval="1d",
+                start=previous_trade_date or trade_date,
+                end=trade_date,
+                limit=2,
+                adjust="none",
+            )
+
         for symbol, name in self.REVIEW_INDICES:
             selection = self.router.choose_provider(
                 tool_name="stock_history",
@@ -333,15 +347,7 @@ class MarketBriefUseCase:
                 bars, fallback_meta = run_with_fallback_meta(
                     self.router,
                     selection,
-                    lambda p, _symbol=symbol: p.get_history(
-                        symbol=_symbol,
-                        sec_type="index",
-                        interval="1d",
-                        start=previous_trade_date or trade_date,
-                        end=trade_date,
-                        limit=2,
-                        adjust="none",
-                    ),
+                    lambda p, _symbol=symbol: load_index_bars(p, _symbol),
                     should_fallback_result=lambda value: bar_for_session(value, trade_date) is None,
                 )
                 target_bar = bar_for_session(bars, trade_date)

@@ -522,8 +522,12 @@ class AKShareProvider:
         # This does not change the upstream limit or any other consumer.
         return self.get_history(**kwargs, apply_local_limit=False)
 
+    def get_index_history_for_day_change(self, **kwargs):
+        # The preceding returned row need not be the previous trading day.
+        return self.get_history(**kwargs, infer_index_prev_close=False)
+
     def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None,
-                    *, apply_local_limit: bool = True):
+                    *, apply_local_limit: bool = True, infer_index_prev_close: bool = True):
         lib = self._require_ak()
 
         original_start = start
@@ -550,7 +554,8 @@ class AKShareProvider:
                 raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare index history failed: {exc}", retryable=True) from exc
             rows = df.to_dict(orient="records")
             bars = [adapt_akshare_bar_row(row) for row in rows]
-            bars = fill_prev_close(bars)
+            if infer_index_prev_close:
+                bars = fill_prev_close(bars)
             bars = self._trim_before(bars, original_start)
             if limit and (apply_local_limit or interval != "1d"):
                 bars = bars[-limit:]

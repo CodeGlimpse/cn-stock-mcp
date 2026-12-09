@@ -560,3 +560,48 @@ def test_market_brief_benchmark_coverage_does_not_count_duplicate_symbols(monkey
     assert result["structure"]["coverage_ratio"] == 0.25
     assert result["structure"]["covered_index_count"] == 1
     assert result["partial_failure"]
+
+
+def test_historical_brief_uses_reported_or_calendar_aligned_previous_close(monkeypatch):
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from cn_stock_mcp.providers import akshare_provider
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    d2, d1, target = "2026-05-11", "2026-05-12", "2026-05-13"
+    snapshots = {
+        "000001": [{"日期": d2, "收盘": 100}, {"日期": target, "收盘": 110}],
+        "399001": [{"日期": d1, "收盘": 50}, {"日期": target, "收盘": 50}],
+        "399006": [{"日期": d1, "收盘": 40}, {"日期": target, "收盘": 44}],
+        "899050": [{"日期": target, "收盘": 88, "前收": 80}],
+    }
+    monkeypatch.setattr(akshare_provider, "ak", SimpleNamespace(
+        index_zh_a_hist=lambda symbol, **_: pd.DataFrame(snapshots[symbol]),
+    ))
+    provider = akshare_provider.AKShareProvider()
+    monkeypatch.setattr(provider, "get_trading_calendar", lambda **kwargs: {
+        "is_trading_day": True, "date": kwargs["date"], "previous_trading_day": d1,
+    })
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    usecase.router.providers["akshare"] = provider
+
+    result = usecase.execute(MarketBriefRequest(trade_date=target, include_pools=False, top_n=4))
+    quotes = {row.symbol: row for row in result["overview"]["indices"]}
+
+    assert quotes["000001.SH"].price == 110
+    assert quotes["000001.SH"].timestamp == target
+    assert quotes["000001.SH"].prev_close is None
+    assert quotes["000001.SH"].change_percent is None
+    assert quotes["399001.SZ"].change_percent == 0
+    assert quotes["399006.SZ"].change_percent == quotes["899050.BJ"].change_percent == 10
+    assert result["structure"]["covered_index_count"] == 4
+    assert result["structure"]["index_change_observed_count"] == 3
+    assert result["structure"]["advancing_index_count"] == 2
+    assert "000001.SH" not in {row["symbol"] for row in result["leaders"]}
+
+    # The historical-bars endpoint retains its legacy preceding-row behavior.
+    history = provider.get_history("000001.SH", "index", "1d", start=d1, end=target, limit=2)
+    assert len(history) == 1 and history[0].prev_close == 100
