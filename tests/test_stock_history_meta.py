@@ -473,3 +473,31 @@ def test_daily_history_placeholder_does_not_consume_limit_or_conflict_with_obser
     assert result["source"] == "zhitu" and result["items"] == [observed]
     assert result["meta"]["unobserved_daily_rows_across_attempts"] == 2
     assert result["meta"]["date_scope"]["excluded_rows_across_attempts"] == 0
+
+
+@pytest.mark.parametrize(("dates", "limit", "expected"), [
+    (["2026-05-13", "2026-05-12", "2026-05-11"], 1, ["2026-05-13"]),
+    (["2026-05-13", "2026-05-11", "2026-05-12"], 2, ["2026-05-12", "2026-05-13"]),
+    (["2026-05-11", "2026-05-12", "2026-05-13"], 2, ["2026-05-12", "2026-05-13"]),
+    (["2026-05-13", "unverified", "2026-05-11"], 2, ["unverified", "2026-05-11"]),
+    (["2026-05-12T18:00:00Z", "2026-05-12T23:45:00+08:00"], 1, ["2026-05-12T18:00:00Z"]),
+    (["2026-05-12T00:00:00+08:00", "2026-05-12", "2026-05-13"], 2,
+     ["2026-05-12T00:00:00+08:00", "2026-05-13"]),
+])
+def test_unbounded_daily_history_chronology_uses_only_received_verifiable_times(dates, limit, expected):
+    usecase = StockHistoryUseCase()
+    usecase.router = _Router()
+    calls = []
+
+    def load(**kwargs):
+        calls.append(kwargs)
+        return [_Bar(day) for day in dates]
+
+    usecase.router.providers["zhitu"].get_history = load
+    response = usecase.execute(StockHistoryRequest(symbol="600001.SH", interval="1d", limit=limit))
+    assert [row.time for row in response["items"]] == expected
+    assert calls == [{
+        "symbol": "600001.SH", "sec_type": "stock", "interval": "1d",
+        "start": None, "end": None, "limit": limit, "adjust": "none",
+    }]
+    assert "date_scope" not in response["meta"]

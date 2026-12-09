@@ -165,7 +165,10 @@ class StockHistoryUseCase:
                         continue
                     sessions[day] = values
                 matched.append((observed, row))
-            if bounded_daily:
+            # When the received daily observations are all verifiable, choose
+            # the newest local sample by observed time, not by source order.
+            # Keep the legacy order for unbounded, partly undated samples.
+            if bounded_daily or all(observed is not None for observed, _ in matched):
                 matched.sort(key=lambda pair: pair[0])
             return [row for _, row in matched[-request.limit:]]
 
