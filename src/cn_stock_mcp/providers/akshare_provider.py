@@ -15,6 +15,7 @@ from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol, nor
 from cn_stock_mcp.infra.config import Settings, get_settings
 from cn_stock_mcp.app.services.circuit_breaker import EndpointCircuitBreaker
 from cn_stock_mcp.providers.errors import ProviderError
+from cn_stock_mcp.providers.akshare_tx_history import TencentStockHistoryVerification
 
 try:
     import akshare as ak
@@ -81,7 +82,11 @@ def _request_with_thread_timeout(session, method, url, *args, **kwargs):
     if proxies is not None and "proxies" not in kwargs:
         # Requests merges environment settings into the mapping in place.
         kwargs["proxies"] = proxies.copy()
-    return _original_session_request(session, method, url, *args, **kwargs)
+    response = _original_session_request(session, method, url, *args, **kwargs)
+    validator = getattr(_request_timeout_state, "response_validator", None)
+    if validator is not None:
+        validator(method, url, kwargs.get("params"), response)
+    return response
 
 
 def _install_request_timeout_wrapper() -> None:
@@ -129,10 +134,12 @@ class AKShareProvider:
             lambda: self._call_ak_quietly(fn, *args, **kwargs),
         )
 
-    def _call_ak_quietly(self, fn, *args, **kwargs):
+    def _call_ak_quietly(self, fn, *args, _response_validator=None, **kwargs):
         _install_request_timeout_wrapper()
         previous_timeout = getattr(_request_timeout_state, "timeout", None)
         previous_proxies = getattr(_request_timeout_state, "proxies", None)
+        previous_validator = getattr(_request_timeout_state, "response_validator", None)
+        _request_timeout_state.response_validator = _response_validator
         _request_timeout_state.timeout = self.akshare_timeout_seconds
         proxy_url = str(getattr(self.settings, "provider_proxy_url", "") or "").strip()
         trust_env = bool(getattr(self.settings, "provider_trust_env", False))
@@ -152,6 +159,11 @@ class AKShareProvider:
                 with redirect_stdout(sink), redirect_stderr(sink):
                     return fn(*args, **kwargs)
         finally:
+            if previous_validator is None:
+                if hasattr(_request_timeout_state, "response_validator"):
+                    del _request_timeout_state.response_validator
+            else:
+                _request_timeout_state.response_validator = previous_validator
             if previous_timeout is None:
                 del _request_timeout_state.timeout
             else:
@@ -611,14 +623,21 @@ class AKShareProvider:
         tx_symbol = self._to_tx_symbol(normalized)
         tx_start = self._prepush_start(start)
         adjust_map = {"none": "", "qfq": "qfq", "hfq": "hfq"}
+        tx_adjust = adjust_map.get(adjust or "none", "")
+        verification = TencentStockHistoryVerification(tx_symbol, tx_adjust)
         try:
             tx_df = self._call_ak_quietly(
                 lib.stock_zh_a_hist_tx,
                 symbol=tx_symbol,
                 start_date=tx_start,
                 end_date=(end or "20500101").replace("-", ""),
-                adjust=adjust_map.get(adjust or "none", ""),
+                adjust=tx_adjust,
+                _response_validator=verification,
             )
+            if not tx_df.empty:
+                verification.require_adjusted_evidence()
+        except ProviderError:
+            raise
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare TX history failed: {exc}", retryable=True) from exc
 

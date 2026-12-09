@@ -4849,6 +4849,10 @@ Get historical price bars for an instrument.
 
 Provider route: `zhitu`; fallback: `akshare`
 
+响应的 `data.adjust` 表示实际用于请求数据源的复权模式。现有分钟线和指数线路不应用股票复权；如果请求 `qfq` 或 `hfq`，仍返回不复权数据，并在 `data.meta.adjustment` 说明请求值、使用值和降级原因。
+
+AKShare 的腾讯个股线路会核对返回价格序列的复权类型。如果 SDK 从响应中实际选择的类型与请求不同，不会把价格标为请求的类型；按现有规则尝试备用数据源，或返回数据源错误。
+
 周线、月线通过 `meta.bar_origin` 区分来源。只有实际使用 AKShare 个股日线在本工具内聚合时，才提供 `derived_from`、聚合方式和区间边缘提示。数据源直接返回的周期线不推断其日线组成或边界完整性；发生切换时按最终数据源判断。
 
 最小示例：
@@ -5324,8 +5328,6 @@ Relative strength compares first-to-last observed closing prices for the stock a
 Generate a review summary for a stock on a trade date or over a date range.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
-
-响应的 `data.adjust` 表示实际用于请求数据源的复权模式。现有分钟线和指数线路不应用股票复权；如果请求 `qfq` 或 `hfq`，仍返回不复权数据，并在 `data.meta.adjustment` 说明请求值、使用值和降级原因。
 
 复盘涨跌幅只使用可核实、有限且大于零的价格：依次使用首条前收、首条开盘，若均不可用，仅在存在不同交易日的首末收盘时用两者比较。缺失价格不填零，实际持平仍是 0%。
 
