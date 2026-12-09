@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_orderbook import OrderbookUseCase
 
 
@@ -109,3 +111,45 @@ def test_zhitu_orderbook_decodes_independent_formats_per_side(monkeypatch):
     book = provider.get_orderbook("000001.SZ", "stock")
     assert [(level.price, level.volume) for level in book.bids] == [(9.8, 100)]
     assert [(level.price, level.volume) for level in book.asks] == [(10, 120)]
+
+
+@pytest.mark.parametrize("layout", ["array", "numbered", "underscore"])
+def test_zhitu_orderbook_skips_overflowing_price_and_size_without_shifting_neighbours(layout):
+    from cn_stock_mcp.providers.adapters.zhitu_market_adapters import adapt_zhitu_orderbook
+
+    columns = {
+        "pb": [10.01, 10**400, 9.99],
+        "vb": [120, 130, 140],
+        "ps": [10.05, 10.06, 10.08],
+        "vs": [210, 10**400, 230],
+    }
+    if layout == "array":
+        raw = columns
+    else:
+        separator = "_" if layout == "underscore" else ""
+        raw = {
+            f"{key}{separator}{rank}": value
+            for key, values in columns.items()
+            for rank, value in enumerate(values, 1)
+        }
+    orderbook = adapt_zhitu_orderbook(raw, "600001.SH")
+    assert [(level.price, level.volume) for level in orderbook.bids] == [(10.01, 120), (9.99, 140)]
+    assert [(level.price, level.volume) for level in orderbook.asks] == [(10.05, 210), (10.08, 230)]
+
+
+def test_zhitu_orderbook_all_overflow_is_retryable_empty_and_then_recovers(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider()
+    responses = iter([
+        {"pb1": 10**400, "vb1": 120, "ps1": 10.05, "vs1": 10**400},
+        {"pb1": 10.01, "vb1": 120},
+    ])
+    monkeypatch.setattr(provider, "_get_json", lambda _: next(responses))
+    with pytest.raises(ProviderError) as exc:
+        provider.get_orderbook("000001.SZ", "stock")
+    assert exc.value.code == "PROVIDER_EMPTY" and exc.value.retryable is True
+    recovered = provider.get_orderbook("000001.SZ", "stock")
+    assert [(level.price, level.volume) for level in recovered.bids] == [(10.01, 120)]
+    assert not recovered.asks

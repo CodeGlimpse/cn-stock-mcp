@@ -90,7 +90,11 @@ def _orderbook_levels(raw: dict, price_key: str, volume_key: str) -> list[OrderB
         for raw_price, raw_volume in pairs:
             if isinstance(raw_price, bool) or isinstance(raw_volume, bool):
                 continue
-            price, volume = _to_float(raw_price), _to_float(raw_volume)
+            try:
+                price, volume = _to_float(raw_price), _to_float(raw_volume)
+            except OverflowError:
+                # An oversized JSON integer is an invalid level, not a bad book.
+                continue
             if price is not None and volume is not None and isfinite(price) and isfinite(volume) and price > 0 and volume > 0:
                 result.append(OrderBookLevel(price=price, volume=volume))
         return result
