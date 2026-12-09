@@ -1,6 +1,8 @@
 """Tests for shareholder_change usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.shareholder_change import ShareholderChangeUseCase
 from cn_stock_mcp.server.schemas import ShareholderChangeRequest
 
@@ -147,3 +149,36 @@ def test_top10_summary_uses_observed_share_change_and_separates_unknown(monkeypa
     assert result["top10"][0]["change_ratio"] is None
     assert result["top10"][4]["change"] == "0"
     assert result["top10"][7]["change_ratio"] == -2.5
+
+
+@pytest.mark.parametrize(
+    "observations, summary",
+    [
+        pytest.param(
+            [None, float("nan")],
+            "（20254）股东变动（返回样本 2 条）：数据源未提供可用的新进持股只数，无法判断是否有新进",
+            id="all-unknown",
+        ),
+        pytest.param(
+            [None, 0, 2],
+            "（20254）股东变动（返回样本 3 条）：按数据源记录，1 条新进持股只数大于 0；1 条缺少这项数据",
+            id="mixed-positive",
+        ),
+        pytest.param(
+            [0, None],
+            "（20254）股东变动（返回样本 2 条）：按数据源记录，0 条新进持股只数大于 0；1 条缺少这项数据",
+            id="mixed-zero",
+        ),
+        pytest.param([0], "（20254）股东变动 1 家（新进 0 家）", id="complete-zero"),
+        pytest.param([2, 0], "（20254）股东变动 2 家（新进 1 家）", id="complete-positive"),
+        pytest.param([], "（20254）：无股东变动数据", id="empty"),
+    ],
+)
+def test_market_change_summary_distinguishes_unknown_new_holdings(observations, summary):
+    from cn_stock_mcp.providers.adapters.akshare_shareholder_change_adapters import (
+        adapt_change_row,
+        build_shareholder_summary,
+    )
+
+    rows = [adapt_change_row({"期末持股只数统计-新进": observation}) for observation in observations]
+    assert build_shareholder_summary([], rows, "", "20254") == summary

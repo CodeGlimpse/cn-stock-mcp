@@ -99,8 +99,19 @@ def build_shareholder_summary(top10: list, change: list, symbol: str, quarter: s
             f"新进 {counts['new']} 不变 {counts['unchanged']} 未知 {counts['unknown']}"
         )
     if change:
-        net_buy = [c for c in change if c.new_hold is not None and c.new_hold > 0]
-        parts.append(f"股东变动 {len(change)} 家（新进 {len(net_buy)} 家）")
+        positive_count = sum(c.new_hold is not None and c.new_hold > 0 for c in change)
+        missing_count = sum(c.new_hold is None for c in change)
+        if missing_count == len(change):
+            parts.append(
+                f"股东变动（返回样本 {len(change)} 条）：数据源未提供可用的新进持股只数，无法判断是否有新进"
+            )
+        elif missing_count:
+            parts.append(
+                f"股东变动（返回样本 {len(change)} 条）：按数据源记录，"
+                f"{positive_count} 条新进持股只数大于 0；{missing_count} 条缺少这项数据"
+            )
+        else:
+            parts.append(f"股东变动 {len(change)} 家（新进 {positive_count} 家）")
     if not parts:
         return f"{symbol}（{quarter}）：无股东变动数据"
     return f"（{quarter}）" + "；".join(parts)
