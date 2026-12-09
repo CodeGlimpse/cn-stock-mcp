@@ -144,6 +144,27 @@ class StockSnapshotUseCase:
         return failures
 
     @staticmethod
+    def _event_coverage(item: Mapping[str, Any]) -> dict[str, Any]:
+        events = item["events"]
+        failed = {
+            error.get("profile_section") for error in item["errors"]
+            if error["section"] == "events"
+        }
+        inputs = {}
+        for field, upstream in (
+            ("dividends", "dividends"), ("unlocks", "unlocks"), ("quarter_profits", "profits"),
+        ):
+            if events is None or upstream in failed:
+                inputs[field] = "unavailable"
+            else:
+                inputs[field] = "reported" if events[field] else "confirmed_empty"
+
+        # Arrays for failed profile inputs are compatibility placeholders.
+        completed = sum(state != "unavailable" for state in inputs.values())
+        status = "complete" if completed == len(inputs) else "partial" if completed else "unavailable"
+        return {"present": bool(completed), "status": status, "inputs": inputs}
+
+    @staticmethod
     def _has_financial_metrics(row: Any) -> bool:
         # Normalized financial rows have numeric metrics and string metadata
         # (symbol, report period, quarter name, source).
@@ -445,13 +466,18 @@ class StockSnapshotUseCase:
                 for error in item["errors"]
             )
             for section in include:
-                if item.get(section) is None or (section == "financial" and unavailable_financial):
-                    missing_fields.append(f"{item['symbol']}.{section}")
-                    section_coverage[symbol_key][section] = {"present": False}
-                    section_freshness[symbol_key][section] = build_data_freshness(None, observed_at)
+                if section == "events":
+                    coverage = self._event_coverage(item)
                 else:
-                    section_coverage[symbol_key][section] = {"present": True}
-                    section_freshness[symbol_key][section] = build_data_freshness(item.get(section), observed_at)
+                    coverage = {"present": item.get(section) is not None and not (
+                        section == "financial" and unavailable_financial
+                    )}
+                section_coverage[symbol_key][section] = coverage
+                if not coverage["present"]:
+                    missing_fields.append(f"{item['symbol']}.{section}")
+                section_freshness[symbol_key][section] = build_data_freshness(
+                    item.get(section) if coverage["present"] else None, observed_at,
+                )
                 if section == "quote" and quote_freshness is not None:
                     section_freshness[symbol_key][section] = {
                         key: value for key, value in quote_freshness["per_item"][index].items() if key != "symbol"

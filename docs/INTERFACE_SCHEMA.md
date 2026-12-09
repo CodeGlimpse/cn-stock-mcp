@@ -420,6 +420,8 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 智途分红、解禁与季度业绩源只有返回明确的列表（可为空）才算完成查询。应用错误、空载荷或没有可识别记录的非空载荷会标为分区失败，不会被当作“没有事件”。事件日历仍保留其他可用分区；最近事件的覆盖状态以 `schedule_coverage` 为准。
 
+`stock_snapshot` 的 `meta.section_coverage.<symbol>.events` 用 `status` 区分三个事件输入全部完成（`complete`）、部分完成（`partial`）和均不可用（`unavailable`）。`inputs` 按 `dividends`、`unlocks`、`quarter_profits` 标注供应商已返回记录（`reported`）、已确认空列表（`confirmed_empty`）或不可用（`unavailable`）。旧的事件数组仍保留；不可用的空数组不表示没有事件。至少一个输入完成时 `present` 为 true，不代表覆盖全部市场事件或确认事件日期。错误详情仍见 `errors`。
+
 
 命令行 `--tool --payload` 与 `--validate-tool` 都要求 JSON 对象，拒绝 `NaN`、`Infinity` 等非法 JSON 常量以及在运行时溢出为非有限值的数字（例如 `1e999`）。无效输入不发起查询；合法的 `0` 仍用于筛选与计算。
 

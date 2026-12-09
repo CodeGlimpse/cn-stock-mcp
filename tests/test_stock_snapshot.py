@@ -544,3 +544,44 @@ def test_snapshot_reports_unverified_unlock_schedule_without_suppressing_known_f
         result = usecase.execute(StockSnapshotRequest(symbols=["000001.SZ"], include=["risk"]))
         assert not result["partial_failure"]
         assert result["items"][0]["risk"] == {"unlock_risk": assessment, "risk_tags": expected_tags}
+
+
+def test_snapshot_event_coverage_distinguishes_failed_and_confirmed_empty_inputs():
+    class Profile(_Profile):
+        def __init__(self, event_rows, failed):
+            self.event_rows = event_rows
+            self.failed = failed
+
+        def execute(self, request):
+            result = super().execute(request)
+            result.update(self.event_rows, errors=[
+                {"section": section, "error_code": "PROVIDER_UNAVAILABLE", "retryable": True, "provider": "zhitu"}
+                for section in self.failed
+            ])
+            return result
+
+    symbol = "600519.SH"
+    uc = StockSnapshotUseCase()
+    request = StockSnapshotRequest(symbols=[symbol], include=["events", "valuation"])
+    empty = {"dividends": [], "unlocks": [], "quarter_profits": []}
+    unavailable = {"dividends": "unavailable", "unlocks": "unavailable", "quarter_profits": "unavailable"}
+    cases = [
+        (empty, ("dividends", "unlocks", "profits"), "unavailable", unavailable),
+        (empty, ("unlocks", "profits"), "partial", {**unavailable, "dividends": "confirmed_empty"}),
+        (empty, (), "complete", dict.fromkeys(empty, "confirmed_empty")),
+        (
+            {**empty, "quarter_profits": [{"period": "2026-06-30", "net_profit": 0}]}, ("dividends",), "partial",
+            {"dividends": "unavailable", "unlocks": "confirmed_empty", "quarter_profits": "reported"},
+        ),
+    ]
+    for rows, failed, status, inputs in cases:
+        uc.profile = Profile(rows, failed)
+        result = uc.execute(request)
+        assert result["items"][0]["events"] == rows
+        assert result["items"][0]["valuation"]["price"] == 100.0
+        assert result["meta"]["section_coverage"][symbol]["events"] == {
+            "present": status != "unavailable", "status": status, "inputs": inputs,
+        }
+        assert (f"{symbol}.events" in result["meta"]["missing_fields"]) == (status == "unavailable")
+        assert [error["profile_section"] for error in result["errors"]] == list(failed)
+        assert all(error["provider"] == "zhitu" and error["retryable"] for error in result["errors"])
