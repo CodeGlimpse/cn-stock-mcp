@@ -3779,6 +3779,8 @@ Provider mode: `composite`; providers: `zhitu, akshare`
 
 单日复盘保留原始 `requested_trade_date`。只有纳入统计的复盘样本确认属于同一个交易日时，`trade_date` 才返回该实际日期；样本为空、证据不全或日期不一致时返回 `null`，详见 `meta.trade_date_evidence`。休市日请求不会被误写为实际交易日，`top_n` 展示限制不改变该判断。
 
+区间复盘的 `meta.range_sample_evidence` 汇总实际参与统计和排行的筛选后样本，不受 `top_n` 展示限制。样本日期边界不一致或无法核验时会提示，统计仍使用各成员实际返回的日线。边界相同不表示区间内部每个交易日都有数据。
+
 最小示例：
 
 ```json

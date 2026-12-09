@@ -11,7 +11,11 @@ from cn_stock_mcp.app.services.metric_schema import (
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
-from cn_stock_mcp.app.services.review_sessions import summarize_reviewed_sessions
+from cn_stock_mcp.app.services.review_sessions import (
+    range_sample_warning,
+    summarize_range_samples,
+    summarize_reviewed_sessions,
+)
 from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.providers.errors import ProviderError
@@ -62,10 +66,13 @@ class SectorReviewUseCase:
         # A display limit cannot hide contradictory dates in cards that still
         # participate in the statistics and rankings.
         mode = batch_resp.get("mode")
-        trade_date = trade_date_evidence = None
+        trade_date = trade_date_evidence = range_evidence = None
         if mode == "trade_date_review":
             trade_date, trade_date_evidence = summarize_reviewed_sessions(items)
             trade_date_evidence["basis"] = "filtered_review_sample"
+        elif mode == "range_review":
+            range_evidence = summarize_range_samples(items)
+            range_evidence["basis"] = "filtered_review_sample_observed_daily_bar_date_bounds"
         displayed_items = items[:request.top_n]
         sources = sorted({item["source"] for item in items if item.get("source")})
         stats = self._build_sector_stats(items)
@@ -112,6 +119,13 @@ class SectorReviewUseCase:
                 summary += f"实际复盘交易日 {trade_date}。"
             else:
                 summary += "无法确认统一的实际复盘交易日。"
+        if range_evidence is not None:
+            if not items:
+                summary += "无可用于区间比较的成员样本。"
+            else:
+                summary += range_sample_warning(range_evidence)
+                if range_evidence["status"] == "agreed":
+                    summary += "日线样本的起止边界不证明区间内每个交易日都有数据。"
 
         return {
             "subject_type": "sector",
@@ -144,6 +158,7 @@ class SectorReviewUseCase:
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "trade_date_evidence": trade_date_evidence,
+                **({"range_sample_evidence": range_evidence} if range_evidence is not None else {}),
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "rotation_score_schema": {

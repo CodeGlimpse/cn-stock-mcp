@@ -345,6 +345,60 @@ def test_sector_review_adds_range_rotation_signals():
     assert "轮动 龙头驱动" in result["summary"]
 
 
+@pytest.mark.parametrize(
+    "case, status, sample_count, dated_count, boundary_count, expected_ranges, warning",
+    [
+        ("mixed", "mixed", 2, 2, 1, [("2026-04-01", "2026-04-30"), ("2026-04-20", "2026-04-28")], "不是同区间比较"),
+        ("agreed", "agreed", 2, 2, 0, [("2026-04-01", "2026-04-30")], None),
+        ("partial", "partial", 2, 1, 0, [("2026-04-01", "2026-04-30")], "不能确认统计和排行"),
+        ("short", "agreed", 1, 1, 1, [("2026-04-20", "2026-04-28")], "未覆盖全部有效区间边界"),
+        ("empty", "unavailable", 0, 0, 0, [], None),
+    ],
+)
+def test_sector_review_qualifies_range_comparisons_using_aggregate_sample(
+    monkeypatch, case, status, sample_count, dated_count, boundary_count, expected_ranges, warning
+):
+    from cn_stock_mcp.server.schemas import SectorReviewRequest
+
+    usecase = SectorReviewUseCase()
+    usecase.sector_lookup = _SectorLookup()
+    req = SectorReviewRequest(sector_name="算力概念", start_date="2026-04-01", end_date="2026-04-30", top_n=1)
+    batch = _RangeBatchReview().execute(req)
+    full = {
+        "observed_start_date": "2026-04-01", "observed_end_date": "2026-04-30",
+        "start_observed": True, "end_observed": True,
+    }
+    short = {
+        "observed_start_date": "2026-04-20", "observed_end_date": "2026-04-28",
+        "start_observed": False, "end_observed": False,
+    }
+    days = {"mixed": [full, short], "agreed": [full, full], "partial": [full, None], "short": [short], "empty": []}[case]
+    batch["items"] = [{**card, "daily_session_evidence": value} for card, value in zip(batch["items"], days)]
+    monkeypatch.setattr(usecase.batch_review, "execute", lambda _: batch)
+
+    result = usecase.execute(req)
+
+    assert result["start_date"] == "2026-04-01" and result["end_date"] == "2026-04-30"
+    assert result["reviewed_count"] == sample_count
+    assert result["displayed_count"] == min(1, sample_count)
+    assert result["meta"]["range_sample_evidence"] == {
+        "basis": "filtered_review_sample_observed_daily_bar_date_bounds",
+        "status": status,
+        "sample_card_count": sample_count,
+        "dated_card_count": dated_count,
+        "missing_effective_boundary_count": boundary_count,
+        "observed_ranges": [{"start_date": first, "end_date": last} for first, last in expected_ranges],
+    }
+    if warning:
+        assert warning in result["summary"]
+    else:
+        assert "实际日线样本" not in result["summary"]
+    if status == "agreed":
+        assert "不证明区间内每个交易日都有数据" in result["summary"]
+    if case == "empty":
+        assert "无可用于区间比较的成员样本" in result["summary"]
+
+
 def test_sector_review_raises_when_no_members_found():
     uc = SectorReviewUseCase()
     uc.sector_lookup = type("Lookup", (), {"execute": lambda self, request: {"items": [], "total": 0, "source": "zhitu", "meta": {}}})()

@@ -11,7 +11,11 @@ from cn_stock_mcp.app.services.metric_schema import (
     SENTIMENT_SCORE_SCHEMA_NAME,
     build_sentiment_payload,
 )
-from cn_stock_mcp.app.services.review_sessions import is_iso_session, summarize_reviewed_sessions
+from cn_stock_mcp.app.services.review_sessions import (
+    range_sample_warning,
+    summarize_range_samples,
+    summarize_reviewed_sessions,
+)
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 
@@ -77,15 +81,17 @@ class WatchlistReviewUseCase:
         effective_trade_date, date_evidence = (
             summarize_reviewed_sessions(scored_items) if effective_mode == "trade_date_review" else (None, None)
         )
-        range_evidence = self._range_sample_evidence(output_items) if effective_mode == "range_review" else None
-        if range_evidence and output_items:
-            status = range_evidence["status"]
-            if status == "mixed":
-                summary += "实际日线样本区间不一致；统计和排行按各标的实际样本计算，不是同区间比较。"
-            elif status in {"partial", "unavailable"}:
-                summary += "部分或全部标的的实际日线区间无法核验，不能确认统计和排行按同一区间比较。"
-            elif range_evidence["missing_effective_boundary_count"]:
-                summary += "实际日线样本未覆盖全部有效区间边界，指标仅基于返回的日线样本。"
+        range_evidence = None
+        if effective_mode == "range_review":
+            sample = summarize_range_samples(output_items)
+            if output_items:
+                summary += range_sample_warning(sample)
+            range_evidence = {
+                "status": sample.pop("status"),
+                "basis": "returned_cards_observed_daily_bar_date_bounds",
+                "returned_card_count": sample.pop("sample_card_count"),
+                **sample,
+            }
         return {
             "subject_type": "watchlist",
             "subject_name": request.watchlist_name or "custom_watchlist",
@@ -155,40 +161,6 @@ class WatchlistReviewUseCase:
                     "total_symbols": batch_resp.get("total_symbols"),
                 },
             },
-        }
-
-    @staticmethod
-    def _range_sample_evidence(items: list[dict]) -> dict:
-        # These are the cards actually used by the stats and rankings.
-        # Date endpoints do not prove the completeness of interior sessions.
-        observed: set[tuple[str, str]] = set()
-        dated_count = missing_boundary_count = 0
-        for item in items:
-            evidence = item.get("daily_session_evidence")
-            if not isinstance(evidence, dict):
-                continue
-            before, after = evidence.get("observed_start_date"), evidence.get("observed_end_date")
-            if not is_iso_session(before) or not is_iso_session(after) or before > after:
-                continue
-            observed.add((before, after))
-            dated_count += 1
-            if evidence.get("start_observed") is False or evidence.get("end_observed") is False:
-                missing_boundary_count += 1
-        if not observed:
-            status = "unavailable"
-        elif len(observed) > 1:
-            status = "mixed"
-        elif dated_count != len(items):
-            status = "partial"
-        else:
-            status = "agreed"
-        return {
-            "status": status,
-            "basis": "returned_cards_observed_daily_bar_date_bounds",
-            "returned_card_count": len(items),
-            "dated_card_count": dated_count,
-            "missing_effective_boundary_count": missing_boundary_count,
-            "observed_ranges": [{"start_date": before, "end_date": after} for before, after in sorted(observed)],
         }
 
     def _to_watchlist_card(self, item: dict) -> dict:
