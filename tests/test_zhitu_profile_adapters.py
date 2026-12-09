@@ -276,3 +276,17 @@ def test_stock_profile_requires_observed_valuation_not_just_a_valid_quote():
     assert valuation.pb == 0 and valuation.pe is None
     assert valuation.price is None and valuation.source == "zhitu"
     assert paths == ["/hs/real/ssjy/000001"] * 3
+
+
+def test_reported_unlock_row_without_schedule_is_not_evidence_of_no_future_unlock():
+    rows = [
+        {"pdate": "2000-12-01", "batch": 7},
+        {"rdate": "--", "ramount": 0, "rprice": 0},
+        {"rdate": "not-a-date", "ramount": "NaN", "rprice": "inf"},
+    ]
+    risk = build_unlock_risk([adapt_zhitu_unlock(row) for row in rows])
+
+    assert risk["has_future_unlock"] is None
+    assert risk["unknown_unlock_date_count"] == 3
+    assert risk["upcoming_count"] == 0
+    assert risk["total_unlock_value"] is None

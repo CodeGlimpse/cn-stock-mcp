@@ -523,3 +523,24 @@ def test_snapshot_rejects_recognized_nonstocks_before_section_dispatch():
         assert not any(v["present"] for v in result["meta"]["section_coverage"][wrong["symbol"]].values())
     assert stock["resolved_symbol"] == "000001.SZ" and stock["events"]["dividends"]
     assert not stock["errors"]
+
+
+def test_snapshot_reports_unverified_unlock_schedule_without_suppressing_known_future():
+    class Profile:
+        def __init__(self, assessment):
+            self.assessment = assessment
+
+        def execute(self, request):
+            assert request.include == ["unlocks"]
+            return {"unlock_risk": self.assessment}
+
+    usecase = StockSnapshotUseCase()
+    for observed_future, expected_tags in (
+        (None, ["unlock_schedule_uncertain"]),
+        (True, ["future_unlock", "unlock_schedule_uncertain"]),
+    ):
+        assessment = {"has_future_unlock": observed_future, "unknown_unlock_date_count": 1}
+        usecase.profile = Profile(assessment)
+        result = usecase.execute(StockSnapshotRequest(symbols=["000001.SZ"], include=["risk"]))
+        assert not result["partial_failure"]
+        assert result["items"][0]["risk"] == {"unlock_risk": assessment, "risk_tags": expected_tags}

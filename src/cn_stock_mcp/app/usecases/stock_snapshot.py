@@ -248,10 +248,14 @@ class StockSnapshotUseCase:
                 if "risk" in profile_sections:
                     unlock_risk = profile.get("unlock_risk")
                     risk_tags = []
-                    if unlock_risk and unlock_risk.get("has_future_unlock"):
-                        risk_tags.append("future_unlock")
                     if unlock_risk is None:
                         risk_tags.append("risk_data_unavailable")
+                    else:
+                        has_future_unlock = unlock_risk.get("has_future_unlock")
+                        if has_future_unlock is True:
+                            risk_tags.append("future_unlock")
+                        if has_future_unlock is None or unlock_risk.get("unknown_unlock_date_count"):
+                            risk_tags.append("unlock_schedule_uncertain")
                     sections["risk"] = {
                         "unlock_risk": unlock_risk,
                         "risk_tags": risk_tags,

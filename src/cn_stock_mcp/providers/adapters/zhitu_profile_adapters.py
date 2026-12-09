@@ -118,9 +118,9 @@ def build_unlock_risk(unlocks: list[UnlockRecord]) -> dict:
         except ValueError:
             release_date = None
         if release_date is None:
-            if any(value is not None and isfinite(value) and value > 0
-                   for value in (item.unlock_amount, item.unlock_value)):
-                unknown_date_count += 1
+            # An announcement or batch record without a usable schedule
+            # cannot establish that the unlock is already past or absent.
+            unknown_date_count += 1
         elif release_date >= today:
             dated.append((release_date, item))
 
