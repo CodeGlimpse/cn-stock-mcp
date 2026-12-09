@@ -4749,6 +4749,8 @@ Get financial statement data for a stock: core metrics snapshot, history trend, 
 
 Provider route: `akshare`; fallback: `none`
 
+`stock_financial` 和 `stock_snapshot` 的财务摘要与历史记录会保留报告日期及可用数值。若数据源未给出有效的 `quarter_name`，该字段为 `null`；有可用指标的文字摘要改用报告日期，不由日期推断年报或季度标签。
+
 最小示例：
 
 ```json

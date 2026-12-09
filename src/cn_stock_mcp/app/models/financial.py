@@ -75,10 +75,10 @@ class FinancialDetailItem(BaseModel):
 
 
 class FinancialHistoryPoint(BaseModel):
-    """One quarter's snapshot of key metrics for trend analysis."""
+    """Key metrics for one reported period."""
 
     report_date: str
-    quarter_name: str
+    quarter_name: str | None
     operating_revenue: float | None = None
     net_profit: float | None = None
     net_profit_yoy: float | None = None

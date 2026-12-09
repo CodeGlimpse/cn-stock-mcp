@@ -70,6 +70,16 @@ def _abstract_field_evidence(rows: list[dict], metric_map: dict[str, str]) -> tu
     return fields, sorted(field for field, values in observed.items() if len(values) > 1)
 
 
+def _observed_quarter_name(rows: list[dict]) -> str | None:
+    for row in rows:
+        label = row.get("quarter_name")
+        # The SDK's pandas frame can turn a null label into numeric NaN.
+        # Only a nonblank reported string is evidence of a period label.
+        if isinstance(label, str) and label.strip():
+            return label
+    return None
+
+
 def build_financial_snapshot_from_abstract(
     symbol: str,
     abstract_rows: list[dict],
@@ -94,20 +104,12 @@ def build_financial_snapshot_from_abstract(
     if not target_rows:
         return FinancialSnapshot(symbol=symbol)
 
-    # Get quarter_name from first row
-    quarter_name = None
-    for r in target_rows:
-        qn = r.get("quarter_name")
-        if qn:
-            quarter_name = str(qn)
-            break
-
     fields, conflicting_fields = _abstract_field_evidence(target_rows, _ABSTRACT_METRIC_MAP)
 
     return FinancialSnapshot(
         symbol=symbol,
         report_date=report_date,
-        quarter_name=quarter_name,
+        quarter_name=_observed_quarter_name(target_rows),
         conflicting_fields=conflicting_fields,
         **fields,
     )
@@ -147,18 +149,11 @@ def build_financial_history_from_abstract(
     points: list[FinancialHistoryPoint] = []
     for rd in sorted_dates:
         rows = date_groups[rd]
-        quarter_name = None
-        for r in rows:
-            qn = r.get("quarter_name")
-            if qn:
-                quarter_name = str(qn)
-                break
-
         fields, conflicting_fields = _abstract_field_evidence(rows, history_metric_map)
 
         points.append(FinancialHistoryPoint(
             report_date=rd,
-            quarter_name=quarter_name,
+            quarter_name=_observed_quarter_name(rows),
             conflicting_fields=conflicting_fields,
             **fields,
         ))

@@ -457,3 +457,37 @@ def test_financial_abstract_conflicting_finite_values_are_order_independent():
             assert point.conflicting_fields == ["operating_revenue"]
         summary = build_financial_summary_text(snapshot, "000001.SZ")
         assert "存在冲突" in summary and "营收" not in summary
+
+
+@pytest.mark.parametrize("missing_label", [None, "", " \t ", float("nan")])
+def test_financial_abstract_missing_label_keeps_report_date_and_values(missing_label):
+    rows = [
+        {"report_date": "2025-12-31", "report_name": "2025年报", "quarter_name": missing_label,
+         "metric_name": "parent_holder_net_profit", "value": 0},
+        {"report_date": "2025-09-30", "quarter_name": "2025三季度",
+         "metric_name": "operating_income_total", "value": 630e6},
+    ]
+    snapshot = build_financial_snapshot_from_abstract("600001.SH", rows, report_date="2025-12-31")
+    history = build_financial_history_from_abstract(rows)
+    assert [point.report_date for point in history] == ["2025-12-31", "2025-09-30"]
+    assert snapshot.report_date == history[0].report_date == "2025-12-31"
+    assert snapshot.quarter_name is history[0].quarter_name is None
+    assert snapshot.net_profit == history[0].net_profit == 0
+    assert history[1].quarter_name == "2025三季度"
+    assert history[1].operating_revenue == 630e6
+    summary = build_financial_summary_text(snapshot, "600001.SH")
+    assert summary == "600001.SH 2025-12-31，净利0.00"
+
+
+def test_financial_abstract_retains_observed_period_label_without_reformatting():
+    rows = [
+        {"report_date": "2025-12-31", "quarter_name": float("nan"),
+         "metric_name": "operating_income_total", "value": 960e6},
+        {"report_date": "2025-12-31", "quarter_name": " 2025年报 ",
+         "metric_name": "parent_holder_net_profit", "value": 0},
+    ]
+    snapshot = build_financial_snapshot_from_abstract("600001.SH", rows)
+    history = build_financial_history_from_abstract(rows)
+    assert snapshot.quarter_name == history[0].quarter_name == " 2025年报 "
+    assert snapshot.operating_revenue == history[0].operating_revenue == 960e6
+    assert snapshot.net_profit == history[0].net_profit == 0
