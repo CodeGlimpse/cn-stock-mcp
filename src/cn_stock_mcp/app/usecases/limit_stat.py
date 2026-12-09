@@ -75,10 +75,13 @@ class LimitStatUseCase:
         limit_down_count = None
         limit_down_error = None
 
-        if "limit_up" in include or "summary" in include:
+        limit_up_requested = "limit_up" in include or "summary" in include
+        broken_limit_requested = "broken_limit" in include or "summary" in include
+
+        if limit_up_requested:
             limit_up_items = provider.get_limit_up_pool(effective_trade_date)
 
-        if "broken_limit" in include or "summary" in include:
+        if broken_limit_requested:
             broken_limit_items = provider.get_broken_limit_pool(effective_trade_date)
 
         if "previous_day" in include:
@@ -97,7 +100,11 @@ class LimitStatUseCase:
             limit_down_count=limit_down_count,
         )
 
-        summary_text = build_limit_stat_summary_text(summary)
+        summary_text = build_limit_stat_summary_text(
+            summary,
+            limit_up_requested=limit_up_requested,
+            broken_limit_requested=broken_limit_requested,
+        )
         if limit_down_error is not None:
             summary_text += "；跌停数据不可用"
 

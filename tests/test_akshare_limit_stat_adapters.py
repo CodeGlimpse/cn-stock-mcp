@@ -172,10 +172,10 @@ def test_build_summary_empty():
     assert summary.board_distribution == {}
 
 
-def test_build_summary_no_broken():
+def test_build_summary_cannot_confirm_empty_broken_pool():
     limit_up = [LimitUpItem(symbol="A", name="X", consecutive_boards=1)]
     summary = build_limit_stat_summary("2026-05-08", limit_up, [], [])
-    assert summary.seal_rate == 100.0
+    assert summary.seal_rate is None
     assert summary.broken_limit_count == 0
 
 

@@ -122,9 +122,10 @@ def build_limit_stat_summary(
     limit_up_count = len(limit_up_items)
     broken_count = len(broken_limit_items)
 
-    # Seal rate
+    # AKShare does not distinguish an empty Eastmoney pool from an absent
+    # payload. An unrequested pool also has no rows. Neither is a proven zero.
     total_attempted = limit_up_count + broken_count
-    seal_rate = (limit_up_count / total_attempted * 100) if total_attempted > 0 else None
+    seal_rate = (limit_up_count / total_attempted * 100) if limit_up_count and broken_count else None
 
     # Consecutive boards distribution
     board_counts: Counter[int] = Counter()
@@ -180,20 +181,34 @@ def build_limit_stat_summary(
     )
 
 
-def build_limit_stat_summary_text(summary: LimitStatSummary) -> str:
-    """Build a readable Chinese summary."""
-    if summary.limit_up_count == 0 and summary.broken_limit_count == 0 and summary.yesterday_continue_rate is None:
-        return f"{summary.trade_date} 无涨停数据"
+def build_limit_stat_summary_text(
+    summary: LimitStatSummary,
+    *,
+    limit_up_requested: bool = False,
+    broken_limit_requested: bool = False,
+) -> str:
+    """Build a readable Chinese summary without implying unobserved zero counts."""
+    parts = [summary.trade_date]
 
-    parts = [f"{summary.trade_date}"]
+    if summary.limit_up_count > 0:
+        parts.append(f"涨停{summary.limit_up_count}只")
+    elif limit_up_requested:
+        parts.append("涨停池未返回记录")
+    elif broken_limit_requested:
+        parts.append("未查询涨停池")
 
-    # Core stats
-    parts.append(f"涨停{summary.limit_up_count}只")
     if summary.broken_limit_count > 0:
         parts.append(f"炸板{summary.broken_limit_count}只")
+    elif broken_limit_requested:
+        parts.append("炸板池未返回记录")
+    elif limit_up_requested:
+        parts.append("未查询炸板池")
+
     if summary.seal_rate is not None:
         parts.append(f"封板率{summary.seal_rate:.1f}%")
-    if summary.limit_down_count is not None and summary.limit_down_count > 0:
+    elif limit_up_requested and broken_limit_requested:
+        parts.append("封板率无法确认")
+    if summary.limit_down_count is not None:
         parts.append(f"跌停{summary.limit_down_count}只")
 
     # Consecutive boards
@@ -221,4 +236,4 @@ def build_limit_stat_summary_text(summary: LimitStatSummary) -> str:
         sector_str = "，".join(f"{s}({c})" for s, c in hot_sectors)
         parts.append(f"行业涨停:{sector_str}")
 
-    return "，".join(parts)
+    return "，".join(parts) if len(parts) > 1 else f"{summary.trade_date} 无涨停数据"
