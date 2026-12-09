@@ -501,3 +501,39 @@ def test_unbounded_daily_history_chronology_uses_only_received_verifiable_times(
         "start": None, "end": None, "limit": limit, "adjust": "none",
     }]
     assert "date_scope" not in response["meta"]
+
+
+@pytest.mark.parametrize(("symbol", "sec_type", "interval", "primary", "final", "expected_unit"), [
+    ("600001.SH", "stock", "1d", "zhitu", "zhitu", "lots"),
+    ("601001.SH", "stock", "1d", "akshare", "akshare", "shares"),
+    ("600001.SH", "stock", "1d", "zhitu", "akshare", "shares"),
+    ("600001.SH", "stock", "1d", "akshare", "zhitu", "lots"),
+    ("000001.SH", "index", "1d", "zhitu", "zhitu", None),
+    ("510300.SH", "fund", "1d", "akshare", "akshare", None),
+    ("600001.SH", "stock", "5m", "zhitu", "zhitu", None),
+    ("600001.SH", "stock", "1w", "akshare", "akshare", None),
+    ("688001.SH", "stock", "1d", "akshare", "akshare", None),
+    ("000001.SZ", "stock", "1d", "akshare", "akshare", None),
+    ("920001.BJ", "stock", "1d", "zhitu", "zhitu", None),
+])
+def test_history_volume_unit_is_limited_to_known_daily_market_and_successful_provider(
+    symbol, sec_type, interval, primary, final, expected_unit,
+):
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    tool = StockHistoryUseCase()
+    tool.router = _Router()
+    tool.router.choose_provider = lambda **_: ProviderSelection(primary=primary, fallback=[final] if primary != final else [])
+    tool.router.providers[primary].should_fail = primary != final
+    raw = Bar(time="2026-06-01", close=10, volume=0, turnover=15000)
+    tool.router.providers[final].get_history = lambda **_: [raw]
+
+    result = tool.execute(StockHistoryRequest(symbol=symbol, sec_type=sec_type, interval=interval, provider=primary))
+    assert result["source"] == result["meta"]["final_provider"] == final
+    assert result["meta"]["used_fallback"] is (primary != final)
+    assert result["items"] == [raw] and result["items"][0].volume == 0 and result["items"][0].turnover == 15000
+    if expected_unit is None:
+        assert "volume_unit" not in result["meta"]
+    else:
+        assert result["meta"]["volume_unit"] == expected_unit

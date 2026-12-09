@@ -190,6 +190,7 @@ Last Updated: 2026-09-05
 - stock_history：
   - stock：`zhitu` 主，`akshare` 备
   - index：`zhitu` 主，`akshare` 备
+  - 沪市主板 A 股的日线（`1d`）通过 `meta.volume_unit` 说明实际来源的成交量单位：智途为 `lots`（手），AKShare 为 `shares`（股）。备用源成功时以最终来源为准；原有成交量及成交额数值保持不变。不要把两种成交量直接比较；未标注单位的其他市场、证券类别及周期不由此推断。
 - technical_indicator：
   - stock：`zhitu` 主，`akshare` 备
   - index：`zhitu` 主，`akshare` 备
@@ -211,7 +212,7 @@ Last Updated: 2026-09-05
   - index/fund：`zhitu` 主，`akshare` 备
   - stock-star：`zhitu`
   - **单位/口径说明（保持原始返回数值，不做归一化）：**
-    - `volume`：Zhitu 股票实时行情口径为 **万手**；历史 K 线 `stock_history.items[].volume` 当前为 **手**，二者单位不同。
+    - `volume`：Zhitu 股票实时行情口径为 **万手**；日线成交量的单位按 `stock_history` 的实际来源区分。
     - `turnover`：成交额，单位为 **元**。
     - `pe`：Zhitu 股票实时行情口径为 **动态市盈率**。
     - `market_cap` / `float_market_cap`：Zhitu 股票实时行情口径为 **百元**（即 `元口径市值 / 100`）；例如返回 `16692135830.84` 表示约 `1,669,213,583,084` 元，即约 `1.67` 万亿元。

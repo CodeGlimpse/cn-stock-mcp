@@ -45,6 +45,13 @@ def _observed_bar_time(item, *, allow_date_only: bool = True) -> datetime | None
     return None
 
 
+def _sh_mainboard_daily_volume_unit(symbol: str, final_provider: str | None) -> str | None:
+    canonical = normalize_qualified_search_symbol(symbol)
+    if canonical and canonical.endswith(".SH") and canonical.startswith(("600", "601", "603", "605")):
+        return {"zhitu": "lots", "akshare": "shares"}.get(final_provider)
+    return None
+
+
 def _daily_values(item) -> tuple:
     # Compare the actual candle values, not the formatting of the date.
     fields = ("open", "high", "low", "close", "volume", "turnover", "prev_close")
@@ -210,6 +217,13 @@ class StockHistoryUseCase:
             "fallback_chain": [selection.primary, *selection.fallback],
             "latency_ms": latency_ms,
         }
+
+        if daily and resolved.sec_type == "stock":
+            # Label only the known source convention; preserve native values
+            # and avoid assuming a unit from the requested provider.
+            volume_unit = _sh_mainboard_daily_volume_unit(resolved.symbol, fallback_meta.final_provider)
+            if volume_unit is not None:
+                meta["volume_unit"] = volume_unit
 
         if effective_adjust != request.adjust:
             meta["adjustment"] = {
