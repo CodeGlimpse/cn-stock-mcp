@@ -260,6 +260,10 @@ class MCPServerStub(BaseModel):
                 # events, not obtained from any of the event sources.
                 source_meta = {key: value for key, value in calendar_meta.items() if key != "as_of_date"}
                 freshness = build_data_freshness({**data, "meta": source_meta})
+            elif name == "shareholder_change" and isinstance(data, Mapping):
+                # report_date is the requested quarter cutoff, not an
+                # observed source date or publication timestamp.
+                freshness = build_data_freshness({key: value for key, value in data.items() if key != "report_date"})
             elif (
                 name in {"watchlist_review", "stock_review_batch"} and isinstance(data, Mapping)
                 and data.get("mode") == "range_review"

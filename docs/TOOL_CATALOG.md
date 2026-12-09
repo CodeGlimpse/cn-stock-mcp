@@ -4202,7 +4202,7 @@ Input schema：
 
 ### `shareholder_change`
 
-The quarter selects the top-10 holders report and the existing whole-market holders change report; it does not narrow the latter to the selected security. A completed quarter is a request, not proof of publication.
+The quarter selects the top-10 holders report and the existing whole-market holders change report; it does not narrow the latter to the selected security. `data.report_date` is the requested quarter cutoff, not proof of publication or the source's update date. The outer `meta.freshness.as_of` is unknown unless there is separate source-date evidence.
 
 Top-10 holdings expose each row’s `change_status` and `top10_change_evidence` totals scoped to the returned rows. A reported new/unchanged position is separate from a signed increase/decrease. Missing or conflicting direction remains unknown; the tool does not infer a percentage or classify a zero ratio without share-change evidence as unchanged.
 

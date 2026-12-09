@@ -182,3 +182,71 @@ def test_market_change_summary_distinguishes_unknown_new_holdings(observations, 
 
     rows = [adapt_change_row({"期末持股只数统计-新进": observation}) for observation in observations]
     assert build_shareholder_summary([], rows, "", "20254") == summary
+
+
+@pytest.mark.parametrize("section", ["top10", "change"])
+@pytest.mark.parametrize("has_rows", [False, True])
+def test_shareholder_change_report_cutoff_is_not_source_freshness(monkeypatch, section, has_rows):
+    from types import SimpleNamespace
+
+    from pandas import DataFrame
+
+    from cn_stock_mcp.app.services.provider_router import ProviderRouter
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    provider = AKShareProvider()
+    calls = []
+
+    def top10(*, symbol, date):
+        calls.append(("top10", symbol, date))
+        rows = [{"名次": 1, "股东名称": "测试股东", "持股数": 5, "增减": 0}] if has_rows else []
+        return DataFrame(rows)
+
+    def change(*, date):
+        calls.append(("change", date))
+        rows = [
+            {"股东名称": "未知户", "期末持股只数统计-新进": None},
+            {"股东名称": "零值户", "期末持股只数统计-新进": 0},
+        ] if has_rows else []
+        return DataFrame(rows)
+
+    monkeypatch.setattr(ProviderRouter, "get_provider", lambda _self, _name: provider)
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace(
+        stock_gdfx_top_10_em=top10, stock_gdfx_free_holding_change_em=change,
+    ))
+    monkeypatch.setattr(ShareholderChangeUseCase, "_shared_change_cache", None)
+    payload = create_server(profile_override="full").call_tool("shareholder_change", {
+        "include": [section], "symbol": "600519.SH", "quarter": "20254",
+        "sort_by": "new_hold", "descending": False,
+    })
+    assert payload["success"]
+    data = payload["data"]
+    assert data["quarter"] == "20254"
+    assert data["report_date"] == "2025-12-31"
+    assert payload["meta"]["freshness"]["as_of"] is None
+    assert payload["meta"]["freshness"]["basis"] == "unknown"
+    if section == "top10":
+        assert calls == [("top10", "sh600519", "20251231")]
+        assert data["top10_count"] == int(has_rows)
+        if has_rows:
+            assert data["top10"][0]["change_status"] == "unchanged"
+    else:
+        assert calls == [("change", "20251231")]
+        assert data["change_count"] == (2 if has_rows else 0)
+        if has_rows:
+            assert [row["new_hold"] for row in data["change"]] == [0, None]
+
+
+def test_shareholder_freshness_keeps_explicit_source_date_when_available(monkeypatch):
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    monkeypatch.setattr(ShareholderChangeUseCase, "execute", lambda _self, _request: {
+        "report_date": "2025-12-31",
+        "meta": {"source_date": "2026-02-27"},
+    })
+    result = create_server(profile_override="full").call_tool("shareholder_change", {
+        "include": ["change"], "quarter": "20254",
+    })
+    assert result["success"]
+    assert result["meta"]["freshness"]["as_of"] == "2026-02-27"
