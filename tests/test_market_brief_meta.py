@@ -55,9 +55,9 @@ class _Provider:
 
             raise ProviderError("PROVIDER_UNAVAILABLE", "pool failed", retryable=True)
         mapping = {
-            "limit_up": [{"symbol": "600000.SH"}] * 3,
+            "limit_up": [{"symbol": f"60000{i}.SH"} for i in range(3)],
             "limit_down": [{"symbol": "600001.SH"}],
-            "strong": [{"symbol": "600002.SH"}] * 5,
+            "strong": [{"symbol": f"60001{i}.SH"} for i in range(5)],
         }
         return mapping[pool_type]
 
@@ -331,7 +331,7 @@ def test_market_brief_preserves_unknown_and_zero_in_breadth_comparisons(monkeypa
         count = {"limit_up": up_count, "limit_down": down_count, "strong": 0}[pool_type]
         if count is None:
             raise ProviderError("PROVIDER_UNAVAILABLE", "pool unavailable", retryable=True)
-        return [{"symbol": "600001.SH"}] * count
+        return [{"symbol": f"60000{i}.SH"} for i in range(count)]
 
     monkeypatch.setattr(provider, "get_market_pool", get_pool)
     request = MarketBriefRequest(include_pools=True)
@@ -605,3 +605,35 @@ def test_historical_brief_uses_reported_or_calendar_aligned_previous_close(monke
     # The historical-bars endpoint retains its legacy preceding-row behavior.
     history = provider.get_history("000001.SH", "index", "1d", start=d1, end=target, limit=2)
     assert len(history) == 1 and history[0].prev_close == 100
+
+
+def test_brief_deduplicates_only_identical_pool_observations_before_count_and_limit(monkeypatch):
+    from cn_stock_mcp.app.models.market_pool import MarketPoolItem
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    a = MarketPoolItem(symbol="600001.SH", name="Fixture A", price=11, extra={"one": 1, "two": 2})
+    # Mapping order from the wire is not evidence of a different observation.
+    replay = a.model_copy(update={"extra": {"two": 2, "one": 1}})
+    b = MarketPoolItem(symbol="600002.SH", name="Fixture B", price=12)
+    conflict = a.model_copy(update={"price": 12})
+    pools = {
+        "limit_up": [a, replay, b],
+        "limit_down": [],
+        "strong": [a, conflict],
+    }
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    monkeypatch.setattr(
+        usecase.router.providers["akshare"], "get_market_pool", lambda pool_type, trade_date: pools[pool_type],
+    )
+
+    brief = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=True, top_n=2))
+
+    assert brief["pools"]["limit_up"]["count"] == 2
+    assert brief["pools"]["limit_up"]["top_items"] == [a, b]
+    assert brief["pools"]["limit_down"]["count"] == 0 and brief["pools"]["limit_down"]["available"]
+    assert brief["breadth"]["limit_up_down_spread"] == 2
+    assert brief["pools"]["strong"]["count"] == 2
+    assert brief["pools"]["strong"]["top_items"] == [a, conflict]
+    assert brief["pools"]["limit_up"]["source"] == "akshare"
+    assert len(pools["limit_up"]) == 3

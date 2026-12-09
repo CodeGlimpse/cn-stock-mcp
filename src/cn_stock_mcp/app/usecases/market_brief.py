@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from math import isfinite
 
+from cn_stock_mcp.app.models.market_pool import MarketPoolItem
 from cn_stock_mcp.app.models.quote import Quote
 from cn_stock_mcp.app.services.data_freshness import build_data_freshness
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
@@ -17,6 +19,7 @@ from cn_stock_mcp.app.services.metric_schema import (
 )
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.security import redact_sensitive_text
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
 from cn_stock_mcp.providers.errors import ProviderError
 
 
@@ -65,6 +68,27 @@ class MarketBriefUseCase:
                 excluded[symbol] = reason
 
         return {**payload, "indices": included}, excluded
+
+    @staticmethod
+    def _distinct_pool_observations(items: list) -> list:
+        # Duplicate observations from one pool do not add to its breadth.
+        # Preserve differing observations (including conflicts) and order.
+        seen: set[str] = set()
+        distinct = []
+        for item in items:
+            row = item.model_dump() if isinstance(item, MarketPoolItem) else item
+            symbol = row.get("symbol") if isinstance(row, dict) else None
+            if isinstance(symbol, str) and normalize_qualified_search_symbol(symbol) == symbol:
+                try:
+                    key = json.dumps(row, sort_keys=True, separators=(",", ":"))
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    if key in seen:
+                        continue
+                    seen.add(key)
+            distinct.append(item)
+        return distinct
 
     def execute(self, request):
         requested_trade_date = request.trade_date or as_shanghai_time(datetime.now(timezone.utc)).date().isoformat()
@@ -162,6 +186,7 @@ class MarketBriefUseCase:
                     items = []
                     pool_errors.append({"pool_type": pool_type, **serialize_exception(exc)})
                     pool_meta = None
+                items = self._distinct_pool_observations(items)
                 top_items = items[: request.top_n] if request.top_n else items
                 pools[pool_type] = {
                     "count": len(items) if pool_meta is not None else None,
