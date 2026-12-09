@@ -1,6 +1,7 @@
 from datetime import date, datetime
 import time
 from collections.abc import Mapping
+from math import isfinite
 
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -64,10 +65,10 @@ class StockHistoryUseCase:
         bounded_daily = daily and bool(request.start_date or request.end_date)
         start = date.fromisoformat(request.start_date) if bounded_daily and request.start_date else None
         end = date.fromisoformat(request.end_date) if bounded_daily and request.end_date else None
-        excluded_rows = duplicate_rows = conflicting_attempts = 0
+        excluded_rows = duplicate_rows = conflicting_attempts = unobserved_rows = 0
 
         def load(provider):
-            nonlocal excluded_rows, duplicate_rows, conflicting_attempts
+            nonlocal excluded_rows, duplicate_rows, conflicting_attempts, unobserved_rows
             fetch = getattr(provider, "get_daily_history_for_validation", None) if daily else None
             rows = (fetch or provider.get_history)(
                 symbol=resolved.symbol,
@@ -88,8 +89,13 @@ class StockHistoryUseCase:
                 if bounded_daily and (day is None or (start and day < start) or (end and day > end)):
                     excluded_rows += 1
                     continue
+                values = _daily_values(row)
+                # A previous close alone can be derived from an earlier
+                # session. It does not establish an observation on this day.
+                if not any(type(value) in (int, float) and isfinite(value) for value in values[:-1]):
+                    unobserved_rows += 1
+                    continue
                 if day is not None:
-                    values = _daily_values(row)
                     if day in sessions:
                         if values != sessions[day]:
                             conflicting_attempts += 1
@@ -115,6 +121,12 @@ class StockHistoryUseCase:
             if fallback_meta.last_error is not None:
                 error = fallback_meta.last_error
                 raise ProviderError(error["error_code"], error["message"], retryable=error["retryable"])
+            if unobserved_rows:
+                raise ProviderError(
+                    "PROVIDER_BAD_RESPONSE",
+                    f"No returned daily history bars for {resolved.symbol} have usable market observations",
+                    retryable=True,
+                )
             if excluded_rows:
                 raise ProviderError(
                     "PROVIDER_BAD_RESPONSE",
@@ -156,6 +168,8 @@ class StockHistoryUseCase:
                 "excluded_rows_across_attempts": excluded_rows,
             }
 
+        if unobserved_rows:
+            meta["unobserved_daily_rows_across_attempts"] = unobserved_rows
         if duplicate_rows:
             meta["duplicate_daily_rows_across_attempts"] = duplicate_rows
         if conflicting_attempts:

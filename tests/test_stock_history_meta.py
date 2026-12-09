@@ -4,6 +4,7 @@ from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
 class _Bar:
     def __init__(self, t: str):
         self.time = t
+        self.close = 10.0
 
 
 class _Provider:
@@ -310,3 +311,61 @@ def test_validation_prev_close_uses_only_distinct_unambiguous_observed_sessions(
                 Bar(time="2026-05-02", close=10), Bar(time="2026-05-03", close=11, prev_close=6)]
     AKShareProvider._fill_distinct_daily_prev_close(conflict)
     assert [bar.prev_close for bar in conflict] == [None, None, None, 6]
+
+
+def test_daily_history_without_observations_tries_fallback_and_is_not_known_empty(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    use_case.router = _Router()
+    rows = {
+        "zhitu": [
+            Bar(time="2026-05-12", close=float("inf")),
+            Bar(time="2026-05-13", prev_close=10),
+        ],
+        "akshare": [Bar(time="2026-05-13", turnover=0)],
+    }
+    monkeypatch.setattr(use_case.router, "get_provider", lambda name: SimpleNamespace(
+        get_history=lambda **_: rows[name],
+    ))
+    request = StockHistoryRequest(symbol="600001.SH", interval="1d", limit=1)
+
+    recovered = use_case.execute(request)
+    assert recovered["source"] == "akshare" and recovered["meta"]["used_fallback"]
+    assert recovered["meta"]["unobserved_daily_rows_across_attempts"] == 2
+    assert recovered["items"][0].turnover == 0
+    rows["akshare"].clear()
+    with pytest.raises(ProviderError) as invalid:
+        use_case.execute(request)
+    assert invalid.value.code == "PROVIDER_BAD_RESPONSE" and invalid.value.retryable
+    rows["zhitu"].clear()
+    with pytest.raises(ProviderError) as empty:
+        use_case.execute(request)
+    assert empty.value.code == "PROVIDER_EMPTY"
+
+
+def test_daily_history_placeholder_does_not_consume_limit_or_conflict_with_observation(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.models.bar import Bar
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    use_case = StockHistoryUseCase()
+    use_case.router = _Router()
+    observed = Bar(time="2026-05-12", close=10)
+    rows = [Bar(time="2026-05-12"), observed, Bar(time="2026-05-13", prev_close=10)]
+    monkeypatch.setattr(use_case.router, "get_provider", lambda name: SimpleNamespace(
+        get_history=lambda **_: rows if name == "zhitu" else [],
+    ))
+    result = use_case.execute(StockHistoryRequest(
+        symbol="600001.SH", interval="1d", start_date="2026-05-12", end_date="2026-05-13", limit=1,
+    ))
+    assert result["source"] == "zhitu" and result["items"] == [observed]
+    assert result["meta"]["unobserved_daily_rows_across_attempts"] == 2
+    assert result["meta"]["date_scope"]["excluded_rows_across_attempts"] == 0
