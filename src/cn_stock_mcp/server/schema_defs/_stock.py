@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from cn_stock_mcp.app.services.data_freshness import DEFAULT_MAX_QUOTE_AGE_SECONDS, MAX_QUOTE_AGE_SECONDS
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -14,7 +14,7 @@ from ._types import AdjustType, ProviderName, SecType
 
 
 class StockSearchRequest(BaseModel):
-    query: str = Field(min_length=1)
+    query: Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
     sec_types: list[SecType] | None = None
     market: Literal["CN"] = "CN"
     limit: int = Field(default=10, ge=1, le=50)

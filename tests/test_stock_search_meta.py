@@ -32,6 +32,22 @@ class _Router:
         return self.providers[name]
 
 
+def test_search_request_strips_edge_whitespace_without_altering_name_tokens():
+    from cn_stock_mcp.server.mcp_server import create_server
+    from cn_stock_mcp.server.schemas import StockSearchRequest
+
+    assert StockSearchRequest(query=" \t合成  ETF\u3000\n").query == "合成  ETF"
+    assert StockSearchRequest(query=" 合成ETF ").query == "合成ETF"
+    assert StockSearchRequest(query=" \t000001.SH ").query == "000001.SH"
+
+    server = create_server(profile_override="retail_v1_preview")
+    server.tools["stock_search"].handler = lambda _request: pytest.fail("blank should not reach the provider")
+    for query in ("", " \t\u3000\n"):
+        error = server.call_tool("stock_search", {"query": query})["error"]
+        assert error["error_code"] == "INVALID_ARGUMENT"
+        assert error["details"][0]["loc"] == ["query"]
+
+
 def test_stock_search_response_contains_meta_and_fallback_source():
     uc = StockSearchUseCase()
     uc.router = _Router()
