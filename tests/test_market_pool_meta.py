@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.market_pool import MarketPoolUseCase
 
 
@@ -195,3 +197,52 @@ def test_market_pool_does_not_treat_an_uncovered_day_as_closed(monkeypatch):
         usecase.execute(SimpleNamespace(pool_type="limit_up", trade_date="2026-05-11", limit=1, provider="zhitu"))
     assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
     assert not provider.pool_calls
+
+
+@pytest.mark.parametrize(
+    "primary_state, fallback_state, count, source",
+    [
+        ("empty", "empty", 0, "zhitu"),
+        ("empty", "failed", 0, "zhitu"),
+        ("empty", "positive", 1, "akshare"),
+        ("failed", "empty", None, None),
+        ("absent", "empty", None, None),
+    ],
+)
+def test_market_pool_only_retains_confirmed_empty_source(
+    monkeypatch, primary_state, fallback_state, count, source
+):
+    from types import SimpleNamespace
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    uc = MarketPoolUseCase()
+    uc.router = _Router()
+    calls = []
+
+    def pool_result(name, state):
+        def load(**kwargs):
+            calls.append((name, kwargs["trade_date"]))
+            if state == "failed":
+                raise ProviderError("PROVIDER_UNAVAILABLE", "source unavailable", retryable=True)
+            if state == "positive":
+                return [_Item("600519.SH", price=10)]
+            return [] if state == "empty" else None
+        return load
+
+    for name, state in (("zhitu", primary_state), ("akshare", fallback_state)):
+        monkeypatch.setattr(uc.router.providers[name], "get_market_pool", pool_result(name, state))
+    request = SimpleNamespace(pool_type="limit_up", trade_date="2026-05-03", limit=1, provider="zhitu")
+
+    if count is None:
+        with pytest.raises(ProviderError) as error:
+            uc.execute(request)
+        assert error.value.code == "PROVIDER_EMPTY" and error.value.retryable
+    else:
+        result = uc.execute(request)
+        assert result["count"] == result["total_count"] == count
+        assert len(result["items"]) == count and result["source"] == source
+        assert result["requested_trade_date"] == "2026-05-03" and result["trade_date"] == "2026-04-30"
+        assert result["meta"]["calendar"]["adjusted_to_previous_trading_day"]
+        assert result["meta"]["attempted"] == ["zhitu", "akshare"]
+    assert calls == [("zhitu", "2026-04-30"), ("akshare", "2026-04-30")]

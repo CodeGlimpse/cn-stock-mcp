@@ -126,21 +126,26 @@ class MarketPoolUseCase:
             sec_type="stock",
             preferred=(getattr(request, "provider", None) or "zhitu"),
         )
+        def load_pool(provider):
+            items = provider.get_market_pool(pool_type=request.pool_type, trade_date=effective_trade_date)
+            # Zhitu returns [] only from an explicit list shape; the AKShare
+            # adapter cannot distinguish an absent pool from an empty one.
+            if not items and not (provider.name == "zhitu" and items == []):
+                raise ProviderError(
+                    "PROVIDER_EMPTY",
+                    f"No {request.pool_type} pool rows returned for {effective_trade_date}",
+                    retryable=True,
+                )
+            return items
+
+        # Keep preferring a nonempty fallback, but retain a confirmed zero if
+        # enabled alternatives have no usable observation.
         items, fallback_meta = run_with_fallback_meta(
             self.router,
             selection,
-            lambda provider: provider.get_market_pool(
-                pool_type=request.pool_type,
-                trade_date=effective_trade_date,
-            ),
+            load_pool,
             should_fallback_result=lambda value: not value,
         )
-        if not items:
-            raise ProviderError(
-                "PROVIDER_EMPTY",
-                f"No {request.pool_type} pool rows returned for {effective_trade_date}",
-                retryable=True,
-            )
         items = self._annotate_anomalies(items)
         # Cache the full result before applying limit
         cached_result = {
