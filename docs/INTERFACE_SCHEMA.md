@@ -428,6 +428,8 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 `stock_snapshot` 的 `meta.section_coverage.<symbol>.events` 用 `status` 区分三个事件输入全部完成（`complete`）、部分完成（`partial`）和均不可用（`unavailable`）。`inputs` 按 `dividends`、`unlocks`、`quarter_profits` 标注供应商已返回记录（`reported`）、已确认空列表（`confirmed_empty`）或不可用（`unavailable`）。旧的事件数组仍保留；不可用的空数组不表示没有事件。至少一个输入完成时 `present` 为 true，不代表覆盖全部市场事件或确认事件日期。错误详情仍见 `errors`。
 
+`stock_snapshot` 的 `meta.section_coverage.<symbol>.risk` 单独记录解禁风险分区的数据覆盖。`reported` 表示取得了解禁记录，即使个别解禁日未知；`confirmed_empty`（`risk_tags` 含 `unlock_listing_confirmed_empty`）只说明已查询数据源明确返回空列表，不表示没有未来解禁或其他风险。`unavailable` 的 `present` 为 false，并列入 `missing_fields`，即使其他分区正常、为兼容性仍返回带 `risk_data_unavailable` 的风险对象。
+
 
 命令行 `--tool --payload` 与 `--validate-tool` 都要求 JSON 对象，拒绝 `NaN`、`Infinity` 等非法 JSON 常量以及在运行时溢出为非有限值的数字（例如 `1e999`）。无效输入不发起查询；合法的 `0` 仍用于筛选与计算。
 

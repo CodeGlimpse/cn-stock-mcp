@@ -270,7 +270,12 @@ class StockSnapshotUseCase:
                     unlock_risk = profile.get("unlock_risk")
                     risk_tags = []
                     if unlock_risk is None:
-                        risk_tags.append("risk_data_unavailable")
+                        profile_sections_status = (profile.get("meta") or {}).get("sections") or {}
+                        if profile_sections_status.get("unlocks") == "ok" and profile.get("unlocks") == []:
+                            # Only a completed empty listing is positive evidence about this source.
+                            risk_tags.append("unlock_listing_confirmed_empty")
+                        else:
+                            risk_tags.append("risk_data_unavailable")
                     else:
                         has_future_unlock = unlock_risk.get("has_future_unlock")
                         if has_future_unlock is True:
@@ -476,6 +481,14 @@ class StockSnapshotUseCase:
             for section in include:
                 if section == "events":
                     coverage = self._event_coverage(item)
+                elif section == "risk":
+                    risk = item["risk"] or {}
+                    status = "unavailable"
+                    if risk.get("unlock_risk") is not None:
+                        status = "reported"
+                    elif "unlock_listing_confirmed_empty" in (risk.get("risk_tags") or []):
+                        status = "confirmed_empty"
+                    coverage = {"present": status != "unavailable", "status": status}
                 else:
                     coverage = {"present": item.get(section) is not None and not (
                         section == "financial" and unavailable_financial

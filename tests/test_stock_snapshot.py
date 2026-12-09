@@ -334,6 +334,8 @@ def test_snapshot_propagates_only_relevant_profile_failures_without_losing_rows(
     assert item["events"]["dividends"] == [{"announce_date": "2026-04-01"}]
     assert item["valuation"]["price"] == 100
     assert item["risk"]["risk_tags"] == ["risk_data_unavailable"]
+    assert combined["meta"]["section_coverage"][sym]["risk"] == {"present": False, "status": "unavailable"}
+    assert f"{sym}.risk" in combined["meta"]["missing_fields"]
     assert combined["errors"] == item["errors"]
     assert {(e["section"], e["profile_section"]) for e in combined["errors"]} == {
         ("events", "unlocks"), ("risk", "unlocks"),
@@ -593,6 +595,29 @@ def test_snapshot_reports_unverified_unlock_schedule_without_suppressing_known_f
         result = usecase.execute(StockSnapshotRequest(symbols=["000001.SZ"], include=["risk"]))
         assert not result["partial_failure"]
         assert result["items"][0]["risk"] == {"unlock_risk": assessment, "risk_tags": expected_tags}
+        assert result["meta"]["section_coverage"]["000001.SZ"]["risk"] == {"present": True, "status": "reported"}
+
+
+@pytest.mark.parametrize("include", [["risk"], ["events", "risk"]])
+def test_snapshot_risk_preserves_a_confirmed_empty_unlock_listing(include):
+    class Profile(_Profile):
+        def execute(self, request):
+            result = super().execute(request)
+            result.update(unlocks=[], unlock_risk=None, meta={"sections": {"unlocks": "ok"}})
+            return result
+
+    symbol = "000001.SZ"
+    usecase = StockSnapshotUseCase()
+    usecase.profile = Profile()
+    result = usecase.execute(StockSnapshotRequest(symbols=[symbol], include=include))
+    assert result["items"][0]["risk"] == {
+        "unlock_risk": None, "risk_tags": ["unlock_listing_confirmed_empty"],
+    }
+    assert result["meta"]["section_coverage"][symbol]["risk"] == {"present": True, "status": "confirmed_empty"}
+    assert f"{symbol}.risk" not in result["meta"]["missing_fields"]
+    assert not result["partial_failure"]
+    if "events" in include:
+        assert result["meta"]["section_coverage"][symbol]["events"]["inputs"]["unlocks"] == "confirmed_empty"
 
 
 def test_snapshot_event_coverage_distinguishes_failed_and_confirmed_empty_inputs():
