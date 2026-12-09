@@ -201,3 +201,73 @@ def test_stock_quote_missing_batch_symbol_tries_alternate_provider_after_interna
     recovered = next(item for item in result["meta"]["per_symbol"] if item["symbol"] == "000001.SZ")
     assert recovered["final_provider"] == "akshare"
     assert recovered["used_fallback"] is True
+
+
+def test_quote_batch_preserves_alias_slots_and_exact_literal_dedup_with_fallback():
+    batch = _MockBatchProvider(
+        [Quote(symbol="600519.SH", sec_type="stock", source="zhitu", price=11)],
+        {"batch_attempted": True},
+    )
+    fallback_calls = []
+
+    def alternate_quote(symbol, sec_type):
+        fallback_calls.append(symbol)
+        return Quote(symbol=symbol, sec_type=sec_type, source="akshare", price=22)
+
+    usecase = StockQuoteUseCase()
+    usecase.router = _MockRouter(batch)
+    usecase.router.get_provider = lambda name: (
+        batch if name == "zhitu" else SimpleNamespace(get_quote=alternate_quote)
+    )
+    request = StockQuoteRequest(
+        symbols=["SH600519", "000001.SZ", "SH600519", "600519.sh"], sec_type="stock",
+    )
+    assert request.symbols == ["SH600519", "000001.SZ", "600519.sh"]
+
+    result = usecase.execute(request)
+
+    assert [(row.symbol, row.price, row.source) for row in result["items"]] == [
+        ("600519.SH", 11, "zhitu"), ("000001.SZ", 22, "akshare"), ("600519.SH", 11, "zhitu"),
+    ]
+    assert not result["partial_failure"] and fallback_calls == ["000001.SZ"]
+    assert [row["symbol"] for row in result["meta"]["per_symbol"]] == request.symbols
+    assert [row["used_fallback"] for row in result["meta"]["per_symbol"]] == [False, True, False]
+
+
+def test_quote_metadata_aligns_failed_and_invalid_slots_with_freshness():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.server.mcp_server import MCPServerStub, MCPTool
+
+    calls = []
+
+    def quote(symbol, sec_type):
+        calls.append(symbol)
+        if len(calls) == 1:
+            raise ProviderError("PROVIDER_TIMEOUT", "synthetic timeout", retryable=True)
+        return Quote(symbol=symbol, sec_type=sec_type, source="akshare", price=11 if symbol == "830001.BJ" else 22)
+
+    usecase = StockQuoteUseCase()
+    usecase.quote_cache = CacheService(maxsize=16, ttl=10)
+    usecase.router = SimpleNamespace(
+        choose_provider=lambda **_: ProviderSelection(primary="akshare", fallback=[]),
+        get_provider=lambda _: SimpleNamespace(get_quote=quote),
+    )
+    server = MCPServerStub(name="test", version="1")
+    server.register_tool(MCPTool(
+        name="stock_quote", description="", input_model=StockQuoteRequest, handler=usecase.execute,
+    ))
+    symbols = ["bj830001", "000001.SH", "830002.BJ", "830001.bj"]
+    result = server.call_tool("stock_quote", {"symbols": symbols, "sec_type": "stock", "fields": ["price"]})
+    assert result["success"]
+    data = result["data"]
+    assert [(row["symbol"], row["price"]) for row in data["items"]] == [("830002.BJ", 22), ("830001.BJ", 11)]
+    assert data["partial_failure"] is True
+    assert {row["symbol"]: row["error_code"] for row in data["errors"]} == {
+        "bj830001": "PROVIDER_TIMEOUT", "000001.SH": "INVALID_ARGUMENT",
+    }
+    assert [row["symbol"] for row in data["meta"]["per_symbol"]] == symbols
+    assert [row["provider_used"] for row in data["meta"]["per_symbol"]] == [None, None, "akshare", "akshare"]
+    assert [(row["requested_symbol"], row["present"]) for row in result["meta"]["freshness"]["per_item"]] == list(
+        zip(symbols, [False, False, True, True]),
+    )

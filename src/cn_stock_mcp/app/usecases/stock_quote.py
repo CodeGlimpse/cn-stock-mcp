@@ -390,15 +390,12 @@ class StockQuoteUseCase:
                         }
                     )
 
-        # Batch fallback paths can append recovered symbols after the primary
-        # batch items. Preserve the caller's requested order in both data and
-        # per-symbol metadata so hosts can correlate rows deterministically.
-        requested_order = {resolved.symbol: index for index, (_, resolved) in enumerate(resolved_symbols)}
-        def _quote_symbol(quote):
-            return quote.get("symbol", "") if isinstance(quote, Mapping) else getattr(quote, "symbol", "")
-
-        items.sort(key=lambda quote: requested_order.get(_quote_symbol(quote), len(requested_order)))
-        meta_items.sort(key=lambda entry: requested_order.get(entry.get("resolved_symbol"), len(requested_order)))
+        # Successful rows (including fallbacks) are already appended in
+        # request order. Only metadata needs reordering: failed resolution is
+        # recorded first. The input model deduplicates literal repeats, not
+        # distinct aliases for the same security, so use the original strings.
+        requested_order = {symbol: index for index, symbol in enumerate(request.symbols)}
+        meta_items.sort(key=lambda entry: requested_order[entry["symbol"]])
 
         requested_fields = list(getattr(request, "fields", None) or [])
         if requested_fields:
