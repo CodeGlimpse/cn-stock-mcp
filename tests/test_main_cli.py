@@ -122,6 +122,34 @@ def test_main_describe_tool_prints_catalog_entry(monkeypatch, capsys):
     assert '"name": "stock_quote"' in capsys.readouterr().out
 
 
+
+@pytest.mark.parametrize("tool", ["", "no_such_local_tool"], ids=["blank", "unknown"])
+def test_main_describe_missing_tool_prints_json_and_fails(tool, capsys):
+    import json
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--describe-tool", tool])
+    assert exc.value.code == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "TOOL_NOT_FOUND"
+
+
+@pytest.mark.parametrize("tool", ["", "no_such_local_tool"], ids=["blank", "unknown"])
+def test_main_call_missing_tool_prints_json_and_fails(tool, capsys):
+    import json
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--tool", tool, "--payload", "{}"])
+    assert exc.value.code == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["success"] is False
+    assert result["error"]["error_code"] == "TOOL_NOT_FOUND"
+
+
+def test_main_without_command_prints_ready(capsys):
+    cli.main([])
+    assert capsys.readouterr().out == "cn-stock-mcp ready\n"
+
+
 def test_main_docs_path_prints_customer_docs_location(monkeypatch, capsys, tmp_path):
     docs = tmp_path / "docs"
     docs.mkdir()

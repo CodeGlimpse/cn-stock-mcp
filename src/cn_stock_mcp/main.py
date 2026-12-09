@@ -283,7 +283,7 @@ def main(argv: list[str] | None = None) -> None:
         print(dumps_json(app.list_tools(detailed=args.json), indent=2))
         return
 
-    if args.describe_tool:
+    if args.describe_tool is not None:
         description = app.describe_tool(args.describe_tool)
         if description is None:
             print(
@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> None:
         print(dumps_json(description, indent=2))
         return
 
-    if args.tool:
+    if args.tool is not None:
         try:
             payload = _load_cli_json(args.payload if args.payload is not None else "{}")
         except (ValueError, RecursionError):
