@@ -11,7 +11,7 @@
 | `block_trade` | `akshare` | Get block trade (大宗交易) data: daily trade detail with buyer/seller broker, daily stock summary with discount rate, industry aggregation, broker success-rate ranking, and active stock tracking. Supports date range and period-based queries. |
 | `capital_flow` | `akshare` | Get capital flow data: market-level, individual stock, or sector (industry/concept) fund flow ranking. |
 | `convertible_bond` | `akshare` | Get convertible bond (可转债) data: real-time snapshot with double-low/premium/YTM, call/redeem monitoring, and bond index history. Supports double-low strategy screening and call-status filtering. |
-| `derivatives_data` | `akshare` | Get derivatives data: futures real-time quotes and history, option contract lists (SSE/SZSE), and QVIX implied volatility index. Supports multiple futures symbols and QVIX underlyings. |
+| `derivatives_data` | `akshare` | Get derivatives data: a sample of Sina PTA futures quotes, daily futures history for a selected symbol, SSE/SZSE option contract lists, and QVIX for supported underlyings. |
 | `disclosure_calendar` | `akshare` | Get disclosure calendar (披露日历): financial report disclosure schedule with first-scheduled date, change history, and actual disclosure date. Filter by market, period, status (disclosed/pending/changed). |
 | `dividend_rank` | `akshare` | Get dividend data (股息率/分红排名): market-wide historical dividend ranking by cumulative/average yield, per-report-period dividend plan with yield/EPS/BVPS, and per-stock historical dividend detail. Supports sorting and filtering. |
 | `dragon_tiger` | `akshare` | Get dragon-tiger board (龙虎榜) data: daily listed stocks with buy/sell detail, institution participation, active broker tracking, broker success-rate ranking, and stock board statistics. |
@@ -537,8 +537,9 @@ Input schema：
 ### `derivatives_data`
 
 Each requested section is independent; `option_list.SSE` and `option_list.SZSE` are reported separately in `section_status`. A provider error does not erase a successful peer. `empty` means that section returned no rows, while `ok` can still have no displayed rows after an option-side filter. `error` is not evidence of an empty market.
+`futures_symbol` selects only `futures_hist`. The spot rows and headline change counts cover only the returned PTA sample. They neither identify main contracts nor measure the whole futures market.
 
-Get derivatives data: futures real-time quotes and history, option contract lists (SSE/SZSE), and QVIX implied volatility index. Supports multiple futures symbols and QVIX underlyings.
+Get derivatives data: a sample of Sina PTA futures quotes, daily futures history for a selected symbol, SSE/SZSE option contract lists, and QVIX for supported underlyings.
 
 Provider route: `akshare`; fallback: `none`
 
@@ -583,7 +584,7 @@ Input schema：
     },
     "futures_symbol": {
       "default": "RB0",
-      "description": "期货合约代码，如 RB0=螺纹钢主力, I0=铁矿石主力, AU0=黄金主力",
+      "description": "仅用于 futures_hist 的期货合约代码，如 RB0、I0、AU0；futures_spot 当前仅取新浪 PTA 品种",
       "title": "Futures Symbol",
       "type": "string"
     },

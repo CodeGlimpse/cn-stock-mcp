@@ -138,10 +138,9 @@ def build_derivatives_summary_text(
     parts: list[str] = []
 
     if futures_spot:
-        parts.append(f"期货主力{len(futures_spot)}只")
         up = [f for f in futures_spot if f.change_percent is not None and f.change_percent > 0]
         down = [f for f in futures_spot if f.change_percent is not None and f.change_percent < 0]
-        parts.append(f"涨{len(up)}跌{len(down)}")
+        parts.append(f"PTA期货行情样本{len(futures_spot)}条（上涨{len(up)}条、下跌{len(down)}条）")
 
     if futures_hist:
         latest = futures_hist[-1]

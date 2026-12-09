@@ -144,14 +144,15 @@ class TestAdaptQVIXRow:
 # ── Summary ───────────────────────────────────────────────────────
 
 class TestBuildDerivativesSummaryText:
-    def test_futures_spot(self):
+    def test_futures_spot_summary_counts_only_the_returned_pta_sample(self):
         items = [
-            FuturesSpotItem(symbol="TA0", name="PTA连续", change_percent=-0.5),
-            FuturesSpotItem(symbol="RB0", name="螺纹钢主力", change_percent=1.2),
+            FuturesSpotItem(symbol="TA2612", change_percent=-0.5, position=20),
+            FuturesSpotItem(symbol="TA2701", change_percent=1.2, position=12),
+            FuturesSpotItem(symbol="TA2702", change_percent=0, volume=0, position=0),
+            FuturesSpotItem(symbol="TA2703", change_percent=None),
         ]
         text = build_derivatives_summary_text(items, [], [], [])
-        assert "期货主力2只" in text
-        assert "涨1跌1" in text
+        assert text == "PTA期货行情样本4条（上涨1条、下跌1条）"
 
     def test_futures_hist(self):
         hist = [
