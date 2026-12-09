@@ -56,7 +56,7 @@
 | `stock_screen` | `akshare` | Screen/filter A-share stocks by market, price range, change percent, volume, turnover, amplitude. Returns sorted results from real-time Sina source. Like a basic stock screener. |
 | `stock_search` | `akshare, zhitu` | Search stocks, indices, funds, or sectors by keyword or code. |
 | `stock_snapshot` | `composite: zhitu, akshare` | Get a bounded multi-source stock snapshot combining quote, recent history, financial summary, valuation, events, and risk tags; no trading actions. |
-| `stock_warrant` | `akshare` | Get option/warrant data (权证/期权): ETF options (50ETF/300ETF/etc), commodity options (4 exchanges), CFFEX index options. Real-time quotes with price/volume/open_interest/strike. |
+| `stock_warrant` | `akshare` | Get option snapshots: a limited ETF quote sample; commodity and index options require compatible AKShare endpoints. Check section_status for availability; quote freshness and field coverage are not guaranteed. |
 | `technical_indicator` | `zhitu, akshare` | Get technical indicator series such as MACD, MA, BOLL, KDJ. |
 | `trading_calendar` | `akshare` | Query China trading-day calendar for review and backtesting workflows. |
 | `valuation_rank` | `composite: akshare, zhitu` | Rank stock valuation using PE/PB and combine with market valuation temperature (PE/PB quantiles, dividend yield). |
@@ -6022,7 +6022,7 @@ Input schema：
 
 ### `stock_warrant`
 
-Get option/warrant data (权证/期权): ETF options (50ETF/300ETF/etc), commodity options (4 exchanges), CFFEX index options. Real-time quotes with price/volume/open_interest/strike.
+Get option snapshots: a limited ETF quote sample; commodity and index options require compatible AKShare endpoints. Check section_status for availability; quote freshness and field coverage are not guaranteed.
 
 Provider route: `akshare`; fallback: `none`
 
