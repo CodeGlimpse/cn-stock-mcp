@@ -699,14 +699,19 @@ class ZhituProvider:
         raise ProviderError("INVALID_ARGUMENT", f"Unsupported mode: {mode}", retryable=False)
 
     @staticmethod
-    def _has_quote_values(quote: Quote) -> bool:
-        # A symbol, name or response timestamp alone is not market data.
-        return any(value is not None and isfinite(value) for value in (
+    def _quote_evidence(quote: Quote) -> tuple[float | None, ...]:
+        # A name or response timestamp alone is not market data. Normalize
+        # nonfinite values to absence for comparison, preserving actual zero.
+        return tuple(value if value is not None and isfinite(value) else None for value in (
             quote.price, quote.open, quote.high, quote.low, quote.prev_close,
             quote.change, quote.change_percent, quote.amplitude, quote.volume,
             quote.turnover, quote.turnover_rate, quote.pe, quote.pb,
             quote.market_cap, quote.float_market_cap,
         ))
+
+    @classmethod
+    def _has_quote_values(cls, quote: Quote) -> bool:
+        return any(value is not None for value in cls._quote_evidence(quote))
 
     def _checked_single_quote(self, raw, symbol, sec_type, *, exchange, board):
         quote = adapt_zhitu_quote(raw, symbol, sec_type, exchange=exchange, board=board)
@@ -821,7 +826,8 @@ class ZhituProvider:
                         raw_list = raw_list.get("data") or raw_list.get("items") or raw_list.get("list") or []
                     if not isinstance(raw_list, list):
                         raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu batch quote returned unexpected payload", retryable=True)
-                    returned_in_batch: set[str] = set()
+                    batch_quotes: dict[str, Quote] = {}
+                    conflicts: set[str] = set()
                     mismatched_codes: set[str] = set()
                     for raw in raw_list:
                         if not isinstance(raw, dict) or not isinstance(identifier := raw.get("dm"), str):
@@ -843,13 +849,25 @@ class ZhituProvider:
                             qualified = next(iter(candidates))
                             code, exchange = qualified.split(".", 1)
                         quote = adapt_zhitu_batch_quote(raw, code, exchange)
-                        if not self._has_quote_values(quote):
+                        evidence = self._quote_evidence(quote)
+                        if all(value is None for value in evidence):
                             continue
                         orig_sym = original_by_symbol[qualified]
-                        returned_in_batch.add(orig_sym)
+                        if orig_sym in conflicts:
+                            continue
+                        previous = batch_quotes.get(orig_sym)
+                        if previous is not None:
+                            if self._quote_evidence(previous) != evidence:
+                                # The batch has no timestamps to establish which
+                                # snapshot is authoritative. Never pick by order.
+                                conflicts.add(orig_sym)
+                                del batch_quotes[orig_sym]
+                            continue
+                        batch_quotes[orig_sym] = quote
+                    for orig_sym, quote in batch_quotes.items():
                         results[orig_sym] = quote
                         self._cache_instrument_name("stock", quote.symbol, quote.name)
-                    missing_after_batch = [orig for orig, _, _ in batch if orig not in returned_in_batch]
+                    missing_after_batch = [orig for orig, _, _ in batch if orig not in batch_quotes]
                     if missing_after_batch:
                         batch_failed = True
                         batch_fallback_used = True
@@ -860,9 +878,13 @@ class ZhituProvider:
                                 "batch_fallback_used": True,
                                 "batch_fallback_mode": "single_quote",
                                 "batch_error": {
-                                    "error_code": "PARTIAL_RESULT",
-                                    "message": "batch source identity did not match the requested security"
-                                    if code in mismatched_codes else "symbol missing from batch response",
+                                    "error_code": "PROVIDER_BAD_RESPONSE" if orig_sym in conflicts else "PARTIAL_RESULT",
+                                    "message": (
+                                        "conflicting quote observations for requested security in batch response"
+                                        if orig_sym in conflicts else
+                                        "batch source identity did not match the requested security"
+                                        if code in mismatched_codes else "symbol missing from batch response"
+                                    ),
                                     "retryable": True,
                                 },
                             })

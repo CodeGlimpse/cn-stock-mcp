@@ -89,3 +89,26 @@ def test_zhitu_get_quotes_batch_missing_symbol_meta_marks_partial():
     assert meta["per_symbol"]["000001.SZ"]["batch_failed"] is True
     assert meta["per_symbol"]["000001.SZ"]["batch_fallback_mode"] == "single_quote"
 
+
+
+def test_conflicting_batch_rows_are_not_resolved_by_response_order():
+    class ConflictingBatch(_UnexpectedBatchZhitu):
+        def _get_json(self, path: str, params=None):
+            if path != "/hs/public/ssjymore":
+                return super()._get_json(path, params)
+            self.paths.append(path)
+            return [
+                {"dm": "sh600519", "p": 1601, "v": 0},
+                {"dm": "600519.SH", "p": 1700, "v": 0},
+                {"dm": "sh600519", "p": 1601, "v": 0},
+                {"dm": "sz000001", "p": 10, "pc": 0},
+                {"dm": "000001.SZ", "p": 10, "pc": 0},
+            ]
+
+    provider = ConflictingBatch()
+    quotes, meta = provider.get_quotes_with_meta(["600519.SH", "000001.SZ"], "stock")
+    assert quotes[0].price == 1600  # independent single quote, not any batch row
+    assert quotes[1].change_percent == 0
+    assert provider.paths == ["/hs/public/ssjymore", "/hs/real/ssjy/600519"]
+    assert meta["per_symbol"]["600519.SH"]["batch_error"]["error_code"] == "PROVIDER_BAD_RESPONSE"
+    assert meta["per_symbol"]["000001.SZ"]["batch_failed"] is False
