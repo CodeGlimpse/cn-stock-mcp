@@ -243,3 +243,36 @@ def test_corporate_history_requires_observed_lists_and_redacts_invalid_envelopes
             rows(malformed, "dividend", fields)
         assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
         assert "synthetic sensitive body" not in str(exc.value)
+
+
+def test_stock_profile_requires_observed_valuation_not_just_a_valid_quote():
+    import pytest
+
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = ZhituProvider.__new__(ZhituProvider)
+    provider._instrument_name_cache = {("stock", "000001.SZ"): "fixture"}
+    raw = {"pc": 0, "v": 25, "t": "2026-12-04 11:00:00"}
+    paths = []
+
+    def get_json(path, params=None):
+        paths.append(path)
+        return {"data": raw}
+
+    provider._get_json = get_json
+    quote = provider.get_quote("000001.SZ", "stock")
+    assert quote.volume == 25 and quote.change_percent == 0
+    with pytest.raises(ProviderError) as caught:
+        provider.get_profile("000001.SZ", include=["valuation"])
+    assert caught.value.code == "PROVIDER_EMPTY"
+    assert caught.value.retryable is True
+
+    # Zero can be independently reported. It is not missing, and an invalid
+    # sibling field must not become a metric or invalidate usable evidence.
+    raw.update({"pe": "NaN", "pb_ratio": 0})
+    valuation = provider.get_profile("000001.SZ", include=["valuation"]).valuation
+    assert valuation is not None
+    assert valuation.pb == 0 and valuation.pe is None
+    assert valuation.price is None and valuation.source == "zhitu"
+    assert paths == ["/hs/real/ssjy/000001"] * 3

@@ -1195,13 +1195,22 @@ class ZhituProvider:
 
         if "valuation" in include:
             quote = self.get_quote(normalized, "stock")
+            values = {
+                field: value
+                for field in ("price", "pe", "pb", "market_cap", "float_market_cap")
+                if (value := getattr(quote, field)) is not None and isfinite(value)
+            }
+            if not values:
+                # A usable quote can carry activity alone, such as volume
+                # or change percentage, without any valuation evidence.
+                raise ProviderError(
+                    "PROVIDER_EMPTY",
+                    "Zhitu quote did not return usable valuation fields",
+                    retryable=True,
+                )
             valuation = ValuationSnapshot(
-                price=quote.price,
-                pe=quote.pe,
-                pb=quote.pb,
-                market_cap=quote.market_cap,
-                float_market_cap=quote.float_market_cap,
                 source=quote.source,
+                **values,
             )
 
         dividend_summary = build_dividend_summary(dividends) if dividends else None
