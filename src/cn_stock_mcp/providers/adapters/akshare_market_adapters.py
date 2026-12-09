@@ -109,6 +109,21 @@ def adapt_akshare_tx_bar_row(row: dict) -> Bar:
     )
 
 
+
+def _pool_streak_count(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    try:
+        count = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(count) or count < 0 or not count.is_integer():
+        return None
+    return int(count)
+
+
 def adapt_akshare_market_pool_row(row: dict, pool_type: str) -> MarketPoolItem:
     """Adapt an EastMoney limit-pool row to the provider-neutral model."""
 
@@ -126,7 +141,8 @@ def adapt_akshare_market_pool_row(row: dict, pool_type: str) -> MarketPoolItem:
         extra={
             "pool_type": pool_type,
             "limit_price": _to_float(row.get("涨停价") or row.get("limit_price")),
-            "limit_count": row.get("连板数") or row.get("涨停统计"),
+            "limit_count": _pool_streak_count(row.get("连板数")),
+            **({"stat": row["涨停统计"]} if "涨停统计" in row else {}),
             "first_limit_time": row.get("首次封板时间"),
             "last_limit_time": row.get("最后封板时间"),
             "industry": row.get("所属行业") or row.get("industry"),

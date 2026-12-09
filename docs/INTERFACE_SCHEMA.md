@@ -240,7 +240,7 @@ Last Updated: 2026-09-05
 - `northbound`：日摘要采用源数据中有沪股通或深股通记录的最新北向交易日。仅在该日两路成交净买额均已知时返回两路合计；缺一路为 `null`，抵销为 `0`。摘要中的成交净买卖额不等同于资金净流入。
 - `stock_financial`：财务数据三层视图（snapshot/history/details）。财务摘要及个股快照复用的同花顺报表数据按报告日和指标核对：重复行的缺失值不覆盖已观测的有效数值（含 0）；同一指标若出现不同的有效数值且不能确认版本，则该值为 `null`，并列入相应 `snapshot` 或 `history` 记录的 `conflicting_fields`。行顺序不作为修订依据。
 - `limit_stat`：短线情绪统计（封板率/连板分布/炸板/昨涨停今继续率；返回 `partial_failure` + `errors` 标记跌停数据获取失败）
-- `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。
+- `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。数据源未报告可用连板数时，`limit_count` 为 `null`，不会用 N/M 代替。
 - `northbound`：北向资金（当日流向/历史；持股排行因 AKShare/东方财富上游接口不可用已下线）
 - `valuation_rank`：估值排名（市场估值温度 + 个股 PE/PB 排名）
 - `index_compose`：指数成分与权重（支持集中度统计；返回 `used_fallback_endpoint` + `endpoint_note` 标记权重接口降级）

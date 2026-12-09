@@ -246,3 +246,32 @@ def test_market_pool_only_retains_confirmed_empty_source(
         assert result["meta"]["calendar"]["adjusted_to_previous_trading_day"]
         assert result["meta"]["attempted"] == ["zhitu", "akshare"]
     assert calls == [("zhitu", "2026-04-30"), ("akshare", "2026-04-30")]
+
+
+@pytest.mark.parametrize(("raw_streak", "expected"), [
+    (0, 0), (8, 8), (2.0, 2), (None, None), (float("nan"), None),
+    (-1, None), (1.5, None), (True, None), ("5/3", None),
+])
+def test_akshare_market_pool_keeps_streak_separate_from_historical_stat(raw_streak, expected):
+    from cn_stock_mcp.providers.adapters.akshare_market_adapters import adapt_akshare_market_pool_row
+
+    item = adapt_akshare_market_pool_row({
+        "代码": "600001", "名称": "Fixture", "最新价": 12.5, "成交额": 1000,
+        "连板数": raw_streak, "涨停统计": "5/3", "所属行业": "Fixture industry",
+    }, "limit_up")
+    assert item.extra["limit_count"] == expected
+    if expected is not None:
+        assert type(item.extra["limit_count"]) is int
+    assert item.extra["stat"] == "5/3"
+    assert (item.symbol, item.price, item.turnover, item.extra["industry"]) == (
+        "600001.SH", 12.5, 1000, "Fixture industry"
+    )
+
+
+def test_akshare_market_pool_without_source_streak_does_not_use_historical_stat():
+    from cn_stock_mcp.providers.adapters.akshare_market_adapters import adapt_akshare_market_pool_row
+
+    strong = adapt_akshare_market_pool_row({"代码": "600001", "涨停统计": "7/2"}, "strong")
+    assert strong.extra["limit_count"] is None and strong.extra["stat"] == "7/2"
+    down = adapt_akshare_market_pool_row({"代码": "600001"}, "limit_down")
+    assert down.extra["limit_count"] is None and "stat" not in down.extra
