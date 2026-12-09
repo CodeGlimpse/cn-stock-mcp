@@ -450,3 +450,47 @@ def test_range_watchlist_freshness_uses_returned_stock_bars_not_benchmarks():
         assert result["data"]["meta"]["range_sample_evidence"]["status"] == state
         assert result["data"]["trade_date"] is None
         assert result["data"]["reviewed_count"] == 2
+
+
+@pytest.mark.parametrize(("ratios", "descending", "expected"), [
+    ([0.0, None], True, ["600001.SH"]),
+    ([None, None], False, []),
+    ([0.0, 2.0], True, ["600002.SH", "600001.SH"]),
+    ([0.0, 2.0], False, ["600001.SH", "600002.SH"]),
+])
+def test_watchlist_ranked_only_uses_cards_with_observed_requested_metric(monkeypatch, ratios, descending, expected):
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    usecase = WatchlistReviewUseCase()
+    symbols = ["600001.SH", "600002.SH"]
+    cards = [
+        {
+            "symbol": symbol, "mode": "range_review", "return": 1.0,
+            "max_drawdown": 0.0, "volume_ratio": ratio, "stats": {},
+            "daily_session_evidence": {"observed_start_date": "2026-05-06", "observed_end_date": "2026-05-13",
+                                       "start_observed": True, "end_observed": True},
+        }
+        for symbol, ratio in zip(symbols, ratios)
+    ]
+    monkeypatch.setattr(usecase.batch_review, "execute", lambda _: {
+        "mode": "range_review", "items": cards, "partial_failure": False,
+        "requested_start_date": "2026-05-06", "requested_end_date": "2026-05-13",
+    })
+    req = WatchlistReviewRequest(
+        symbols=symbols, start_date="2026-05-06", end_date="2026-05-13", sort_by="volume_ratio",
+        descending=descending, top_n=2, return_mode="ranked_only",
+    )
+    ranked = usecase.execute(req)
+    assert [item["symbol"] for item in ranked["items"]] == expected
+    assert ranked["meta"]["ranked_count"] == len(expected)
+    assert ranked["meta"]["filtered_count"] == ranked["reviewed_count"] == 2 and not ranked["partial_failure"]
+    assert ranked["structure"]["coverage_ratio"] == 1.0
+    assert ranked["structure"]["returned_ratio"] == len(expected) / 2
+    assert ranked["meta"]["range_sample_evidence"]["returned_card_count"] == len(expected)
+    assert ranked["meta"]["source_date"] == ("2026-05-13" if expected else None)
+    assert ranked["stats"]["avg_return"] == (1.0 if expected else None)
+    assert (ranked["sentiment"]["label"] == "unknown") is (not expected)
+    full = usecase.execute(req.model_copy(update={"return_mode": "full"}))
+    assert {item["symbol"] for item in full["items"]} == set(symbols)
+    assert full["meta"]["ranked_count"] == full["meta"]["filtered_count"] == 2
+    assert full["structure"]["coverage_ratio"] == full["structure"]["returned_ratio"] == 1.0

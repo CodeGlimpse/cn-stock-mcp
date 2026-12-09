@@ -51,7 +51,11 @@ class WatchlistReviewUseCase:
         filtered_items = self._apply_filters(scored_items, request)
         sorted_items = self._sort_items(filtered_items, request.sort_by, request.descending)
         return_mode = getattr(request, "return_mode", "full")
-        output_items = sorted_items[: request.top_n] if return_mode == "ranked_only" else sorted_items
+        ranked_only = return_mode == "ranked_only"
+        output_items = (
+            self._rank_by_metric(sorted_items, request.sort_by, request.descending, request.top_n)
+            if ranked_only else sorted_items
+        )
 
         breadth = self._build_breadth(output_items)
         stats = self._build_stats(output_items)
@@ -155,7 +159,7 @@ class WatchlistReviewUseCase:
                 },
                 "filtered_from": len(scored_items),
                 "filtered_count": len(filtered_items),
-                "ranked_count": min(len(sorted_items), request.top_n),
+                "ranked_count": len(output_items) if ranked_only else min(len(sorted_items), request.top_n),
                 "batch_review": {
                     "sort_by": batch_resp.get("sort_by"),
                     "descending": batch_resp.get("descending"),
