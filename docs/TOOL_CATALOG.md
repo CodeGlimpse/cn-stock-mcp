@@ -4842,7 +4842,7 @@ Input schema：
 
 ### `stock_history`
 
-For an explicitly bounded daily request, bar dates must fall within the inclusive Shanghai window. Invalid or out-of-range bars cannot satisfy the provider route; `date_scope` describes the applied bounds, not guaranteed coverage. Unbounded and other interval requests retain their original behavior.
+For an explicitly bounded daily request, bar dates must fall within the inclusive Shanghai window. Minute intervals (`5m`, `15m`, `30m`, `60m`) with explicit calendar-day bounds (`YYYY-MM-DD` or `YYYYMMDD`) also require an actual bar timestamp on an included Shanghai date, before the local limit. A date alone does not verify an intraday timestamp. Invalid or out-of-range bars cannot satisfy the provider route; `date_scope` describes the applied bounds, not guaranteed coverage. Unbounded requests, other interval requests, and minute requests using non-calendar-day bounds retain their original behavior.
 
 Get historical price bars for an instrument.
 

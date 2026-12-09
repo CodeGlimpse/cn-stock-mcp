@@ -45,6 +45,60 @@ class _Resolver:
         return self._Resolved()
 
 
+def test_bounded_minute_stock_history_uses_shanghai_timestamp_before_local_limit():
+    import pytest
+
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+    from cn_stock_mcp.server.schemas import StockHistoryRequest
+
+    class Source(ZhituProvider):
+        def __init__(self):
+            self.rows = [
+                {"t": "20260507T0930+0800", "c": 10.0},
+                {"t": "2026-05-06T20:35:00-05:00", "c": 11.0},
+                {"t": "2026-05-07 09:40:00", "c": 12.0, "a": 0, "v": 0},
+                {"t": "2026-05-07", "c": 13.0},
+                {"t": "2026-05-07T09", "c": 14.0},
+                {"t": "2026-05-08 09:35:00", "c": 15.0},
+            ]
+            self.calls = []
+
+        def _get_json(self, path, params):
+            self.calls.append((path, params))
+            return self.rows
+
+    source = Source()
+    usecase = StockHistoryUseCase()
+    usecase.router = type("Router", (), {
+        "choose_provider": lambda _self, **kwargs: ProviderSelection(primary="zhitu", fallback=[]),
+        "get_provider": lambda _self, name: source,
+    })()
+    args = {"symbol": "600519.SH", "interval": "5m", "start_date": "20260507", "end_date": "2026-05-07"}
+    result = usecase.execute(StockHistoryRequest(**args, limit=1))
+    assert result["count"] == 1 and result["items"][0].close == 12
+    assert result["items"][0].turnover == result["items"][0].volume == 0
+    assert result["meta"]["date_scope"] == {
+        "basis": "observed_intraday_bar_timestamp_date",
+        "timezone": "Asia/Shanghai",
+        "start_date": "2026-05-07",
+        "end_date": "2026-05-07",
+        "excluded_rows_across_attempts": 3,
+    }
+    assert source.calls == [("/hs/history/600519.SH/5/n", {"st": "20260507", "et": "20260507", "lt": 1})]
+
+    assert [bar.close for bar in usecase.execute(StockHistoryRequest(**args, limit=3))["items"]] == [10, 11, 12]
+    source.rows = source.rows[3:]
+    with pytest.raises(ProviderError) as outside:
+        usecase.execute(StockHistoryRequest(**args))
+    assert outside.value.code == "PROVIDER_BAD_RESPONSE"
+    source.rows = []
+    with pytest.raises(ProviderError) as empty:
+        usecase.execute(StockHistoryRequest(**args))
+    assert empty.value.code == "PROVIDER_EMPTY"
+
+
 def test_stock_history_response_contains_meta_and_source_from_fallback():
     uc = StockHistoryUseCase()
     uc.router = _Router()

@@ -2,6 +2,7 @@ from datetime import date, datetime
 import time
 from collections.abc import Mapping
 from math import isfinite
+import re
 
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -11,11 +12,29 @@ from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.providers.errors import ProviderError
 
 
-def _observed_daily_time(item) -> datetime | None:
+def _calendar_day_bound(value: str | None) -> date | None:
+    if value is None:
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    if value in (parsed.isoformat(), parsed.isoformat().replace("-", "")):
+        return parsed
+    return None
+
+
+def _observed_bar_time(item, *, allow_date_only: bool = True) -> datetime | None:
     value = item.get("time") if isinstance(item, Mapping) else getattr(item, "time", None)
     if not isinstance(value, str):
         return None
     try:
+        if not allow_date_only:
+            # Accept basic or extended ISO dates and times, but require at
+            # least minute precision instead of assuming missing time parts.
+            if not re.match(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})[T ][0-9]{2}:?[0-9]{2}", value):
+                return None
+            return as_shanghai_time(datetime.fromisoformat(value))
         if date.fromisoformat(value[:10]).isoformat() != value[:10]:
             return None
         if len(value) == 10 or value[10] in {"T", " "}:
@@ -42,9 +61,10 @@ class StockHistoryUseCase:
         # Existing minute and index routes do not apply a stock adjustment.
         # Keep their longstanding unadjusted result, but report that mode;
         # echoing a requested adjustment as applied is not an observation.
+        intraday = request.interval in {"5m", "15m", "30m", "60m"}
         adjustment_reason = (
             "index_unadjusted_only" if resolved.sec_type == "index"
-            else "intraday_unadjusted_only" if request.interval in {"5m", "15m", "30m", "60m"}
+            else "intraday_unadjusted_only" if intraday
             else None
         )
         effective_adjust = "none" if adjustment_reason else request.adjust
@@ -65,11 +85,25 @@ class StockHistoryUseCase:
         bounded_daily = daily and bool(request.start_date or request.end_date)
         start = date.fromisoformat(request.start_date) if bounded_daily and request.start_date else None
         end = date.fromisoformat(request.end_date) if bounded_daily and request.end_date else None
+        bounded_intraday = False
+        if intraday and (request.start_date or request.end_date):
+            start = _calendar_day_bound(request.start_date)
+            end = _calendar_day_bound(request.end_date)
+            # Leave other literals and the provider's other interval behavior
+            # alone. This check applies only to explicit calendar-day bounds.
+            bounded_intraday = (
+                (request.start_date is None or start is not None)
+                and (request.end_date is None or end is not None)
+            )
         excluded_rows = duplicate_rows = conflicting_attempts = unobserved_rows = 0
 
         def load(provider):
             nonlocal excluded_rows, duplicate_rows, conflicting_attempts, unobserved_rows
-            fetch = getattr(provider, "get_daily_history_for_validation", None) if daily else None
+            fetch = None
+            if daily:
+                fetch = getattr(provider, "get_daily_history_for_validation", None)
+            elif bounded_intraday:
+                fetch = getattr(provider, "get_intraday_history_for_date_scope", None)
             rows = (fetch or provider.get_history)(
                 symbol=resolved.symbol,
                 sec_type=resolved.sec_type,
@@ -79,12 +113,24 @@ class StockHistoryUseCase:
                 limit=request.limit,
                 adjust=effective_adjust,
             )
+            if bounded_intraday and rows:
+                matched = []
+                for row in rows:
+                    observed = _observed_bar_time(row, allow_date_only=False)
+                    day = observed.date() if observed is not None else None
+                    if day is None or (start and day < start) or (end and day > end):
+                        excluded_rows += 1
+                        continue
+                    matched.append(row)
+                # Match the provider's order, but don't let an unverified
+                # trailing row displace an eligible pre-limit observation.
+                return matched[-request.limit:]
             if not daily or not rows:
                 return rows
             matched = []
             sessions: dict[date, tuple] = {}
             for row in rows:
-                observed = _observed_daily_time(row)
+                observed = _observed_bar_time(row)
                 day = observed.date() if observed is not None else None
                 if bounded_daily and (day is None or (start and day < start) or (end and day > end)):
                     excluded_rows += 1
@@ -159,9 +205,9 @@ class StockHistoryUseCase:
                 "reason": adjustment_reason,
             }
 
-        if bounded_daily:
+        if bounded_daily or bounded_intraday:
             meta["date_scope"] = {
-                "basis": "observed_daily_bar_date",
+                "basis": "observed_daily_bar_date" if bounded_daily else "observed_intraday_bar_timestamp_date",
                 "timezone": "Asia/Shanghai",
                 "start_date": start.isoformat() if start else None,
                 "end_date": end.isoformat() if end else None,
