@@ -208,3 +208,81 @@ def test_money_rate_headlines_use_finite_observations_only(raw, expected):
     else:
         assert summary == f"SHIBOR O/N {expected}%；SHIBOR曲线 1 日；拆借利率 {expected}%；FR007 {expected}%；回购利率 1 日"
     assert shibor.overnight == shibor.overnight_change == interbank.rate == interbank.change == repo.FR007 == expected
+
+
+@pytest.mark.parametrize("repo_mode", ["latest", "hist"])
+@pytest.mark.parametrize("observed", [True, False])
+def test_money_rate_limits_and_headlines_require_dated_observations(monkeypatch, repo_mode, observed):
+    from importlib import import_module
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def sdk(function):
+        return import_module(function.__module__)
+
+    def response(payload):
+        return SimpleNamespace(json=lambda: payload)
+
+    def quotes(rate):
+        return {k: [rate, 0] for k in ("O/N", "1W", "2W", "1M", "3M", "6M", "9M", "1Y")}
+
+    def interbank_row(day, rate):
+        return {
+            "REPORT_DATE": day, "REPORT_PERIOD": "隔夜", "IR_RATE": rate, "CHANGE_RATE": 0,
+            "INDICATOR_ID": "001", "LATEST_RECORD": 0, "MARKET": "合成",
+            "MARKET_CODE": "001", "CURRENCY": "CNY", "CURRENCY_CODE": "CNY",
+        }
+
+    def repo_row(day, rate):
+        return {"frValueMap": {"date": day, "FR001": 1.3, "FR007": rate, "FR014": 1.4,
+                               "FDR001": 1.1, "FDR007": 1.2, "FDR014": 1.3}}
+
+    stored_shibor = {"zz-invalid": quotes(9)}
+    interbank_data = [interbank_row(None, 8)]
+    # Each selected source contributes a different invalid date value and valid rate.
+    repo_csv = ["not-a-date,1.3,7,1.4"]
+    repo_history = [repo_row("not-a-date", 7)]
+    if observed:
+        stored_shibor.update({"2030-01-02": quotes(0), "2030-01-01": quotes(1.2)})
+        interbank_data.extend([interbank_row("2030-01-02", -0.25), interbank_row("2030-01-01", 1.2)])
+        repo_csv += ["2030-01-02,1.3,1.35,1.4", "2030-01-01,1.3,1.2,1.4"]
+        repo_history += [repo_row("2030-01-02", 0), repo_row("2030-01-01", 1.2)]
+    monkeypatch.setattr(sdk(akshare.interest_rate_shibor_js), "http", SimpleNamespace(
+        get=lambda **_kwargs: response({"values": stored_shibor}),
+    ))
+    interbank_module = sdk(akshare.interest_rate_interbank_em)
+    monkeypatch.setattr(interbank_module, "http", SimpleNamespace(
+        get=lambda *_args, **_kwargs: response({"result": {"pages": 1, "data": interbank_data}}),
+    ))
+    monkeypatch.setattr(interbank_module, "get_tqdm", lambda: (lambda rows, **_kwargs: rows))
+    monkeypatch.setattr(sdk(akshare.interest_rate_repo_query_cm), "http", SimpleNamespace(
+        get_buffer=lambda _url: BytesIO(("\n".join(repo_csv) + "\n").encode()),
+        post=lambda *_args, **_kwargs: response({"records": repo_history}),
+    ))
+    request = {"include": ["shibor", "interbank", "repo"], "shibor_days": 1,
+               "interbank_days": 1, "repo_mode": repo_mode}
+    if repo_mode == "hist":
+        request.update(start_date="2030-01-01", end_date="2030-01-02")
+    result = create_server(profile_override="full").call_tool("money_rate", request)
+    assert result["success"], result["error"]
+    data = result["data"]
+    if not observed:
+        assert [data[k] for k in ("shibor", "interbank", "repo")] == [[], [], []]
+        assert data["shibor_count"] == data["interbank_count"] == data["repo_count"] == 0
+        assert data["summary"] == "无货币市场利率数据"
+        return
+    assert data["shibor_count"] == data["interbank_count"] == 1
+    assert data["repo_count"] == 2
+    assert [(r["date"], r["overnight"]) for r in data["shibor"]] == [("2030-01-02", 0)]
+    assert [(r["date"], r["rate"]) for r in data["interbank"]] == [("2030-01-02", -0.25)]
+    expected_repo = 1.35 if repo_mode == "latest" else 0.0
+    assert [(r["date"], r["FR007"]) for r in data["repo"]] == [
+        ("2030-01-01", 1.2), ("2030-01-02", expected_repo),
+    ]
+    assert data["summary"] == (
+        f"SHIBOR O/N 0.0%；SHIBOR曲线 1 日；拆借利率 -0.25%；FR007 {expected_repo}%；回购利率 2 日"
+    )

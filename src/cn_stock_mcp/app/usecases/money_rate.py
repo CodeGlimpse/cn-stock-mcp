@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from cn_stock_mcp.app.models.money_rate import MoneyRateResult
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -13,6 +13,28 @@ from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
 )
 
 from cn_stock_mcp.providers.errors import ProviderError
+
+
+def _has_observation_date(value: object) -> bool:
+    text = str(value).strip()
+    try:
+        if len(text) == 8 and text.isascii() and text.isdigit():
+            date.fromisoformat(text)
+        elif len(text) == 10 and text[4:5] == text[7:8] == "-":
+            date.fromisoformat(text)
+        elif len(text) > 10 and text[4:5] == text[7:8] == "-" and text[10] in {" ", "T"}:
+            datetime.fromisoformat(text)
+        else:
+            return False
+    except ValueError:
+        return False
+    return True
+
+
+def _dated_rows(rows: list[dict], date_key: str) -> list[dict]:
+    # The SDK can retain NaT after sorting it last. An undated observation
+    # must not use a recent-day slot or supply the latest headline rate.
+    return [row for row in rows if _has_observation_date(row.get(date_key))]
 
 
 class MoneyRateUseCase:
@@ -44,14 +66,14 @@ class MoneyRateUseCase:
         repo = []
 
         if "shibor" in include:
-            rows = provider.get_shibor_all()
+            rows = _dated_rows(provider.get_shibor_all(), "日期")
             # rows are chronological; take last N days
             if shibor_days and shibor_days < len(rows):
                 rows = rows[-shibor_days:]
             shibor = [adapt_shibor_row(r) for r in rows]
 
         if "interbank" in include:
-            rows = provider.get_interbank_rate(indicator=interbank_indicator)
+            rows = _dated_rows(provider.get_interbank_rate(indicator=interbank_indicator), "报告日")
             if interbank_days and interbank_days < len(rows):
                 rows = rows[-interbank_days:]
             interbank = [adapt_interbank_row(r) for r in rows]
@@ -59,10 +81,9 @@ class MoneyRateUseCase:
         if "repo" in include:
             if repo_mode == "latest":
                 rows = provider.get_repo_rate_latest()
-                repo = [adapt_repo_row(r) for r in rows]
             else:
                 rows = provider.get_repo_rate_hist(start_date=start_date, end_date=end_date)
-                repo = [adapt_repo_row(r) for r in rows]
+            repo = [adapt_repo_row(r) for r in _dated_rows(rows, "date")]
 
         summary = build_money_rate_summary_text(shibor, interbank, repo)
 
