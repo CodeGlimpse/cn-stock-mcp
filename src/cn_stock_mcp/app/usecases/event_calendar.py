@@ -113,12 +113,15 @@ class EventCalendarUseCase:
                                 (d.ex_dividend_date, "ex_dividend_date"),
                                 (d.record_date, "record_date"),
                             )
-                        elif d.ex_dividend_date:
-                            dates = ((d.ex_dividend_date, "ex_dividend_date"),)
-                        elif d.record_date:
-                            dates = ((d.record_date, "record_date"),)
                         else:
-                            dates = ((d.announce_date, "announcement"),)
+                            candidates = (
+                                (d.ex_dividend_date, "ex_dividend_date"),
+                                (d.record_date, "record_date"),
+                                (d.announce_date, "announcement"),
+                            )
+                            # Choose the event's date before applying the
+                            # caller's window: invalid is not out of range.
+                            dates = tuple(pair for pair in candidates if self._in_range(pair[0], None, None))[:1]
                         for date_val, date_kind in dates:
                             if self._in_range(date_val, request.start_date, request.end_date):
                                 symbol_events.append(

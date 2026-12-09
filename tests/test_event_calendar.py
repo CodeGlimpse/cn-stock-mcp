@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.event_calendar import EventCalendarUseCase
 
 
@@ -230,3 +232,30 @@ def test_event_calendar_empty_schedule_is_distinct_from_failed_schedule(monkeypa
     assert not result["partial_failure"]
     assert result["meta"]["per_symbol"][0]["sections"]["dividend"] == "empty"
     assert result["meta"]["per_symbol"][0]["schedule_coverage"] == "complete"
+
+
+@pytest.mark.parametrize(("ex_date", "record_date", "bounds", "expected"), [
+    ("2026-13-01", "2026-05-31", {}, [("2026-05-31", "record_date")]),
+    ("invalid", "2026-02-30", {}, [("2026-05-20", "announcement")]),
+    ("2026-06-01", "2026-05-31", {}, [("2026-06-01", "ex_dividend_date")]),
+    ("2026-06-01", "2026-05-31", {"end_date": "2026-05-31"}, []),
+    ("2026-13-01", "2026-05-31", {"end_date": "2026-05-20"}, []),
+    (None, "2026-05-31", {}, [("2026-05-31", "record_date")]),
+])
+def test_full_dividend_timeline_prefers_valid_date_before_applying_window(monkeypatch, ex_date, record_date, bounds, expected):
+    from cn_stock_mcp.server.schemas import EventCalendarRequest
+
+    profile = _Profile()
+    profile.dividends = [_Record(announce_date="2026-05-20", ex_dividend_date=ex_date,
+                                record_date=record_date, progress="实施")]
+    monkeypatch.setattr(_Provider, "get_profile", lambda self, symbol, include=None: profile)
+    tool = EventCalendarUseCase(today_provider=_today)
+    tool.router = _Router()
+    tool.resolver = _Resolver()
+    result = tool.execute(EventCalendarRequest(symbols=["600519.SH"], event_types=["dividend"], **bounds))
+    assert [(row["event_date"], row["event_date_kind"]) for row in result["items"]] == expected
+    assert not result["partial_failure"]
+    assert result["meta"]["per_symbol"][0]["schedule_coverage"] == "complete"
+    for row in result["items"]:
+        assert row["payload"]["ex_dividend_date"] == ex_date
+        assert row["record_date"] == record_date and row["progress"] == "实施"
