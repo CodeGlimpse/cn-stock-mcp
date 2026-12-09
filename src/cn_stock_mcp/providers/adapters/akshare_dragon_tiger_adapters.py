@@ -130,6 +130,9 @@ def adapt_broker_rank_row(row: dict) -> BrokerRankItem:
 def adapt_stock_stat_row(row: dict) -> StockStatItem:
     """Adapt a row from ak.stock_lhb_stock_statistic_em()."""
     code = str(row.get("代码", ""))
+    turnover = _to_float(row.get("龙虎榜总成交额"))
+    if turnover is None:
+        turnover = _to_float(row.get("龙虎榜成交金额"))
     return StockStatItem(
         symbol=_format_symbol(code),
         name=str(row.get("名称", "")),
@@ -137,7 +140,7 @@ def adapt_stock_stat_row(row: dict) -> StockStatItem:
         close=_to_float(row.get("收盘价")),
         change_percent=_to_float(row.get("涨跌幅")),
         listed_count=_to_int(row.get("上榜次数")),
-        board_turnover=_to_float(row.get("龙虎榜成交金额")),
+        board_turnover=turnover,
         net_buy_amount=_to_float(row.get("龙虎榜净买额")),
         after_1d_avg=_to_float(row.get("上榜后1日")),
         after_2d_avg=_to_float(row.get("上榜后2日")),

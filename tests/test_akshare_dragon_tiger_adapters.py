@@ -284,3 +284,21 @@ def test_dragon_tiger_summary_extrema_do_not_follow_table_order(monkeypatch):
 ])
 def test_dragon_tiger_preserves_exchange_identity(adapt, code, symbol):
     assert adapt({"代码": code, "名称": "样例"}).symbol == symbol
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        pytest.param({"龙虎榜总成交额": 500}, 500, id="canonical-only"),
+        pytest.param({"龙虎榜总成交额": 100, "龙虎榜成交金额": 900}, 100, id="canonical-first"),
+        pytest.param({"龙虎榜总成交额": 0, "龙虎榜成交金额": 900}, 0, id="measured-canonical-zero"),
+        pytest.param({"龙虎榜成交金额": 900}, 900, id="legacy-only"),
+        pytest.param({"龙虎榜总成交额": "--", "龙虎榜成交金额": 900}, 900, id="unusable-canonical-fallback"),
+        pytest.param({"龙虎榜总成交额": float("inf"), "龙虎榜成交金额": 0}, 0, id="nonfinite-canonical-legacy-zero"),
+        pytest.param({"龙虎榜总成交额": None, "龙虎榜成交金额": "--"}, None, id="unknown"),
+    ],
+)
+def test_stock_stat_preserves_canonical_and_legacy_board_turnover(fields, expected):
+    item = adapt_stock_stat_row({"代码": "600001", "龙虎榜净买额": -3, **fields})
+    assert item.board_turnover == expected
+    assert item.net_buy_amount == -3
