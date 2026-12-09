@@ -49,6 +49,11 @@ def build_sector_item(sector_name: str, symbols: list[str], quotes: list) -> Ind
         pb_below_one_ratio=(len(pb_below_one_vals) / len(pb_vals)) if pb_vals else None,
         sample_symbols=symbols[:5],
     )
+    item.extra["valuation_evidence"] = {
+        "pe_observed_count": len(pe_vals),
+        "pe_positive_count": len(pe_positive_vals),
+        "pb_observed_count": len(pb_vals),
+    }
     return item
 
 

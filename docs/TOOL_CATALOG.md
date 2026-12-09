@@ -1980,6 +1980,10 @@ Input schema：
 
 Valuation labels compare only the returned metric observations within the requested industry sample. Equal median P/E or P/B values share a rank and midpoint percentile; absent or non-finite observations do not change the metric distributions. This is not a whole-market valuation or a recommendation.
 
+每个行业的 `extra.valuation_evidence` 说明估值实际用了多少条观测，和行情覆盖数 `quote_coverage_count` 不同：
+`pe_observed_count` 是有限 PE 的条数，也是 `pe_positive_ratio` 的分母（包含 0 和负值）；`pe_positive_count` 是算 PE 均值和中位数的正 PE 条数；
+`pb_observed_count` 是算 PB 均值、中位数及 `pb_below_one_ratio` 的有限 PB 条数。0 条表示返回样本没有该类观测，不代表全行业没有数据。
+
 Rank primary sectors by valuation percentile using member stock PE/PB aggregation.
 
 Provider mode: `composite`; providers: `zhitu, akshare`

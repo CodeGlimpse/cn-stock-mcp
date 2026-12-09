@@ -134,3 +134,25 @@ def test_nonfinite_observations_do_not_change_industry_valuation_metrics():
     assert item.pe_median == item.pe_mean == 6
     assert item.pe_positive_ratio == .5
     assert item.pb_median == item.pb_mean == .5 and item.pb_below_one_ratio == .5
+    assert item.extra["valuation_evidence"] == {
+        "pe_observed_count": 2, "pe_positive_count": 1, "pb_observed_count": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    ("symbols", "quotes", "expected"),
+    [
+        pytest.param(["A", "B", "C"], [_Q(10, 1.5), _Q(), _Q()], (1, 1, 1), id="sparse"),
+        pytest.param(["A", "B", "C"], [_Q(10, 1.5)] * 3, (3, 3, 3), id="dense"),
+        pytest.param(["A", "B", "C"], [_Q()] * 3, (0, 0, 0), id="quotes-without-valuations"),
+        pytest.param(["A", "B", "C"], [_Q(10), _Q(0, 0)], (2, 1, 1), id="missing-quote-vs-zero"),
+        pytest.param([], [], (0, 0, 0), id="no-returned-members"),
+    ],
+)
+def test_valuation_evidence_counts_the_exact_sample_per_metric(symbols, quotes, expected):
+    item = build_sector_item("fixture", symbols, quotes)
+    assert item.member_count == len(symbols)
+    assert item.quote_coverage_count == len(quotes)
+    assert item.extra["valuation_evidence"] == dict(zip(
+        ("pe_observed_count", "pe_positive_count", "pb_observed_count"), expected, strict=True,
+    ))
