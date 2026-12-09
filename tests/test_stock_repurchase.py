@@ -153,3 +153,53 @@ def test_repurchase_summary_does_not_round_observed_nonzero_cash_to_zero(amount,
     assert total == amount and missing == 0
     text = build_repurchase_summary(items, "all", len(items), total, missing)
     assert text.endswith(f"返回明细已回购总额 {displayed} 亿")
+
+
+@pytest.mark.parametrize(("status", "planned_amount", "actual_amount"), [
+    ("股东大会否决", 700_000_000, None),
+    ("停止实施", 500_000_000, 20_000_000),
+])
+def test_repurchase_filters_reported_rejected_and_stopped_stages(
+    monkeypatch, status, planned_amount, actual_amount,
+):
+    from types import SimpleNamespace
+
+    from pandas import DataFrame
+
+    from cn_stock_mcp.app.services.provider_router import ProviderRouter
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    provider = AKShareProvider()
+    feed_calls = []
+
+    def fixture():
+        feed_calls.append(True)
+        return DataFrame([
+            {"股票代码": "600001", "股票简称": "fixture", "实施进度": status,
+             "计划回购金额区间-上限": planned_amount, "已回购金额": actual_amount},
+            {"股票代码": "600002", "股票简称": "control", "实施进度": "完成实施",
+             "计划回购金额区间-上限": 10_000_000, "已回购金额": 0},
+        ])
+
+    monkeypatch.setattr(ProviderRouter, "get_provider", lambda _self, _name: provider)
+    monkeypatch.setattr(provider, "_require_ak", lambda: SimpleNamespace(stock_repurchase_em=fixture))
+    monkeypatch.setattr(StockRepurchaseUseCase, "_shared_cache", None)
+    server = create_server(profile_override="full")
+    payload = server.call_tool("stock_repurchase", {"status": status})
+
+    assert payload["success"], payload
+    data = payload["data"]
+    assert data["total_count"] == data["matched_count"] == 1
+    assert data["items"][0]["progress"] == status
+    assert data["items"][0]["plan_amount_max"] == planned_amount
+    assert data["items"][0]["done_amount"] == data["returned_done_amount"] == actual_amount
+    assert data["returned_done_amount_missing_count"] == int(actual_amount is None)
+    assert status in data["summary"]
+    if actual_amount is None:
+        assert "已回购总额" not in data["summary"]
+    else:
+        assert "返回明细已回购总额 0.20 亿" in data["summary"]
+    control = server.call_tool("stock_repurchase", {"status": "完成实施"})
+    assert control["success"] and control["data"]["returned_done_amount"] == 0
+    assert len(feed_calls) == 1

@@ -281,7 +281,9 @@ class ShareholderChangeRequest(_HoldingReportQuarterRequest):
 
 
 class StockRepurchaseRequest(BaseModel):
-    status: Literal["all", "董事会预案", "股东大会通过", "实施中", "完成实施"] = "all"
+    status: Literal[
+        "all", "董事会预案", "股东大会通过", "股东大会否决", "实施中", "停止实施", "完成实施",
+    ] = "all"
     symbol: str | None = None
     sec_type: str = "stock"
     sort_by: Literal["done_amount", "plan_amount_max", "plan_ratio_max", "latest_price", "start_date"] = "done_amount"

@@ -50,7 +50,7 @@
 | `stock_orderbook` | `zhitu` | Get order book data for supported instruments. |
 | `stock_profile` | `zhitu` | Get company profile including basic info, dividends, unlocks, and quarterly profits. |
 | `stock_quote` | `zhitu, akshare` | Get real-time quotes for one or more instruments. |
-| `stock_repurchase` | `akshare` | Get stock repurchase data (回购明细): company buyback plans with price range, quantity, progress, and actual repurchase amount. Filter by progress status (董事会预案/股东大会通过/实施中/完成实施). |
+| `stock_repurchase` | `akshare` | Get stock repurchase data (回购明细): company buyback plans with price range, quantity, progress, and actual repurchase amount. Filter by progress status (董事会预案/股东大会通过/股东大会否决/实施中/停止实施/完成实施). |
 | `stock_review` | `composite: akshare, zhitu` | Generate a review summary for a stock on a trade date or over a date range. |
 | `stock_review_batch` | `composite: akshare, zhitu` | Batch review multiple stocks and rank the results for replay workflows. |
 | `stock_screen` | `akshare` | Screen/filter A-share stocks by market, price range, change percent, volume, turnover, amplitude. Returns sorted results from real-time Sina source. Like a basic stock screener. |
@@ -5254,7 +5254,7 @@ Input schema：
 
 ### `stock_repurchase`
 
-Get stock repurchase data (回购明细): company buyback plans with price range, quantity, progress, and actual repurchase amount. Filter by progress status (董事会预案/股东大会通过/实施中/完成实施).
+Get stock repurchase data (回购明细): company buyback plans with price range, quantity, progress, and actual repurchase amount. Filter by progress status (董事会预案/股东大会通过/股东大会否决/实施中/停止实施/完成实施).
 
 Provider route: `akshare`; fallback: `none`
 
@@ -5281,7 +5281,9 @@ Input schema：
         "all",
         "董事会预案",
         "股东大会通过",
+        "股东大会否决",
         "实施中",
+        "停止实施",
         "完成实施"
       ],
       "title": "Status",
