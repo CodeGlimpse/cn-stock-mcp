@@ -79,7 +79,8 @@ def _request_with_thread_timeout(session, method, url, *args, **kwargs):
         kwargs["timeout"] = timeout
     proxies = getattr(_request_timeout_state, "proxies", None)
     if proxies is not None and "proxies" not in kwargs:
-        kwargs["proxies"] = proxies
+        # Requests merges environment settings into the mapping in place.
+        kwargs["proxies"] = proxies.copy()
     return _original_session_request(session, method, url, *args, **kwargs)
 
 
@@ -138,7 +139,9 @@ class AKShareProvider:
         _request_timeout_state.proxies = (
             {"http": proxy_url, "https": proxy_url}
             if proxy_url
-            else None if trust_env else {}
+            # An empty mapping inherits ambient proxies in Requests. Empty
+            # values reserve these slots even across HTTP(S) redirects.
+            else None if trust_env else {"http": "", "https": "", "all": ""}
         )
         sink = StringIO()
         try:
