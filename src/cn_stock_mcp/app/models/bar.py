@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from math import isfinite
 
 from pydantic import BaseModel
@@ -13,6 +13,15 @@ class Bar(BaseModel):
     volume: float | None = None
     turnover: float | None = None
     prev_close: float | None = None
+
+
+def has_observed_daily_bar(bar) -> bool:
+    """A timestamp or previous close alone does not establish a day's observation."""
+    for field in ("open", "high", "low", "close", "volume", "turnover"):
+        value = bar.get(field) if isinstance(bar, Mapping) else getattr(bar, field, None)
+        if type(value) in (int, float) and isfinite(value):
+            return True
+    return False
 
 
 def observed_trade_total(values: Iterable[float | None]) -> float | None:

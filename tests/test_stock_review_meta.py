@@ -392,6 +392,39 @@ def test_review_tries_history_fallback_after_primary_returned_empty(monkeypatch)
     assert calls == ["akshare", "zhitu"]
 
 
+@pytest.mark.parametrize("range_mode", [False, True])
+def test_review_requires_observed_market_fields_not_only_target_dates(monkeypatch, range_mode):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    usecase = StockReviewUseCase()
+    usecase.history_cache = CacheService()
+    earlier = Bar(time="2026-05-06", close=11)
+    placeholder = Bar(time="2026-05-07", prev_close=11)
+    real_zero = Bar(time="2026-05-07", volume=0)
+    calls = []
+
+    class Provider:
+        def __init__(self, name):
+            self.name = name
+
+        def get_history(self, **kwargs):
+            calls.append((self.name, kwargs))
+            return [earlier, placeholder] if self.name == "akshare" else [earlier, real_zero]
+
+    start = "2026-05-06" if range_mode else None
+    params = {"symbol": "600519.SH", "sec_type": "stock", "interval": "1d",
+              "start": start, "end": "2026-05-07", "limit": 20, "adjust": "none"}
+    monkeypatch.setattr(usecase.router, "choose_provider", lambda **_: ProviderSelection(primary="akshare", fallback=["zhitu"]))
+    monkeypatch.setattr(usecase.router, "get_provider", Provider)
+
+    bars, meta = usecase._fetch_history("600519.SH", "1d", start_date=start, end_date="2026-05-07", limit=20)
+    route = ["akshare"] if range_mode else ["akshare", "zhitu"]
+    assert bars == ([earlier] if range_mode else [earlier, real_zero])
+    assert meta["attempted"] == route and meta["final_provider"] == route[-1]
+    assert calls == [(name, params) for name in route]
+
+
 def test_review_does_not_cache_empty_history_when_fallback_disabled(monkeypatch):
     from cn_stock_mcp.app.models.bar import Bar
     from cn_stock_mcp.app.services.cache_service import CacheService

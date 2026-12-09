@@ -1,9 +1,9 @@
 from datetime import date, datetime
 import time
 from collections.abc import Mapping
-from math import isfinite
 import re
 
+from cn_stock_mcp.app.models.bar import has_observed_daily_bar
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -135,12 +135,10 @@ class StockHistoryUseCase:
                 if bounded_daily and (day is None or (start and day < start) or (end and day > end)):
                     excluded_rows += 1
                     continue
-                values = _daily_values(row)
-                # A previous close alone can be derived from an earlier
-                # session. It does not establish an observation on this day.
-                if not any(type(value) in (int, float) and isfinite(value) for value in values[:-1]):
+                if not has_observed_daily_bar(row):
                     unobserved_rows += 1
                     continue
+                values = _daily_values(row)
                 if day is not None:
                     if day in sessions:
                         if values != sessions[day]:

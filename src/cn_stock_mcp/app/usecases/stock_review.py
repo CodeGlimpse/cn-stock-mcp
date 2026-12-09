@@ -4,7 +4,7 @@ from datetime import date as dt_date, datetime
 from math import isfinite
 from statistics import pstdev
 
-from cn_stock_mcp.app.models.bar import Bar, observed_trade_total
+from cn_stock_mcp.app.models.bar import Bar, has_observed_daily_bar, observed_trade_total
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA, REVIEW_WINDOWS
@@ -327,7 +327,10 @@ class StockReviewUseCase:
             )
             if interval != "1d" or end_date is None:
                 return rows
-            scoped = self._bars_in_date_range(rows, start_date, end_date)
+            scoped = [
+                row for row in self._bars_in_date_range(rows, start_date, end_date)
+                if has_observed_daily_bar(row)
+            ]
             # For the single-day review, keep earlier inputs for the
             # metrics only when the provider also observed the exact day.
             # A range only requires an in-range observation, not full coverage.
