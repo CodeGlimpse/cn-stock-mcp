@@ -405,6 +405,16 @@ class ZhituProvider:
                     self._cache_instrument_name(sec_type, item.symbol, item.name)
                 items.append(item)
 
+        query_name = query.strip().lower()
+        if qualified is None and not query_name.isdigit():
+            # Rank exact names ahead of substring matches before limiting,
+            # but preserve symbol searches and source order within each group.
+            exact_code = any(
+                query_name in {item.symbol.lower(), (item.raw_symbol or "").lower()}
+                for item in items
+            )
+            if not exact_code:
+                items.sort(key=lambda item: (item.name or "").strip().lower() != query_name)
         return items[:limit]
 
     def _normalize_sector_mode(self, mode: str) -> str:

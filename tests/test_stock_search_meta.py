@@ -151,3 +151,25 @@ def test_zhitu_catalog_error_is_not_empty_when_fallback_is_disabled(monkeypatch)
 
     monkeypatch.setattr(provider, "_get_json", lambda path: {"items": []})
     assert usecase.execute(request)["total"] == 0
+
+
+def test_zhitu_search_prefers_exact_normalized_name_before_limit_without_reordering_substrings(monkeypatch):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    rows = [
+        {"dm": "159919.SZ", "jys": "sz", "mc": "沪深300ETF甲基金"},
+        {"dm": "510300.SH", "jys": "sh", "mc": "  沪深300ETF  "},
+        {"dm": "sh510300", "jys": "sh", "mc": "沪深300ETF重复别名"},
+        {"dm": "510330.SH", "jys": "sh", "mc": "沪深300ETF乙基金"},
+    ]
+    monkeypatch.setattr(provider, "_get_json", lambda path: {"data": rows})
+
+    assert [item.symbol for item in provider.search_instruments("沪深300ETF", ["fund"], limit=1)] == ["510300.SH"]
+    assert [item.symbol for item in provider.search_instruments("沪深300ETF", ["fund"], limit=3)] == [
+        "510300.SH", "159919.SZ", "510330.SH",
+    ]
+    assert [item.symbol for item in provider.search_instruments("沪深300", ["fund"], limit=3)] == [
+        "159919.SZ", "510300.SH", "510330.SH",
+    ]
