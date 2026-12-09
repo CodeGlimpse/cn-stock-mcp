@@ -34,6 +34,15 @@ def _clean_str(value):
     return s if s and s != "NaN" and s != "NaT" and s != "--" and s != "-" else None
 
 
+def _clean_optional_text(value: object) -> str | None:
+    # Optional THS HTML cells can be converted to pandas NaN/NaT.
+    # Keep required board names on their existing normalization path.
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.casefold() in {"", "nan", "nat", "<na>", "n/a", "-", "--"} else text
+
+
 def adapt_industry_row(row: dict) -> IndustryListItem:
     return IndustryListItem(
         name=_clean_str(row.get("板块")),
@@ -45,7 +54,7 @@ def adapt_industry_row(row: dict) -> IndustryListItem:
         up_count=_to_int(row.get("上涨家数")),
         down_count=_to_int(row.get("下跌家数")),
         avg_price=_to_float(row.get("均价")),
-        leader=_clean_str(row.get("领涨股")),
+        leader=_clean_optional_text(row.get("领涨股")),
         leader_price=_to_float(row.get("领涨股-最新价")),
         leader_change_pct=_to_float(row.get("领涨股-涨跌幅")),
     )
@@ -55,9 +64,9 @@ def adapt_concept_row(row: dict) -> ConceptListItem:
     return ConceptListItem(
         name=_clean_str(row.get("概念名称")),
         code=None,
-        date=_clean_str(row.get("日期")),
-        driver_event=_clean_str(row.get("驱动事件")),
-        leader=_clean_str(row.get("龙头股")),
+        date=_clean_optional_text(row.get("日期")),
+        driver_event=_clean_optional_text(row.get("驱动事件")),
+        leader=_clean_optional_text(row.get("龙头股")),
         member_count=_to_int(row.get("成分股数量")),
     )
 
