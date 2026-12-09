@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from cn_stock_mcp.app.models.derivatives_data import (
     FuturesHistItem,
     FuturesSpotItem,
@@ -30,6 +32,16 @@ def _to_int(value) -> int | None:
         return None
 
 
+def _daily_history_date(value: object) -> str | None:
+    # The SDK emits dates for QVIX and YYYY-MM-DD strings for Sina
+    # daily futures. Reject NaT, impossible dates and misleading prefixes.
+    day = str(value).strip()
+    try:
+        return day if date.fromisoformat(day).isoformat() == day else None
+    except ValueError:
+        return None
+
+
 # ── Futures Spot ──────────────────────────────────────────────────
 
 def adapt_futures_spot_row(row: dict) -> FuturesSpotItem:
@@ -55,10 +67,13 @@ def adapt_futures_spot_row(row: dict) -> FuturesSpotItem:
 
 # ── Futures History ───────────────────────────────────────────────
 
-def adapt_futures_hist_row(row: dict) -> FuturesHistItem:
+def adapt_futures_hist_row(row: dict) -> FuturesHistItem | None:
     """Adapt a row from ak.futures_zh_daily_sina()."""
+    day = _daily_history_date(row.get("date"))
+    if day is None:
+        return None
     return FuturesHistItem(
-        date=str(row.get("date", ""))[:10],
+        date=day,
         open=_to_float(row.get("open")),
         high=_to_float(row.get("high")),
         low=_to_float(row.get("low")),
@@ -116,10 +131,13 @@ def adapt_option_szse_row(row: dict) -> OptionContractItem:
 
 # ── QVIX ─────────────────────────────────────────────────────────
 
-def adapt_qvix_row(row: dict) -> QVIXItem:
+def adapt_qvix_row(row: dict) -> QVIXItem | None:
     """Adapt a row from ak.index_option_*_qvix()."""
+    day = _daily_history_date(row.get("date"))
+    if day is None:
+        return None
     return QVIXItem(
-        date=str(row.get("date", ""))[:10],
+        date=day,
         open=_to_float(row.get("open")),
         high=_to_float(row.get("high")),
         low=_to_float(row.get("low")),

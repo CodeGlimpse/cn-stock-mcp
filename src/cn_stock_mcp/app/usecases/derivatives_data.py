@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TypeVar
 
-from cn_stock_mcp.app.models.derivatives_data import DerivativesDataResult
+from cn_stock_mcp.app.models.derivatives_data import DerivativesDataResult, FuturesHistItem, QVIXItem
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_derivatives_data_adapters import (
@@ -17,6 +17,15 @@ from cn_stock_mcp.providers.adapters.akshare_derivatives_data_adapters import (
 
 
 _T = TypeVar("_T")
+_HistoryItem = TypeVar("_HistoryItem", FuturesHistItem, QVIXItem)
+
+
+def _latest_daily_history(
+    rows: list[dict], adapt: Callable[[dict], _HistoryItem | None], limit: int,
+) -> list[_HistoryItem]:
+    observations = [item for row in rows if (item := adapt(row)) is not None]
+    # ISO calendar dates sort in chronological order regardless of wire order.
+    return sorted(observations, key=lambda item: item.date)[-limit:]
 
 
 class DerivativesDataUseCase:
@@ -62,9 +71,9 @@ class DerivativesDataUseCase:
             ])
 
         if "futures_hist" in include:
-            futures_hist = load("futures_hist", lambda: [
-                adapt_futures_hist_row(row) for row in provider.get_futures_hist(symbol=futures_symbol)
-            ])[-history_n:]
+            futures_hist = load("futures_hist", lambda: _latest_daily_history(
+                provider.get_futures_hist(symbol=futures_symbol), adapt_futures_hist_row, history_n,
+            ))
 
         if "option_list" in include:
             if option_exchange in ("SSE", "both"):
@@ -81,9 +90,9 @@ class DerivativesDataUseCase:
                 option_list = [o for o in option_list if o.side == option_type_filter]
 
         if "qvix" in include:
-            qvix = load("qvix", lambda: [
-                adapt_qvix_row(row) for row in provider.get_qvix(underlying=qvix_underlying)
-            ])[-history_n:]
+            qvix = load("qvix", lambda: _latest_daily_history(
+                provider.get_qvix(underlying=qvix_underlying), adapt_qvix_row, history_n,
+            ))
 
         if failures and len(failures) == len(sections):
             raise failures[0][1]
