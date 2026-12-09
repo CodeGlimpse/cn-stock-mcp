@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from cn_stock_mcp.app.models.institute_hold import (
     InstituteHoldDetailItem,
     InstituteHoldSummaryItem,
@@ -7,22 +9,19 @@ from cn_stock_mcp.app.models.institute_hold import (
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 
 
-def _to_float(value):
-    if value is None or value == "":
-        return None
+def _to_float(value) -> float | None:
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    # AKShare can emit NaN for a missing cell and infinity for provider text.
+    # Treat both as unreported before sorting or counting observed changes.
+    return number if isfinite(number) else None
 
 
-def _to_int(value):
-    if value is None or value == "":
-        return None
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return None
+def _to_int(value) -> int | None:
+    number = _to_float(value)
+    return int(number) if number is not None else None
 
 
 def adapt_institute_hold_summary_row(row: dict) -> InstituteHoldSummaryItem:
