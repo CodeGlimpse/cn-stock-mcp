@@ -1,6 +1,8 @@
 """Tests for money_rate usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.money_rate import MoneyRateUseCase
 from cn_stock_mcp.server.schemas import MoneyRateRequest
 
@@ -171,3 +173,38 @@ def test_money_rate_repo_hist_rejects_invalid_or_reversed_dates():
     for start, end in [("2027-02-29", None), ("2027-01-10", "20270109"), ("not-a-date", None)]:
         with pytest.raises(ValidationError):
             MoneyRateRequest(include=["repo"], repo_mode="hist", start_date=start, end_date=end)
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        pytest.param(float("nan"), None, id="nan"),
+        pytest.param("Infinity", None, id="positive-infinity"),
+        pytest.param(float("-inf"), None, id="negative-infinity"),
+        pytest.param("--", None, id="unparseable"),
+        pytest.param(None, None, id="missing"),
+        pytest.param("0", 0.0, id="measured-zero"),
+        pytest.param("0.625", 0.625, id="measured-positive"),
+        pytest.param(-0.125, -0.125, id="measured-negative"),
+    ],
+)
+def test_money_rate_headlines_use_finite_observations_only(raw, expected):
+    from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
+        adapt_interbank_row,
+        adapt_repo_row,
+        adapt_shibor_row,
+        build_money_rate_summary_text,
+    )
+
+    obs_date = "2025-01-03"
+    shibor = adapt_shibor_row({"日期": obs_date, "O/N-定价": raw, "O/N-涨跌幅": raw})
+    interbank = adapt_interbank_row({"报告日": obs_date, "利率": raw, "涨跌": raw})
+    repo = adapt_repo_row({"date": obs_date, "FR007": raw, "FDR007": 0.6})
+    assert shibor.date == interbank.date == repo.date == obs_date
+    assert repo.FDR007 == 0.6
+    summary = build_money_rate_summary_text([shibor], [interbank], [repo])
+    if expected is None:
+        assert summary == "SHIBOR曲线 1 日；回购利率 1 日"
+    else:
+        assert summary == f"SHIBOR O/N {expected}%；SHIBOR曲线 1 日；拆借利率 {expected}%；FR007 {expected}%；回购利率 1 日"
+    assert shibor.overnight == shibor.overnight_change == interbank.rate == interbank.change == repo.FR007 == expected

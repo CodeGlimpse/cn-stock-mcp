@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from cn_stock_mcp.app.models.money_rate import (
     InterbankRateItem,
     RepoRateItem,
@@ -11,9 +13,10 @@ def _to_float(value):
     if value is None or value == "":
         return None
     try:
-        return float(value)
+        result = float(value)
     except (TypeError, ValueError):
         return None
+    return result if math.isfinite(result) else None
 
 
 def adapt_shibor_row(row: dict) -> ShiborItem:
