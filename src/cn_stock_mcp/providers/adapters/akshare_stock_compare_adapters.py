@@ -51,8 +51,18 @@ def _to_percent(value):
     return number
 
 
+def _observed_quote_fields(row, keys: dict[str, str]) -> dict[str, float]:
+    observed = {}
+    for field, key in keys.items():
+        raw = _get_value(row, key)
+        value = _to_float(raw) if not isinstance(raw, bool) else None
+        if value is not None and isfinite(value):
+            observed[field] = value
+    return observed
+
+
 def merge_quote(item: StockCompareItem, row) -> StockCompareItem:
-    """Merge a legacy Sina row or a normalized Quote into a compare item."""
+    """Merge matching, observed quote fields; a name alone is not a quote."""
     if not isinstance(row, Mapping) or ("symbol" in row and "代码" not in row):
         symbol = _get_value(row, "symbol", "")
         try:
@@ -61,28 +71,29 @@ def merge_quote(item: StockCompareItem, row) -> StockCompareItem:
             symbol = str(symbol)
         if symbol != item.symbol:
             return item
-        updates = {
-            "name": _get_value(row, "name") or item.name,
-            "latest_price": _first_not_none(_get_value(row, "price"), item.latest_price),
-            "change_pct": _first_not_none(_get_value(row, "change_percent"), item.change_pct),
-            "volume": _first_not_none(_get_value(row, "volume"), item.volume),
-            "turnover": _first_not_none(_get_value(row, "turnover"), item.turnover),
-            "amplitude": _first_not_none(_get_value(row, "amplitude"), item.amplitude),
+        fields = _observed_quote_fields(row, {
+            "latest_price": "price", "change_pct": "change_percent",
+            "volume": "volume", "turnover": "turnover", "amplitude": "amplitude",
+        })
+        if not fields:
+            return item
+        return item.model_copy(update={
+            **fields, "name": _get_value(row, "name") or item.name,
             "source_quote": _get_value(row, "source", "") or item.source_quote,
-        }
-        return item.model_copy(update=updates)
+        })
 
     raw_code = str(row.get("代码", "")).strip()
     symbol = normalize_symbol(raw_code) if raw_code else ""
     if item.symbol != symbol:
         return item
+    fields = _observed_quote_fields(row, {
+        "latest_price": "最新价", "change_pct": "涨跌幅", "volume": "成交量",
+        "turnover": "成交额",
+    })
+    if not fields:
+        return item
     return item.model_copy(update={
-        "name": _clean_str(row.get("名称")) or item.name,
-        "latest_price": _to_float(row.get("最新价")),
-        "change_pct": _to_float(row.get("涨跌幅")),
-        "volume": _to_float(row.get("成交量")),
-        "turnover": _to_float(row.get("成交额")),
-        "source_quote": "akshare_sina",
+        **fields, "name": _clean_str(row.get("名称")) or item.name, "source_quote": "akshare_sina",
     })
 
 

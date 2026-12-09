@@ -454,3 +454,28 @@ def test_compare_retains_price_only_rows_when_valuation_fallback_fails(monkeypat
     assert result["errors"][0]["retryable"] is (fallback_error == "timeout")
     assert "private backend traceback detail" not in str(result)
     assert [error["symbol"] for error in result["errors"][1:]] == symbols
+
+
+def test_quote_comparison_does_not_treat_unobserved_cache_row_as_hit():
+    from cn_stock_mcp.app.usecases.stock_screen import StockScreenUseCase
+
+    uc = StockCompareUseCase()
+    cache = StockScreenUseCase().spot_cache
+    cache.set("screen:spot_all", [
+        {"代码": "sh600519", "名称": "名称不是行情", "最新价": float("nan"), "涨跌幅": float("inf")},
+        {"代码": "sz000858", "名称": "实测零", "涨跌幅": 0, "成交量": 0},
+    ])
+    fallback = MagicMock()
+    fallback.get_quote.return_value = _make_zhitu_quotes()["600519.SH"]
+    try:
+        with patch.object(uc.router, "get_provider", return_value=fallback):
+            result = uc.execute(StockCompareRequest(
+                symbols=["600519.SH", "000858.SZ"], include=["quote"], provider="akshare",
+            ))
+    finally:
+        cache.set("screen:spot_all", None)
+    assert result["meta"]["layers"]["quote"] == {"cached": 1, "fetched": 1}
+    assert [item["source_quote"] for item in result["items"]] == ["zhitu", "akshare_sina"]
+    assert result["items"][0]["latest_price"] == 1800.0
+    assert result["items"][1]["change_pct"] == result["items"][1]["volume"] == 0
+    fallback.get_quote.assert_called_once_with("600519.SH", "stock")

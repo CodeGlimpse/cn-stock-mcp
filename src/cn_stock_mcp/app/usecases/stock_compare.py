@@ -126,6 +126,7 @@ class StockCompareUseCase:
                     self.router,
                     selection,
                     lambda provider, symbol=item.symbol, st=symbol_sec_type: provider.get_quote(symbol, st),
+                    should_fallback_result=lambda quote: not merge_quote(item, quote).source_quote,
                 )
                 merged_item = merge_quote(item, quote)
                 result[index] = merged_item
