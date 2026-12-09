@@ -5,6 +5,7 @@ from datetime import date as dt_date
 from cn_stock_mcp.app.models.margin_trading import MarginTradingResult
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.adapters.akshare_margin_trading_adapters import (
     adapt_margin_sse_detail_row,
     adapt_margin_sse_summary_row,
@@ -34,9 +35,14 @@ class MarginTradingUseCase:
         # A supported range either drives SSE summary or represents a single
         # historical session for all requested sections. Never substitute today.
         point_date = trade_date or start_date
-        raw_date = (dt_date.fromisoformat(point_date) if point_date else dt_date.today()).strftime("%Y%m%d")
-        raw_start = dt_date.fromisoformat(start_date).strftime("%Y%m%d") if start_date else raw_date
-        raw_end = dt_date.fromisoformat(end_date).strftime("%Y%m%d") if end_date else raw_date
+        point_day = dt_date.fromisoformat(point_date) if point_date else dt_date.today()
+        start_day = dt_date.fromisoformat(start_date) if start_date else point_day
+        end_day = dt_date.fromisoformat(end_date) if end_date else point_day
+        raw_date, raw_start, raw_end = (day.strftime("%Y%m%d") for day in (point_day, start_day, end_day))
+
+        bounded_sse_summary = getattr(request, "_explicit_date_window", None)
+        if bounded_sse_summary is None:
+            bounded_sse_summary = bool(point_date or end_date)
 
         summary = []
         detail = []
@@ -46,7 +52,20 @@ class MarginTradingUseCase:
             if exchange in ("SSE", "both"):
                 try:
                     rows = provider.get_margin_sse_summary(start_date=raw_start, end_date=raw_end)
-                    summary.extend(adapt_margin_sse_summary_row(r) for r in rows)
+                    sse_summary = [adapt_margin_sse_summary_row(row) for row in rows]
+                    if bounded_sse_summary and sse_summary:
+                        first, last = start_day.isoformat(), end_day.isoformat()
+                        sse_summary = [
+                            row for row in sse_summary
+                            if row.trade_date is not None and first <= row.trade_date <= last
+                        ]
+                        if not sse_summary:
+                            raise ProviderError(
+                                "PROVIDER_BAD_RESPONSE",
+                                "SSE margin summary did not verify any observation in the requested date window",
+                                retryable=True,
+                            )
+                    summary.extend(sse_summary)
                 except Exception as exc:
                     errors.append({"exchange": "SSE", "section": "summary", **serialize_exception(exc)})
             if exchange in ("SZSE", "both"):

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from ._helpers import dedupe_include, validate_date_order, validate_date_range
 from ._types import AdjustType, ProviderName
@@ -129,6 +129,8 @@ class NorthboundRequest(BaseModel):
 
 
 class MarginTradingRequest(BaseModel):
+    _explicit_date_window: bool | None = PrivateAttr(default=None)
+
     include: list[Literal["summary", "detail"]] = Field(default=["summary", "detail"])
     trade_date: str | None = Field(default=None, description="Single session for any section or exchange")
     start_date: str | None = Field(default=None, description="Range start; multi-day ranges only support exchange=SSE with summary")
@@ -141,6 +143,10 @@ class MarginTradingRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
+        # The default is still today, but only user-supplied bounds require
+        # verifying the dates on returned SSE summary observations.
+        if self._explicit_date_window is None:
+            self._explicit_date_window = bool(self.trade_date or self.start_date or self.end_date)
         self.trade_date, self.start_date, self.end_date = validate_date_range(
             self.trade_date, self.start_date, self.end_date
         )

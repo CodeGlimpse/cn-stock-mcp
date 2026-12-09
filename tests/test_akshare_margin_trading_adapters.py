@@ -294,3 +294,96 @@ def test_margin_sse_requires_calendar_date_field(value, expected):
 def test_margin_sse_small_amounts_do_not_round_to_false_zero(yuan, expected):
     row = adapt_margin_sse_summary_row({"信用交易日期": "20260508", "融资余额": yuan})
     assert expected in build_margin_summary_text([row], [])
+
+
+def test_margin_sse_explicit_window_verifies_dates_and_keeps_original_order(monkeypatch):
+    from unittest.mock import MagicMock
+    from cn_stock_mcp.app.usecases.margin_trading import MarginTradingUseCase
+    from cn_stock_mcp.server.schemas import MarginTradingRequest
+
+    provider = MagicMock()
+    provider.get_margin_sse_summary.return_value = [
+        {"信用交易日期": "20260513", "融资余额": 0},
+        {"信用交易日期": "20260514", "融资余额": 96000},
+        {"信用交易日期": "2026-05-12", "融资余额": 5000},
+        {"信用交易日期": "2026-05-13", "融资余额": 0, "融资融券余额": 0},
+        {"信用交易日期": "2026-05-13junk", "融资余额": 12},
+        {"信用交易日期": "20260511", "融资余额": 8000},
+    ]
+    use_case = MarginTradingUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    req = MarginTradingRequest(
+        exchange="SSE", include=["summary"], start_date="20260512", end_date="2026-05-13",
+    )
+
+    result = use_case.execute(req)
+    provider.get_margin_sse_summary.assert_called_once_with(start_date="20260512", end_date="20260513")
+    assert not result["partial_failure"] and result["errors"] == []
+    assert result["summary_count"] == 3
+    assert [(r["trade_date"], r["financing_balance"]) for r in result["summary"]] == [
+        ("2026-05-13", 0), ("2026-05-12", 5000), ("2026-05-13", 0),
+    ]
+    assert "上交所2026-05-13：融资余额0元" in result["summary_text"]
+
+
+@pytest.mark.parametrize("date_value", ["20260512", "bad", None])
+def test_margin_sse_point_without_a_verified_date_keeps_partial_error(monkeypatch, date_value):
+    from unittest.mock import MagicMock
+    from cn_stock_mcp.app.usecases.margin_trading import MarginTradingUseCase
+    from cn_stock_mcp.server.schemas import MarginTradingRequest
+
+    provider = MagicMock()
+    provider.get_margin_sse_summary.return_value = [{"信用交易日期": date_value, "融资余额": 0}]
+    provider.get_margin_szse_summary.return_value = [{"融资余额": 0.125}]
+    use_case = MarginTradingUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+
+    result = use_case.execute(MarginTradingRequest(exchange="both", include=["summary"], trade_date="20260513"))
+    provider.get_margin_sse_summary.assert_called_once_with(start_date="20260513", end_date="20260513")
+    provider.get_margin_szse_summary.assert_called_once_with(date="20260513")
+    assert result["partial_failure"] and len(result["errors"]) == 1
+    err = result["errors"][0]
+    assert (err["exchange"], err["section"], err["error_code"], err["retryable"]) == (
+        "SSE", "summary", "PROVIDER_BAD_RESPONSE", True,
+    )
+    assert [(r["exchange"], r["trade_date"], r["financing_balance"]) for r in result["summary"]] == [
+        ("SZSE", None, 0.125),
+    ]
+    assert "上交所" not in result["summary_text"]
+
+
+@pytest.mark.parametrize(("date_arg", "unbounded"), [
+    ({}, True),
+    ({"trade_date": None}, True),
+    ({"trade_date": "2026-06-03"}, False),
+    ({"trade_date": "20260603"}, False),
+])
+def test_margin_sse_default_and_explicit_today_keep_distinct_date_intent(monkeypatch, date_arg, unbounded):
+    from datetime import date
+    from unittest.mock import MagicMock
+    from cn_stock_mcp.app.usecases.margin_trading import MarginTradingUseCase
+    from cn_stock_mcp.server.schema_defs import _helpers
+    from cn_stock_mcp.server.schemas import MarginTradingRequest
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 6, 3)
+
+    monkeypatch.setattr(_helpers, "dt_date", FixedDate)
+    provider = MagicMock()
+    provider.get_margin_sse_summary.return_value = [{"信用交易日期": "20260602", "融资余额": 0}]
+    use_case = MarginTradingUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    request = MarginTradingRequest(exchange="SSE", include=["summary"], **date_arg)
+    request = MarginTradingRequest.model_validate(request)
+
+    result = use_case.execute(request)
+    provider.get_margin_sse_summary.assert_called_once_with(start_date="20260603", end_date="20260603")
+    assert request.model_dump()["trade_date"] == (date_arg.get("trade_date") or "2026-06-03")
+    assert "_explicit_date_window" not in request.model_dump()
+    if unbounded:
+        assert not result["partial_failure"] and result["summary"][0]["trade_date"] == "2026-06-02"
+    else:
+        assert result["summary"] == [] and result["partial_failure"]
+        assert result["errors"][0]["error_code"] == "PROVIDER_BAD_RESPONSE"
