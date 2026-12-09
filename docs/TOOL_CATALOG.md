@@ -6090,6 +6090,7 @@ Get technical indicator series such as MACD, MA, BOLL, KDJ.
 Provider route: `zhitu`; fallback: `akshare`
 
 提供起止日期时，工具先按上海日期筛选观测，再决定是否需要切换数据源；边界当日包含在内。无法核验日期的记录不进入指定窗口，窗口内结果按时间取最近 `limit` 条。筛选不代表数据源覆盖了整个区间。
+AKShare 派生的 MACD 只使用有限且为正的收盘价。收盘价不可用的位置不返回指标值，也不更新平滑状态；后续观测继续使用上一个有效状态。实际观测得到的零值保留。
 
 最小示例：
 

@@ -718,7 +718,9 @@ class AKShareProvider:
         previous: float | None = None
         for value in values:
             if value is None:
-                result.append(previous)
+                # Keep the accumulator for the next observation without
+                # presenting it as an observation at this position.
+                result.append(None)
                 continue
             previous = float(value) if previous is None else alpha * float(value) + (1 - alpha) * previous
             result.append(previous)
@@ -729,8 +731,12 @@ class AKShareProvider:
         closes = [float(bar.close) if bar.close is not None else None for bar in bars]
 
         if indicator == "macd":
-            ema12 = cls._ema(closes, 12)
-            ema26 = cls._ema(closes, 26)
+            observed_closes = [
+                close if close is not None and isfinite(close) and close > 0 else None
+                for close in closes
+            ]
+            ema12 = cls._ema(observed_closes, 12)
+            ema26 = cls._ema(observed_closes, 26)
             dif = [
                 (left - right) if left is not None and right is not None else None
                 for left, right in zip(ema12, ema26)
