@@ -162,3 +162,45 @@ def test_stock_screen_honors_disabled_akshare_independent_of_cache(monkeypatch, 
         settings.akshare_enabled = True
         assert use_case.execute(request) == first
         assert fetch.call_count == 1
+
+
+def test_stock_screen_amplitude_bounds_require_positive_ordered_price_extrema():
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = StockScreenUseCase()
+    uc.spot_cache = CacheService(maxsize=2, ttl=10)
+    provider = MagicMock()
+    cases = [
+        ("flat", 10, 10, 10, 0),
+        ("range", 11, 10, 10, 10),
+        ("zero low", 10, 0, 10, None),
+        ("all zero range", 0, 0, 10, None),
+        ("reversed", 9, 10, 10, None),
+        ("negative low", 10, -1, 10, None),
+        ("missing low", 10, None, 10, None),
+        ("no previous close", 11, 10, 0, None),
+    ]
+    provider.get_a_share_spot_all.return_value = [
+        {
+            "代码": f"sh60000{i}", "名称": name, "最高": high, "最低": low, "昨收": prev,
+            "最新价": 10, "涨跌幅": 0, "成交量": 0, "成交额": 0,
+        }
+        for i, (name, high, low, prev, _) in enumerate(cases, 1)
+    ]
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        all_rows = uc.execute(StockScreenRequest())
+        minimum_zero = uc.execute(StockScreenRequest(min_amplitude=0, sort_by="amplitude"))
+        minimum_fifty = uc.execute(StockScreenRequest(min_amplitude=50))
+        top_ascending = uc.execute(StockScreenRequest(sort_by="amplitude", descending=False, top_n=1))
+        direct_only = uc.execute(StockScreenRequest(min_change_pct=0, max_change_pct=0, min_volume=0, min_turnover=0))
+
+    observed = {row["name"]: row for row in all_rows["items"]}
+    assert len(observed) == len(cases)
+    for name, high, low, prev, expected in cases:
+        item = observed[name]
+        assert (item["high"], item["low"], item["prev_close"]) == (high, low, prev)
+        assert item["amplitude"] == expected, name
+    assert [(item["name"], item["amplitude"]) for item in minimum_zero["items"]] == [("range", 10), ("flat", 0)]
+    assert minimum_fifty["items"] == []
+    assert [item["name"] for item in top_ascending["items"]] == ["flat"]
+    assert direct_only["total_after_filter"] == len(cases)

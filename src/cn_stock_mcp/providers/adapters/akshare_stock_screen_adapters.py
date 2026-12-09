@@ -25,7 +25,7 @@ def adapt_screen_row(row: dict) -> StockScreenItem:
     high = _to_float(row.get("最高"))
     low = _to_float(row.get("最低"))
     amplitude = None
-    if prev_close and prev_close > 0 and high is not None and low is not None:
+    if prev_close is not None and prev_close > 0 and high is not None and low is not None and 0 < low <= high:
         candidate = (high - low) / prev_close * 100
         if isfinite(candidate):
             amplitude = round(candidate, 2)
