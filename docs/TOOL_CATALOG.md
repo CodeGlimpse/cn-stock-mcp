@@ -1806,6 +1806,7 @@ Provider mode: `composite`; providers: `akshare, zhitu`
 `meta.weighting_coverage` 区分不可用、部分返回样本可用及整个返回样本可用，不表示全指数覆盖率。
 
 如果返回成分的有效涨跌幅报价与基准最后一条日线的已知日期不一致，保留各自收益，不计算超额收益。日期和原因见 `meta`，`compared_member_count` 为 0，不代表持平。同一日期也不证明报价与基准是同一时刻采集的。
+没有已知日期冲突、但基准或参与成分比较的有限涨跌幅报价日期无法核实时，数值保留为日期未核实的快照估算；日期及缺失报价数见 `meta.comparison_date_evidence`，权重覆盖率仍只代表数值样本覆盖。
 
 最小示例：
 

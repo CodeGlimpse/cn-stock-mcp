@@ -398,7 +398,7 @@ tool-specific 上下文字段按需附加（如 `exchange`, `section`, `interval
 
 同一证券的不同代码写法只参与一次 `watchlist_review`。成员数及覆盖率按唯一证券计算；`meta.watchlist.requested_symbols` 保留输入写法，`resolved_symbols` 给出实际复盘的去重标准代码。
 
-`index_enhance` 指定任意日期边界时，历史查询仅提供基准指数收益，并将组合成分与暴露标注为当前数据源快照。当前快照不是历史成分记录；同期成分收益及超额收益不可用（`summary.method=historical_benchmark_only`）。不传日期的快照模式不变。
+`index_enhance` 指定任意日期边界时，历史查询仅提供基准指数收益，并将组合成分与暴露标注为当前数据源快照。当前快照不是历史成分记录；同期成分收益及超额收益不可用（`summary.method=historical_benchmark_only`）。不传日期仍是快照模式；可计算数值但缺少可核实的基准或成分报价日期时，`meta.comparison_date_evidence.status=unverified` 标记日期未核实的估算。
 
 单日 `stock_review` 必须取得有效交易日的日线；区间复盘至少需要一笔范围内日线，并不据此认定区间数据完整。单个来源只返回目标范围以外的行时，按配置尝试备用源，不会缓存该结果。若所有来源均未给出目标交易日行情，单日复盘返回 `PROVIDER_EMPTY`；批量和自选股复盘仍保留有数据的成员。
 

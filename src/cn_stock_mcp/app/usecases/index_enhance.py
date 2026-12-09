@@ -108,18 +108,28 @@ class IndexEnhanceUseCase:
 
         benchmark_day = None
         quote_days: set[str] = set()
+        finite_quote_count = undated_quote_count = 0
         if not historical and benchmark_return is not None:
             # calc_index_return always terminates on the final returned bar.
             benchmark_day = _observation_day(self._field(history_items[-1], "time"))
-            if benchmark_day is not None:
-                for symbol in symbols:
-                    quote = quotes.get(symbol)
-                    change = getattr(quote, "change_percent", None)
-                    if change is not None and isfinite(change):
-                        day = _observation_day(getattr(quote, "timestamp", None))
-                        if day is not None:
-                            quote_days.add(day)
+            for symbol in symbols:
+                quote = quotes.get(symbol)
+                change = getattr(quote, "change_percent", None)
+                if change is not None and isfinite(change):
+                    # Finite member comparisons also include members that
+                    # do not have a positive weight in the portfolio sample.
+                    finite_quote_count += 1
+                    day = _observation_day(getattr(quote, "timestamp", None))
+                    if day is None:
+                        undated_quote_count += 1
+                    else:
+                        quote_days.add(day)
         date_mismatch = benchmark_day is not None and any(day != benchmark_day for day in quote_days)
+        date_unverified = (
+            not historical and not date_mismatch
+            and benchmark_return is not None and isfinite(benchmark_return)
+            and finite_quote_count > 0 and (benchmark_day is None or undated_quote_count > 0)
+        )
         comparison_benchmark = None if date_mismatch else benchmark_return
 
         industries = self._get_industries(symbols)
@@ -152,6 +162,11 @@ class IndexEnhanceUseCase:
         elif weighted_unavailable:
             summary.method = "weighted_quote_unavailable"
             summary_text = f"{index_code} 未计算指数权重收益：没有同时具备有效涨跌幅和正指数权重的返回成分。"
+        elif date_unverified:
+            summary_text = (
+                f"{index_code} 日期未核实的快照估算：样本{enhanced_return:.2f}%，"
+                f"基准{benchmark_return:.2f}%，估算差值{summary.excess_return:+.2f}个百分点"
+            )
         elif not date_mismatch:
             summary_text = build_index_enhance_summary_text(summary)
         else:
@@ -161,6 +176,15 @@ class IndexEnhanceUseCase:
                 summary_text = summary_text.rstrip("。") + "；成分报价日期与基准日期不一致，不计算超额收益"
             if len(quote_days) > 1:
                 summary_text += "；成分报价来自不同日期，样本收益和权重不代表同日组合"
+        if date_unverified:
+            if weighted_unavailable:
+                summary_text = summary_text.rstrip("。") + "；成分比较仅为日期未核实的快照估算"
+            reasons = []
+            if benchmark_day is None:
+                reasons.append("基准日期不可核实")
+            if undated_quote_count:
+                reasons.append(f"{undated_quote_count}/{finite_quote_count} 只参与成分比较的报价日期不可核实")
+            summary_text += "；" + "，".join(reasons)
         if not historical and not weighted_unavailable and eligible_count is not None and eligible_count < len(members):
             summary_text += f"；加权收益仅使用本次返回的 {eligible_count}/{len(members)} 只成分"
 
@@ -199,6 +223,14 @@ class IndexEnhanceUseCase:
                 "observed_member_quote_dates": sorted(quote_days),
                 "compared_member_count": 0,
             })
+        if date_unverified:
+            payload.setdefault("meta", {})["comparison_date_evidence"] = {
+                "status": "unverified",
+                "benchmark_observation_date": benchmark_day,
+                "observed_member_quote_dates": sorted(quote_days),
+                "finite_member_quote_count": finite_quote_count,
+                "undated_member_quote_count": undated_quote_count,
+            }
         return payload
 
     def _get_quotes(self, symbols: list[str]) -> dict[str, object]:

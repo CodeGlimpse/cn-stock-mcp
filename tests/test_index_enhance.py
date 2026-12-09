@@ -69,7 +69,8 @@ def test_index_enhance_weighted_compare():
     assert industries["白酒"]["member_count"] == 2
     assert industries["白酒"]["weight_sum"] == 8.0
     assert round(industries["白酒"]["contribution_sum"], 4) == 0.18
-    assert "跑赢" in result["summary_text"]
+    assert "日期未核实的快照估算" in result["summary_text"]
+    assert "跑赢" not in result["summary_text"]
 
 
 def test_index_enhance_equal_weight():
@@ -244,7 +245,11 @@ def test_index_enhance_does_not_compare_known_mismatched_observation_days(benchm
     if expected_days is None:
         assert summary["excess_return"] == pytest.approx(1 / 6)
         assert "comparison_unavailable_reason" not in result["meta"]
+        if benchmark_day == "2025-12-31":
+            assert "跑赢" in result["summary_text"]
+            assert "comparison_date_evidence" not in result["meta"]
     else:
+        assert "comparison_date_evidence" not in result["meta"]
         assert summary["excess_return"] is None
         assert (summary["outperform_count"], summary["underperform_count"]) == (0, 0)
         assert all(m["excess_vs_index"] is None for m in result["members"])
@@ -256,3 +261,89 @@ def test_index_enhance_does_not_compare_known_mismatched_observation_days(benchm
         assert result["meta"]["benchmark_observation_date"] == benchmark_day
         assert result["meta"]["observed_member_quote_dates"] == expected_days
         assert ("不代表同日组合" in result["summary_text"]) == (len(expected_days) > 1)
+
+
+@pytest.mark.parametrize(("benchmark_raw", "timestamps", "benchmark_day", "known_days", "undated", "weighting"), [
+    ("2025-12-31", [None, None, None], "2025-12-31", [], 3, "weight"),
+    ("20251231", [None, "not-a-date", "2025-12-31"], "2025-12-31", ["2025-12-31"], 2, "equal"),
+    ("NaT", ["2025-12-31"] * 3, None, ["2025-12-31"], 0, "weight"),
+])
+def test_index_enhance_unverified_dates_keep_numeric_estimates_but_qualify_summary(
+    benchmark_raw, timestamps, benchmark_day, known_days, undated, weighting,
+):
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = _Compose()
+    uc.stock_history = MagicMock()
+    uc.stock_history.execute.return_value = {"items": [
+        {"time": "2025-12-30", "close": 100.0}, {"time": benchmark_raw, "close": 101.0},
+    ]}
+    uc._get_quotes = MagicMock(return_value={
+        symbol: quote.model_copy(update={"timestamp": timestamp})
+        for (symbol, quote), timestamp in zip(_quotes().items(), timestamps, strict=True)
+    })
+    uc._get_industries = MagicMock(return_value={})
+    data = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3, weighting=weighting))
+
+    assert data["summary"]["benchmark_return"] == 1.0
+    assert data["summary"]["excess_return"] == pytest.approx(1 / 6 if weighting == "weight" else 1 / 3)
+    assert [row["excess_vs_index"] for row in data["members"]] == [1.0, -2.0, 2.0]
+    assert data["industry_exposure"][0]["excess_contribution_sum"] is not None
+    if weighting == "weight":
+        assert data["meta"]["weighting_coverage"] == "complete_sample"
+    assert data["meta"]["comparison_date_evidence"] == {
+        "status": "unverified",
+        "benchmark_observation_date": benchmark_day,
+        "observed_member_quote_dates": known_days,
+        "finite_member_quote_count": 3,
+        "undated_member_quote_count": undated,
+    }
+    text = data["summary_text"]
+    assert "日期未核实的快照估算" in text and "估算差值" in text
+    assert ("基准日期不可核实" in text) is (benchmark_day is None)
+    assert (f"{undated}/3 只参与成分比较的报价日期不可核实" in text) is (undated > 0)
+    assert "跑赢" not in text and "跑输" not in text
+
+
+def test_zero_weight_quote_with_unknown_date_is_only_a_member_estimate():
+    class ZeroWeightCompose(_Compose):
+        def execute(self, request):
+            result = super().execute(request)
+            for item in result["items"]:
+                item["weight"] = 0
+            return result
+
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = ZeroWeightCompose()
+    uc.stock_history = MagicMock()
+    uc.stock_history.execute.return_value = {"items": [
+        {"time": "2025-12-30", "close": 100.0}, {"time": "2025-12-31", "close": 101.0},
+    ]}
+    quote = _quotes()["600519.SH"].model_copy(update={"change_percent": 0.0})
+    uc._get_quotes = MagicMock(return_value={quote.symbol: quote})
+    uc._get_industries = MagicMock(return_value={})
+    data = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3))
+
+    assert data["summary"]["enhanced_return"] is data["summary"]["excess_return"] is None
+    assert data["meta"]["weighting_coverage"] == "unavailable"
+    assert data["members"][0]["change_percent"] == 0.0 and data["members"][0]["excess_vs_index"] == -1.0
+    assert data["meta"]["comparison_date_evidence"]["undated_member_quote_count"] == 1
+    assert "未计算指数权重收益" in data["summary_text"]
+    assert "成分比较仅为日期未核实的快照估算" in data["summary_text"]
+    assert "跑赢" not in data["summary_text"] and "跑输" not in data["summary_text"]
+
+
+@pytest.mark.parametrize("benchmark_available", [True, False])
+def test_no_date_estimate_without_finite_benchmark_and_member_change(benchmark_available):
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = _Compose()
+    uc.stock_history = MagicMock()
+    uc.stock_history.execute.return_value = {"items": (
+        [{"time": "NaT", "close": 100.0}, {"time": "NaT", "close": 101.0}] if benchmark_available else []
+    )}
+    uc._get_quotes = MagicMock(return_value={} if benchmark_available else _quotes())
+    uc._get_industries = MagicMock(return_value={})
+    data = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3))
+
+    assert data["summary"]["excess_return"] is None
+    assert "comparison_date_evidence" not in data["meta"]
+    assert "日期未核实的快照估算" not in data["summary_text"]
