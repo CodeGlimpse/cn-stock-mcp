@@ -170,3 +170,83 @@ def test_sector_summary_does_not_infer_money_units_for_rank_fallback(monkeypatch
     else:
         assert "sector_net_amount_unit" not in data["meta"]
         assert "流入样本(2.4亿)" in summary and "流出样本(-2.4亿)" in summary
+
+
+def test_concurrent_capital_flow_calls_and_cache_keep_their_own_source(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+
+    from pandas import DataFrame
+
+    from cn_stock_mcp.app.services.provider_router import ProviderRouter
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    fallback_selected = Event()
+    primary_finished = Event()
+    calls = []
+
+    class CoordinatedProvider(AKShareProvider):
+        def _require_ak(self):
+            return SimpleNamespace(
+                stock_fund_flow_concept_ths=lambda: DataFrame([]),
+                stock_fund_flow_industry_ths=lambda: DataFrame([{"行业": "THS fixture", "净额": 2.35}]),
+                stock_fund_flow_sector_rank_em=lambda **_: DataFrame([
+                    {"名称": "EastMoney fixture", "今日主力净流入-净额": 235_000_000.0}
+                ]),
+            )
+
+        def get_sector_capital_flow(self, flow_type="industry"):
+            if flow_type == "industry":
+                assert fallback_selected.wait(5)
+            calls.append(flow_type)
+            rows = super().get_sector_capital_flow(flow_type)
+            if flow_type == "concept":
+                # The other worker switches to THS after this request has
+                # selected its fallback but before its use case reads metadata.
+                fallback_selected.set()
+                assert primary_finished.wait(5)
+            else:
+                primary_finished.set()
+            return rows
+
+    provider = CoordinatedProvider()
+    monkeypatch.setattr(ProviderRouter, "get_provider", lambda _self, _name: provider)
+    monkeypatch.setattr(CapitalFlowUseCase, "_shared_cache", None)
+    server = create_server(profile_override="full")
+
+    def call(flow_type, top_n):
+        payload = server.call_tool("capital_flow", {"flow_type": flow_type, "top_n": top_n})
+        assert payload["success"], payload
+        return payload["data"]
+
+    def concept_worker():
+        original = call("concept", 2)
+        next_primary_on_same_worker = call("industry", 1)
+        cached_original_after_primary = call("concept", 2)
+        return original, next_primary_on_same_worker, cached_original_after_primary
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        concept_future = workers.submit(concept_worker)
+        industry_future = workers.submit(call, "industry", 2)
+        concept, next_primary, cached = concept_future.result(timeout=10)
+        other_primary = industry_future.result(timeout=10)
+
+    assert calls == ["concept", "industry", "industry"]
+    for result in (concept, cached):
+        assert result["items"][0].sector_name == "EastMoney fixture"
+        assert result["items"][0].net_amount == 235_000_000
+        assert result["meta"]["endpoint_used"] == "stock_fund_flow_sector_rank_em"
+        assert result["meta"]["used_fallback_endpoint"] is True
+        assert result["meta"]["sector_net_amount_unit"] == "unverified"
+        assert "金额单位未核实" in result["summary"] and "亿" not in result["summary"]
+    assert concept["meta"]["cache_hit"] is False
+    assert cached["meta"]["cache_hit"] is True and cached["meta"]["provider_used"] == "cache"
+
+    for result in (next_primary, other_primary):
+        assert result["items"][0].sector_name == "THS fixture"
+        assert result["meta"]["endpoint_used"] == "stock_fund_flow_industry_ths"
+        assert result["meta"]["used_fallback_endpoint"] is False
+        assert "sector_net_amount_unit" not in result["meta"]
+        assert "2.4亿" in result["summary"]

@@ -148,3 +148,23 @@ def test_industry_capital_flow_keeps_industry_type_for_installed_rank_fallback(m
     assert provider.get_sector_capital_flow("industry")[0].net_amount == 0
     assert calls == ["industry", ("今日", "行业资金流")]
     assert provider.last_capital_flow_meta["endpoint_used"] == "stock_fund_flow_sector_rank_em"
+
+
+@pytest.mark.parametrize(("method", "kwargs"), [
+    ("get_market_capital_flow", {}),
+    ("get_individual_capital_flow", {"symbol": "600000.SH"}),
+    ("get_sector_capital_flow", {"flow_type": "concept"}),
+])
+def test_new_capital_flow_attempt_clears_previous_worker_provenance(monkeypatch, method, kwargs):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = AKShareProvider()
+    provider.last_capital_flow_meta = {"endpoint_used": "previous request", "used_fallback_endpoint": True}
+
+    def unavailable():
+        raise ProviderError("PROVIDER_UNAVAILABLE", "synthetic SDK absence")
+
+    monkeypatch.setattr(provider, "_require_ak", unavailable)
+    with pytest.raises(ProviderError):
+        getattr(provider, method)(**kwargs)
+    assert provider.last_capital_flow_meta == {}
