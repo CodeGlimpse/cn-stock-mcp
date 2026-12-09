@@ -28,3 +28,8 @@ installation. Source checkouts still resolve their own `docs` directory.
 The offline `--doctor-stdio` child also preserves `PYTHONUSERBASE` and
 `PYTHONNOUSERSITE` so it starts with the same Python user-site policy; these
 settings are not provider credentials.
+
+A malformed `PROVIDER_PROXY_URL` is reported as an invalid setting without
+printing its value. The offline doctor and preflight keep their diagnostic JSON
+formats. On direct MCP startup, `--stdio` reports the setting on stderr and exits
+without writing a protocol message to stdout.

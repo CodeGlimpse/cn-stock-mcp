@@ -7,6 +7,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import httpx
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from cn_stock_mcp import __version__
@@ -57,6 +59,17 @@ class Settings(BaseSettings):
     hot_theme_total_member_budget: int = 300
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @field_validator("provider_proxy_url")
+    @classmethod
+    def _validate_provider_proxy_url(cls, value: str) -> str:
+        if value:
+            try:
+                # Use the same parser as the transport, with no client or I/O.
+                httpx.Proxy(value)
+            except (ValueError, httpx.InvalidURL):
+                raise ValueError("Invalid provider proxy URL") from None
+        return value
 
     @property
     def mcp_server_version(self) -> str:

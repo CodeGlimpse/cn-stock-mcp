@@ -530,3 +530,50 @@ def test_cli_preflight_and_one_shot_reject_nonfinite_filters_before_dispatch(mon
             assert json.loads(output.out)["error"]["error_code"] == "INVALID_ARGUMENT"
         else:
             assert not output.out and "Invalid --payload JSON" in output.err
+
+
+@pytest.mark.parametrize("flag", ["doctor", "doctor-stdio", "validate-tool", "stdio", "version"])
+def test_invalid_configured_proxy_uses_safe_startup_diagnostics(monkeypatch, tmp_path, capsys, flag):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(tmp_path / "absent.json"))
+    monkeypatch.setenv("PROVIDER_PROXY_URL", "malformed-synthetic-canary.invalid")
+    if flag == "version":
+        cli.main(["--version"])
+        assert capsys.readouterr().out.strip() == __import__("cn_stock_mcp").__version__
+        return
+
+    arguments = [f"--{flag}"]
+    if flag in {"doctor", "doctor-stdio"}:
+        arguments.append("--json")
+    if flag == "validate-tool":
+        arguments.extend(["stock_quote", "--payload", '{"symbols":["600001.SH"]}'])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(arguments)
+    assert exc.value.code == 1
+    out, err = capsys.readouterr()
+    assert "malformed-synthetic-canary" not in out + err
+    assert "Traceback" not in out + err
+
+    if flag == "stdio":
+        assert not out and "INVALID_SETTINGS" in err and "provider_proxy_url" in err
+    else:
+        assert not err
+        report = json.loads(out)
+        if flag == "doctor":
+            assert report["result"] == "FAIL" and report["checks"][0]["name"] == "settings"
+            assert "provider_proxy_url" in report["checks"][0]["detail"]
+        else:
+            details = report["checks"] if flag == "doctor-stdio" else report["error"]
+            assert details["error_code"] == "INVALID_SETTINGS" and "provider_proxy_url" in details["message"]
+
+
+@pytest.mark.parametrize("value", ["", "http://fixture.invalid:8080", "https://fixture.invalid:8443"])
+def test_valid_explicit_proxy_values_are_not_rewritten(monkeypatch, tmp_path, value):
+    from cn_stock_mcp.infra.config import Settings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PROVIDER_PROXY_URL", value)
+    assert Settings().provider_proxy_url == value
