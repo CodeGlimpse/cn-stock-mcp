@@ -4,6 +4,7 @@ from math import isfinite
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.app.services.review_sessions import summarize_range_samples, summarize_reviewed_sessions
 from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.providers.errors import ProviderError
@@ -58,6 +59,21 @@ class SectorLeadersUseCase:
         )
 
         items = batch_resp.get("items", [])
+        mode = batch_resp.get("mode")
+        requested_trade_date = batch_resp.get("requested_trade_date")
+        trade_date = source_date = date_evidence = range_evidence = None
+        # Both ranking groups and the review count still describe the
+        # filtered sample, even when the displayed list is shortened.
+        if mode == "trade_date_review":
+            trade_date, date_evidence = summarize_reviewed_sessions(items)
+            date_evidence["basis"] = "filtered_review_sample"
+            source_date = trade_date
+        elif mode == "range_review":
+            range_evidence = summarize_range_samples(items)
+            range_evidence["basis"] = "filtered_review_sample_observed_daily_bar_date_bounds"
+            if range_evidence["status"] == "agreed":
+                source_date = range_evidence["observed_ranges"][0]["end_date"]
+
         leaders = self._rank(items, key=request.sort_by, descending=request.descending, top_n=request.top_n)
         followers = [
             item
@@ -67,15 +83,21 @@ class SectorLeadersUseCase:
             and item.get("return") > 0
         ][: request.top_n]
         draggers = self._rank(items, key="return", descending=False, top_n=request.top_n)
+        summary = f"{request.sector_name} 龙头快照：龙头 {len(leaders)} 只，跟风 {len(followers)} 只，拖累 {len(draggers)} 只。"
+        if date_evidence is not None:
+            if trade_date is None:
+                summary += "无法确认统一的实际复盘交易日。"
+            elif trade_date != requested_trade_date:
+                summary += f"按实际交易日 {trade_date} 复盘。"
 
         return {
             "subject_type": "sector_leaders",
             "subject_name": request.sector_name,
             "sector_name": request.sector_name,
             "sector_type": getattr(request, "sector_type", "primary"),
-            "mode": batch_resp.get("mode"),
-            "trade_date": batch_resp.get("requested_trade_date"),
-            "requested_trade_date": batch_resp.get("requested_trade_date"),
+            "mode": mode,
+            "trade_date": trade_date,
+            "requested_trade_date": requested_trade_date,
             "start_date": batch_resp.get("requested_start_date"),
             "end_date": batch_resp.get("requested_end_date"),
             "member_count": len(symbols),
@@ -95,8 +117,9 @@ class SectorLeadersUseCase:
                 "filtered_count": len(items),
                 "ranked_count": len(leaders),
                 "lookup_meta": members_resp.get("meta", {}),
+                "source_date": source_date,
+                **({"trade_date_evidence": date_evidence} if date_evidence is not None else {}),
+                **({"range_sample_evidence": range_evidence} if range_evidence is not None else {}),
             },
-            "summary": (
-                f"{request.sector_name} 龙头快照：龙头 {len(leaders)} 只，跟风 {len(followers)} 只，拖累 {len(draggers)} 只。"
-            ),
+            "summary": summary,
         }

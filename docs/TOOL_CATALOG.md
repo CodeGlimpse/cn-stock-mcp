@@ -3518,6 +3518,8 @@ Get leaders/followers/draggers snapshot for a sector.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+单日复盘的 `requested_trade_date` 是请求日期，`trade_date` 只有在纳入排行和样本计数的卡片实际交易日一致时才有值。区间的 `start_date` / `end_date` 仍是请求边界，实际返回行情的日期边界见 `meta.range_sample_evidence`。响应的 `meta.freshness.as_of` 只使用一致的实际交易日或实际区间结束日；日期缺失或不一致时为 `null`。
+
 最小示例：
 
 ```json

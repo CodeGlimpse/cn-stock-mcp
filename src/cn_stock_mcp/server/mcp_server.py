@@ -266,6 +266,12 @@ class MCPServerStub(BaseModel):
                 watchlist_meta = data.get("meta")
                 source_date = watchlist_meta.get("source_date") if isinstance(watchlist_meta, Mapping) else None
                 freshness = build_data_freshness({"meta": {"source_date": source_date}})
+            elif name == "sector_leaders" and isinstance(data, Mapping):
+                # The requested bounds and nested benchmark dates do not
+                # establish a common source date for the ranked sample.
+                leaders_meta = data.get("meta")
+                source_date = leaders_meta.get("source_date") if isinstance(leaders_meta, Mapping) else None
+                freshness = build_data_freshness({"meta": {"source_date": source_date}})
             elif (
                 name == "trading_calendar" and isinstance(data, Mapping)
                 and isinstance(coverage := data.get("calendar_coverage"), Mapping)
