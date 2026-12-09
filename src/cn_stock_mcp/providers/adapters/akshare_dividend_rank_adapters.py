@@ -125,8 +125,11 @@ def build_dividend_summary(rank: list, plan: list, detail: list) -> str:
             f"其他进度 {progress.other_reported_stage_count}，进度未知 {progress.unknown_stage_count}；不代表派息已到账）"
         )
     if detail:
-        paid = [d for d in detail if d.cash_dividend is not None and d.cash_dividend > 0]
-        parts.append(f"分红明细 {len(detail)} 条（含派息 {len(paid)} 次）")
+        positive_cash_count = sum(d.cash_dividend is not None and d.cash_dividend > 0 for d in detail)
+        parts.append(
+            f"分红明细 {len(detail)} 条（按数据源记录，{positive_cash_count} 条现金分红金额大于 0；"
+            "不代表已派息或到账）"
+        )
     if not parts:
         return "无分红数据"
     return "；".join(parts)

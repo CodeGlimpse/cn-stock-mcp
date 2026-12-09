@@ -1,6 +1,8 @@
 """Tests for dividend_rank usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.dividend_rank import DividendRankUseCase
 from cn_stock_mcp.server.schemas import DividendRankRequest
 
@@ -143,3 +145,32 @@ def test_dividend_plan_implementation_stage_is_not_a_completed_payout():
     assert [row["progress_status"] for row in result["plan"]] == [
         "implementation_stage", "other_reported_stage", "other_reported_stage", "unknown",
     ]
+
+
+@pytest.mark.parametrize(("statuses_amounts", "positive_rows"), [
+    ([("预案", 2.5)], 1),
+    ([("实施", 1.25)], 1),
+    ([("不分配", 0), ("预案", None)], 0),
+    ([("预案", 2.5), ("实施", 1.25), ("不分配", 0), ("预案", None)], 2),
+    ([], 0),
+])
+def test_dividend_detail_summary_reports_amount_rows_not_confirmed_payments(statuses_amounts, positive_rows):
+    provider = MagicMock()
+    provider.get_dividend_detail.return_value = [
+        {"公告日期": f"2025-04-{i:02d}", "派息": amount, "进度": status,
+         "除权除息日": "2025-05-09" if status == "实施" else None,
+         "股权登记日": "2025-05-08" if status == "实施" else None}
+        for i, (status, amount) in enumerate(statuses_amounts, 1)
+    ]
+    use_case = DividendRankUseCase()
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        result = use_case.execute(DividendRankRequest(include=["detail"], symbol="600001.SH"))
+    assert [(row["progress"], row["cash_dividend"]) for row in result["detail"]] == statuses_amounts
+    assert result["detail_count"] == len(statuses_amounts)
+    if statuses_amounts:
+        assert result["summary"] == (
+            f"分红明细 {len(statuses_amounts)} 条（按数据源记录，{positive_rows} 条现金分红金额大于 0；"
+            "不代表已派息或到账）"
+        )
+    else:
+        assert result["summary"] == "无分红数据"
