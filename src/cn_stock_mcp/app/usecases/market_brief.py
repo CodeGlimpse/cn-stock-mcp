@@ -122,6 +122,8 @@ class MarketBriefUseCase:
         }
         expected_index_symbols = {symbol for symbol, _ in self.REVIEW_INDICES}
         missing_index_symbols = sorted(expected_index_symbols - returned_index_symbols)
+        expected_index_count = len(expected_index_symbols)
+        covered_index_count = expected_index_count - len(missing_index_symbols)
         if missing_index_symbols:
             overview_meta = dict(overview_meta)
             overview_meta["partial_failure"] = True
@@ -191,7 +193,10 @@ class MarketBriefUseCase:
         buckets = self._build_buckets(pools, request.top_n, effective_trade_date, review_mode)
         benchmark_summary = self._build_benchmark_summary(index_ranking)
         rotation = self._build_rotation(index_ranking, breadth, review_mode)
-        structure = self._build_structure(index_ranking, breadth)
+        structure = self._build_structure(
+            index_ranking, breadth,
+            covered_index_count=covered_index_count, expected_index_count=expected_index_count,
+        )
         items = self._build_item_cards(index_ranking, mode=("trade_date_review" if review_mode else "realtime_brief"), trade_date=effective_trade_date)
         summary = self._build_summary(
             indices,
@@ -204,6 +209,9 @@ class MarketBriefUseCase:
             sentiment=sentiment,
             highlights=highlights,
         )
+
+        if missing_index_symbols:
+            summary += f"已取得 {covered_index_count}/{expected_index_count} 个基准指数，指数统计仅基于已返回的样本。"
 
         partial_failure = bool(overview_meta.get("partial_failure")) or bool(pool_errors)
         errors = list(overview_meta.get("errors", []))
@@ -505,7 +513,10 @@ class MarketBriefUseCase:
             "limit_up_leads_limit_down": spread > 0 if spread is not None else None,
         }
 
-    def _build_structure(self, index_ranking: list[dict], breadth: dict) -> dict:
+    def _build_structure(
+        self, index_ranking: list[dict], breadth: dict, *,
+        covered_index_count: int, expected_index_count: int,
+    ) -> dict:
         index_count = len(index_ranking)
         observed_count = sum(item.get("change_percent") is not None for item in index_ranking)
         advancing_count = sum(1 for item in index_ranking if item.get("change_percent") is not None and item.get("change_percent") > 0)
@@ -527,7 +538,9 @@ class MarketBriefUseCase:
             tags.append("index_breadth_negative")
 
         return {
-            "coverage_ratio": 1.0 if index_count else 0.0,
+            "coverage_ratio": covered_index_count / expected_index_count if expected_index_count else None,
+            "covered_index_count": covered_index_count,
+            "expected_index_count": expected_index_count,
             "positive_ratio": (advancing_count / index_count) if index_count and observed_count == index_count else None,
             "stronger_ratio": None,
             "high_volume_ratio": None,

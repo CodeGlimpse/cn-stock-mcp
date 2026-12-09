@@ -177,6 +177,9 @@ def test_market_brief_review_mode_uses_historical_overview_and_builds_ranking():
     assert result["sentiment"]["label_zh"]
     assert result["sentiment"]["score_semantics"] == "sentiment_temperature_v1"
     assert result["structure"]["index_count"] == 4
+    assert result["structure"]["coverage_ratio"] == 1.0
+    assert result["structure"]["covered_index_count"] == result["structure"]["expected_index_count"] == 4
+    assert "已取得 4/4 个基准指数" not in result["summary"]
 
 
 def test_market_brief_rejects_empty_index_overview():
@@ -445,6 +448,10 @@ def test_undated_brief_uses_only_same_day_observed_indices(monkeypatch):
     assert [row["symbol"] for row in result["items"]] == ["000001.SH"]
     assert [row.symbol for row in result["overview"]["indices"]] == ["000001.SH"]
     assert result["reviewed_count"] == 1 and result["partial_failure"]
+    assert result["structure"]["coverage_ratio"] == 0.25
+    assert result["structure"]["covered_index_count"] == 1
+    assert result["structure"]["expected_index_count"] == 4
+    assert "已取得 1/4 个基准指数" in result["summary"]
     assert result["trade_date"] == "2025-11-25"
     assert result["meta"]["overview"]["excluded_index_timestamps"] == {
         "399001.SZ": "different_shanghai_date", "399006.SZ": "timestamp_unavailable", "899050.BJ": "timestamp_in_future",
@@ -522,6 +529,9 @@ def test_market_brief_return_rankings_only_include_observed_index_changes(monkey
     result = uc.execute(MarketBriefRequest(trade_date="2026-05-06", include_pools=False, top_n=4))
 
     assert not result["partial_failure"]
+    assert result["structure"]["coverage_ratio"] == 1.0
+    assert result["structure"]["covered_index_count"] == 4
+    assert result["structure"]["index_change_observed_count"] == 3
     assert [(card["close"], card["return"]) for card in result["items"] if card["symbol"] == "899050.BJ"] == [(94.0, None)]
     assert [(card["symbol"], card["return"]) for card in result["rankings"]["leaders_by_return"]] == [
         ("000001.SH", 2.0), ("399001.SZ", 0.0), ("399006.SZ", -2.0),
@@ -529,3 +539,24 @@ def test_market_brief_return_rankings_only_include_observed_index_changes(monkey
     assert [(card["symbol"], card["return"]) for card in result["rankings"]["laggards_by_return"]] == [
         ("399006.SZ", -2.0), ("399001.SZ", 0.0), ("000001.SH", 2.0),
     ]
+
+
+def test_market_brief_benchmark_coverage_does_not_count_duplicate_symbols(monkeypatch):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    provider = usecase.router.get_provider("akshare")
+    original = provider.get_market_overview
+
+    def duplicate(market):
+        payload = original(market)
+        index = payload["indices"][0]
+        return {**payload, "indices": [index, index.model_copy()]}
+
+    monkeypatch.setattr(provider, "get_market_overview", duplicate)
+    result = usecase.execute(MarketBriefRequest(include_pools=False))
+    assert result["structure"]["index_count"] == 2
+    assert result["structure"]["coverage_ratio"] == 0.25
+    assert result["structure"]["covered_index_count"] == 1
+    assert result["partial_failure"]
