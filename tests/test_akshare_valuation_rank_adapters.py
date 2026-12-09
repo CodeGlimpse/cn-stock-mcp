@@ -178,3 +178,62 @@ def test_pe_ranking_keeps_nonpositive_values_without_treating_them_as_cheap(desc
     assert by_symbol["pb_only"].valuation_label == "high"
     summary = build_valuation_summary(ranked, None)
     assert summary.pe_available_count == 5 and summary.pe_comparable_count == 2
+
+
+@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
+def test_individual_valuation_all_ties_share_neutral_midpoint_in_any_input_order(order):
+    items = [StockValuationItem(symbol=symbol, pe=10, pb=2) for symbol in order]
+    ranked = rank_stock_valuation_items(items)
+    assert [it.symbol for it in ranked] == list(order)
+    assert [(it.rank_pe, it.rank_pb, it.valuation_label, it.reason_tags) for it in ranked] == [
+        (1, 1, "neutral", ["neutral_valuation"]),
+        (1, 1, "neutral", ["neutral_valuation"]),
+    ]
+    summary = build_valuation_summary(ranked, None)
+    assert (summary.low_valuation_count, summary.neutral_valuation_count, summary.high_valuation_count) == (0, 2, 0)
+
+
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_individual_valuation_ties_rank_and_compute_midpoint_per_observed_metric(reverse_input):
+    items = [
+        StockValuationItem(symbol="A", pe=10, pb=1),
+        StockValuationItem(symbol="B", pe=10, pb=2),
+        StockValuationItem(symbol="C", pe=20, pb=2),
+        StockValuationItem(symbol="zero", pe=0),
+        StockValuationItem(symbol="negative", pe=-5),
+        StockValuationItem(symbol="unknown"),
+    ]
+    if reverse_input:
+        items.reverse()
+    ranked = rank_stock_valuation_items(items, sort_by="pe", descending=True)
+    assert [it.symbol for it in ranked] == (
+        ["C", "B", "A", "unknown", "negative", "zero"] if reverse_input
+        else ["C", "A", "B", "zero", "negative", "unknown"]
+    )
+    by_symbol = {it.symbol: it for it in ranked}
+    assert {
+        symbol: (it.rank_pe, it.rank_pb, it.valuation_label)
+        for symbol, it in by_symbol.items()
+    } == {
+        "A": (1, 1, "low"), "B": (1, 2, "neutral"), "C": (3, 2, "high"),
+        "zero": (None, None, "unknown"), "negative": (None, None, "unknown"),
+        "unknown": (None, None, "unknown"),
+    }
+    summary = build_valuation_summary(ranked, None)
+    assert (summary.pe_available_count, summary.pe_comparable_count, summary.pb_available_count) == (5, 3, 3)
+
+
+def test_individual_valuation_keeps_nonpositive_pb_and_single_observation_policy():
+    items = [
+        StockValuationItem(symbol="A", pe=10, pb=0),
+        StockValuationItem(symbol="B", pb=0),
+        StockValuationItem(symbol="C", pb=-2),
+        StockValuationItem(symbol="D"),
+    ]
+    ranked = rank_stock_valuation_items(items, sort_by="pb")
+    assert [(it.symbol, it.rank_pe, it.rank_pb, it.valuation_label) for it in ranked] == [
+        ("C", None, 1, "low"), ("A", 1, 2, "high"), ("B", None, 2, "high"),
+        ("D", None, None, "unknown"),
+    ]
+    single = rank_stock_valuation_items([StockValuationItem(symbol="E", pe=10, pb=0)])[0]
+    assert (single.rank_pe, single.rank_pb, single.valuation_label) == (1, 1, "unknown")

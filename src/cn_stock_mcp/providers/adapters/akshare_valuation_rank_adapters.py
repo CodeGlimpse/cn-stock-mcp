@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date
+from itertools import groupby
 from math import isfinite
+from operator import itemgetter
 
 from cn_stock_mcp.app.models.valuation_rank import (
     MarketValuationSnapshot,
@@ -116,23 +118,34 @@ def _comparable_pe(value: float | None) -> bool:
     return value is not None and isfinite(value) and value > 0
 
 
+def _rank_metric(values: list[float | None]) -> dict[int, tuple[int, float | None]]:
+    """Return competition rank and midpoint percentile for each observed slot."""
+    observed = sorted(
+        ((value, i) for i, value in enumerate(values) if value is not None),
+        key=itemgetter(0),
+    )
+    count = len(observed)
+    offset = 0
+    placements = {}
+    for _, ties in groupby(observed, key=itemgetter(0)):
+        group = list(ties)
+        rank = offset + 1
+        midpoint = offset + (len(group) - 1) / 2
+        percentile = midpoint / (count - 1) if count > 1 else None
+        for _, i in group:
+            placements[i] = rank, percentile
+        offset += len(group)
+    return placements
+
+
 def rank_stock_valuation_items(items: list[StockValuationItem], sort_by: str = "pe", descending: bool = False) -> list[StockValuationItem]:
-    for item in items:
-        item.rank_pe = None
-    pe_sorted = sorted([it for it in items if _comparable_pe(it.pe)], key=lambda x: x.pe or 0)
-    for idx, it in enumerate(pe_sorted, start=1):
-        it.rank_pe = idx
+    pe_placements = _rank_metric([it.pe if _comparable_pe(it.pe) else None for it in items])
+    pb_placements = _rank_metric([it.pb for it in items])
 
-    pb_sorted = sorted([it for it in items if it.pb is not None], key=lambda x: x.pb or 0)
-    for idx, it in enumerate(pb_sorted, start=1):
-        it.rank_pb = idx
-
-    # Label each stock by percentile in the provided universe
-    pe_count = len(pe_sorted)
-    pb_count = len(pb_sorted)
-    for it in items:
-        pe_pct = ((it.rank_pe - 1) / (pe_count - 1)) if (it.rank_pe is not None and pe_count > 1) else None
-        pb_pct = ((it.rank_pb - 1) / (pb_count - 1)) if (it.rank_pb is not None and pb_count > 1) else None
+    # Label each stock by percentile in the provided universe.
+    for i, it in enumerate(items):
+        it.rank_pe, pe_pct = pe_placements.get(i, (None, None))
+        it.rank_pb, pb_pct = pb_placements.get(i, (None, None))
         tags = []
         vals = [v for v in [pe_pct, pb_pct] if v is not None]
         avg_pct = (sum(vals) / len(vals)) if vals else None
