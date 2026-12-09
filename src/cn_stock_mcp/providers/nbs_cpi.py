@@ -128,6 +128,25 @@ def _now() -> datetime:
     return datetime.now(SHANGHAI)
 
 
+def _unindexed_period_ranges(periods: list[str]) -> list[dict[str, str]]:
+    # Use complete month ordinals across December/January. Compact ranges
+    # keep the response bounded even if a malformed archive is very sparse.
+    def ordinal(period: str) -> int:
+        year, month = map(int, period.split("-"))
+        return year * 12 + month - 1
+
+    def label(value: int) -> str:
+        year, month = divmod(value, 12)
+        return f"{year:04d}-{month + 1:02d}"
+
+    ordered = sorted({ordinal(period) for period in periods})
+    return [
+        {"start_period": label(earlier + 1), "end_period": label(later - 1)}
+        for earlier, later in zip(ordered, ordered[1:])
+        if later - earlier > 1
+    ]
+
+
 def fetch_cpi_releases() -> tuple[list[CPIRelease], dict]:
     deadline = monotonic() + BUDGET_SECONDS
     try:
@@ -177,5 +196,6 @@ def fetch_cpi_releases() -> tuple[list[CPIRelease], dict]:
         "verified_from": releases[0].published_at.date().isoformat(),
         "verified_through": releases[-1].published_at.date().isoformat(),
         "unverified_periods": missed,
+        "unindexed_period_ranges": _unindexed_period_ranges([candidates[url][0] for url in selected]),
         "calendar_available": False,
     }

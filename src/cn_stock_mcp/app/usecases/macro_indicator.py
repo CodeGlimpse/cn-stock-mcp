@@ -128,6 +128,8 @@ class MacroIndicatorUseCase:
             f"{entry.name}：国家统计局有限归档范围内核验 {len(filtered)} 条发布。"
             if filtered else f"{entry.name}：有限归档范围内未核验到符合日期条件的发布，不代表历史无数据。"
         )
+        if "history" in request.include and coverage["unindexed_period_ranges"]:
+            result["summary"] += "有限归档未索引部分相邻统计月份，不代表未发布。此次历史结果不保证连续。"
         return result
 
     def _execute_overview(self, region: str, history_n: int, allow_nbs: bool = False) -> dict:

@@ -129,3 +129,51 @@ def test_nbs_can_be_disabled_without_probes(monkeypatch):
         uc.execute(MacroIndicatorRequest(indicator="cpi"))
     assert err.value.code == "PROVIDER_DISCONTINUED"
     assert calls == []
+
+
+def test_nbs_history_discloses_unindexed_month_without_hiding_latest(monkeypatch):
+    import cn_stock_mcp.providers.nbs_cpi as nbs
+
+    november = "/sj/zxfb/202612/t20261209_1966050.html"
+    responses = {
+        "/sj/zxfb/": f'<a href="{november}">2026年11月份居民消费价格同比上涨0.6%</a>',
+        "/sj/zxfb/index_1.html": "<main>其他发布</main>",
+        "/sj/zxfb/index_2.html": f'<a href="{SEP}">2026年9月份居民消费价格同比上涨0.9%</a>',
+        november: article(11, "2026/12/09 09:30", 0.6, "下降0.2%"),
+        SEP: article(9, "2026/10/14 09:30", 0.9, "上涨0.2%"),
+    }
+    calls = []
+
+    def handle(req):
+        assert req.url.host == "www.stats.gov.cn" and req.url.scheme == "https"
+        calls.append(req.url.path)
+        return httpx.Response(200, text=responses[req.url.path])
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(nbs, "_now", lambda: datetime.fromisoformat("2026-12-09T09:45:00+08:00"))
+    monkeypatch.setattr(nbs.httpx, "Client", lambda **kw: client)
+    result = MacroIndicatorUseCase().execute(MacroIndicatorRequest(
+        indicator="cpi_m", provider="nbs", include=["latest", "history"],
+    ))
+    assert result["latest"]["actual"] == -0.2
+    assert result["latest"]["period"] == "2026-11"
+    assert result["latest"]["published_at"] == "2026-12-09T09:30:00+08:00"
+    assert [row["period"] for row in result["history"]] == ["2026-09", "2026-11"]
+    assert result["coverage"]["unverified_periods"] == []
+    assert result["coverage"]["unindexed_period_ranges"] == [
+        {"start_period": "2026-10", "end_period": "2026-10"},
+    ]
+    assert "不代表未发布" in result["summary"]
+    assert calls == [*responses]
+
+
+@pytest.mark.parametrize(("periods", "expected"), [
+    (["2026-12", "2027-01"], []),
+    (["2026-10"], []),
+    (["2027-02", "2026-11", "2027-02"], [
+        {"start_period": "2026-12", "end_period": "2027-01"},
+    ]),
+])
+def test_nbs_unindexed_ranges_use_month_ordinals(periods, expected):
+    from cn_stock_mcp.providers.nbs_cpi import _unindexed_period_ranges
+    assert _unindexed_period_ranges(periods) == expected
