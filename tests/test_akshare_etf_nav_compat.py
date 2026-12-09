@@ -18,3 +18,43 @@ def test_etf_nav_accepts_akshare_endpoint_names(monkeypatch, endpoint):
     monkeypatch.setattr(p, "_require_ak", lambda: SimpleNamespace(**{endpoint: fetch}))
     assert p.get_etf_nav("159919", "20260501", "20260507") == rows
     assert calls == [{"fund": "159919", "start_date": "20260501", "end_date": "20260507"}]
+
+
+@pytest.mark.parametrize("history_n", [1, 2])
+def test_etf_nav_summary_keeps_dated_evidence_when_latest_unit_nav_is_missing(
+    akshare_fixture_http, history_n
+):
+    from importlib import import_module
+    import akshare
+
+    from cn_stock_mcp.infra.json_utils import to_json_safe
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    fn = getattr(akshare, "fund_exchange_nav_hist_em", None) or akshare.fund_etf_fund_info_em
+    sdk = import_module(fn.__module__)
+    rows = [
+        {"FSRQ": "2030-02-03", "DWJZ": None, "LJJZ": "1.40", "JZZZL": "0",
+         "SGZT": "开放申购", "SHZT": "开放赎回"},
+        {"FSRQ": "2030-02-02", "DWJZ": "1.20", "LJJZ": "1.38", "JZZZL": "0.01",
+         "SGZT": "开放申购", "SHZT": "开放赎回"},
+    ]
+
+    def fixture_get(url, *, params, headers):
+        assert url.startswith("https://api.fund.eastmoney.com/") and params["fundCode"] == "159919"
+        return SimpleNamespace(json=lambda: {"TotalCount": 2, "Data": {"LSJZList": rows}})
+
+    akshare_fixture_http(sdk, get=fixture_get)
+    result = to_json_safe(create_server(profile_override="full").call_tool(
+        "etf_snapshot", {"symbol": "159919.SZ", "include": ["nav"], "history_n": history_n},
+    ))
+    assert result["success"], result["error"]
+    data = result["data"]
+    assert data["section_status"] == {"nav": "ok"} and not data["partial_failure"]
+    assert data["nav_count"] == history_n
+    assert [(r["date"], r["nav"], r["daily_growth"]) for r in data["nav"]] == [
+        ("2030-02-02", 1.2, 0.01), ("2030-02-03", None, 0),
+    ][-history_n:]
+    assert "最新记录（2030-02-03）单位净值未提供" in data["summary"]
+    assert "日增长0.00%" in data["summary"]
+    assert "最新净值1.2000" not in data["summary"]
+    assert ("返回记录中最近的已知单位净值1.2000（2030-02-02）" in data["summary"]) == (history_n == 2)

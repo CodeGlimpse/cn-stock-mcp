@@ -154,10 +154,16 @@ def build_etf_snapshot_summary_text(
         parts.append(f"ETF份额{len(scale)}只")
 
     if nav:
-        latest = nav[-1] if nav else None
-        if latest and latest.nav is not None:
+        latest = nav[-1]
+        if latest.nav is not None:
             parts.append(f"最新净值{latest.nav:.4f}（{latest.date}）")
-            if latest.daily_growth is not None:
-                parts.append(f"日增长{latest.daily_growth:.2f}%")
+        else:
+            parts.append(f"最新记录（{latest.date}）单位净值未提供")
+        if latest.daily_growth is not None:
+            parts.append(f"日增长{latest.daily_growth:.2f}%")
+        if latest.nav is None:
+            previous = next((row for row in reversed(nav) if row.nav is not None), None)
+            if previous is not None:
+                parts.append(f"返回记录中最近的已知单位净值{previous.nav:.4f}（{previous.date}）")
 
     return "，".join(parts) if parts else "ETF数据暂无"
