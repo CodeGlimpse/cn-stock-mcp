@@ -1230,6 +1230,8 @@ Provider route: `zhitu`; fallback: `none`
 `partial_failure`、`errors` 和 `meta.per_symbol[].sections` 区分已有数据、上游返回空记录及请求失败。
 `schedule_coverage` 仅表示已请求的分红/解禁来源是否都已响应，不保证发行人全部日程已公布；来源不全时，
 `next_event_only` 返回的只是可用来源中已知的最近事件。
+`data.meta.as_of_date` 是服务端按上海时区计算的日期，用于筛选当天及之后的已知安排，不是数据源的更新时间。
+没有来源时效证据时，响应外层 `meta.freshness.as_of` 为 `null`；报告期、公告日或安排日不代替来源时效。
 完整分红时间线上，日期依次取可解析的除权除息日、股权登记日或公告日，并注明选用的日期类型。日期先确定再按查询区间筛选；有效的高优先级日期落在区间外时，不改用低优先级日期。原始分红字段仍保留。
 
 最小示例：

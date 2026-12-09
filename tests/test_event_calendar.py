@@ -259,3 +259,44 @@ def test_full_dividend_timeline_prefers_valid_date_before_applying_window(monkey
     for row in result["items"]:
         assert row["payload"]["ex_dividend_date"] == ex_date
         assert row["record_date"] == record_date and row["progress"] == "实施"
+
+
+def test_event_calendar_reference_day_is_not_outer_source_freshness(monkeypatch):
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.app.services import data_freshness
+    from cn_stock_mcp.server.mcp_server import EmptyRequest, MCPServerStub, MCPTool
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2025, 12, 31, 6, 30, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(data_freshness, "datetime", Clock)
+    server = MCPServerStub(name="fixture", version="0")
+    payload = {
+        "items": [{"event_date_kind": "record_date", "event_date": "2026-01-02", "announce_date": "2025-12-28"}],
+        "meta": {"as_of_date": "2025-12-31"},
+    }
+    for name in ("event_calendar", "fixture_other"):
+        server.register_tool(MCPTool(
+            name=name, description="fixture", input_model=EmptyRequest, handler=lambda _: payload,
+        ))
+
+    calendar = server.call_tool("event_calendar", {})
+    assert calendar["success"] and calendar["data"] == payload
+    f = calendar["meta"]["freshness"]
+    assert f["as_of"] is None and f["basis"] == f["status"] == "unknown"
+    assert f["observed_at"] == "2025-12-31T06:30:00Z"
+    assert "freshness_unknown" in calendar["meta"]["data_quality"]["flags"]
+    assert payload["meta"]["as_of_date"] == "2025-12-31"
+
+    other = server.call_tool("fixture_other", {})
+    assert other["success"] and other["meta"]["freshness"]["as_of"] == "2025-12-31"
+    assert other["meta"]["freshness"]["basis"] == "source_date"
+
+    payload["meta"]["source_timestamp"] = "2025-12-30T14:20:00+08:00"
+    explicit = server.call_tool("event_calendar", {})
+    assert explicit["success"] and explicit["data"] == payload
+    assert explicit["meta"]["freshness"]["as_of"] == "2025-12-30T06:20:00Z"
+    assert explicit["meta"]["freshness"]["basis"] == "provider_timestamp"

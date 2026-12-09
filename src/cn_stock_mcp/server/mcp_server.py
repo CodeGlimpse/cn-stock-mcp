@@ -252,6 +252,14 @@ class MCPServerStub(BaseModel):
                 freshness = build_snapshot_freshness(data)
             elif name == "market_overview":
                 freshness = build_market_overview_freshness(data)
+            elif (
+                name == "event_calendar" and isinstance(data, Mapping)
+                and isinstance(calendar_meta := data.get("meta"), Mapping)
+            ):
+                # This Shanghai reference day is used to select upcoming
+                # events, not obtained from any of the event sources.
+                source_meta = {key: value for key, value in calendar_meta.items() if key != "as_of_date"}
+                freshness = build_data_freshness({**data, "meta": source_meta})
             elif name == "watchlist_review" and isinstance(data, Mapping) and data.get("mode") == "range_review":
                 # A nested benchmark bar can be older than the stock evidence.
                 # Do not use it, or the requested bounds, as a substitute.
