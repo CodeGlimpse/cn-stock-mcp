@@ -58,6 +58,18 @@ def normalize_report_date(value) -> str | None:
         return None
 
 
+def _abstract_field_evidence(rows: list[dict], metric_map: dict[str, str]) -> tuple[dict[str, float], list[str]]:
+    # Row ordering is not revision evidence. Retain uniquely observed
+    # values, including zero, but do not select a conflicting finite value.
+    observed: dict[str, set[float]] = {}
+    for row in rows:
+        field = metric_map.get(str(row.get("metric_name", "")))
+        if field and (value := _to_float(row.get("value"))) is not None:
+            observed.setdefault(field, set()).add(value)
+    fields = {field: next(iter(values)) for field, values in observed.items() if len(values) == 1}
+    return fields, sorted(field for field, values in observed.items() if len(values) > 1)
+
+
 def build_financial_snapshot_from_abstract(
     symbol: str,
     abstract_rows: list[dict],
@@ -90,37 +102,13 @@ def build_financial_snapshot_from_abstract(
             quarter_name = str(qn)
             break
 
-    # Build field dict
-    fields: dict = {}
-    for row in target_rows:
-        metric_name = str(row.get("metric_name", ""))
-        field_name = _ABSTRACT_METRIC_MAP.get(metric_name)
-        if not field_name:
-            continue
-        # Prefer 'single' (单季度) for income statement items, 'value' for ratio/balance items
-        val = _to_float(row.get("value"))
-        single_val = _to_float(row.get("single"))
-        # For ratios and per-share metrics, value is the annual/cumulative figure; single is single-quarter
-        if field_name in ("operating_revenue", "net_profit", "deduct_net_profit", "basic_eps"):
-            fields[field_name] = val
-        else:
-            fields[field_name] = val
-
-    # YoY fields from separate metric_name rows
-    for row in target_rows:
-        metric_name = str(row.get("metric_name", ""))
-        field_name = _ABSTRACT_METRIC_MAP.get(metric_name)
-        if not field_name:
-            continue
-        if field_name.endswith("_yoy"):
-            yoy_val = _to_float(row.get("value"))
-            if yoy_val is not None:
-                fields[field_name] = yoy_val
+    fields, conflicting_fields = _abstract_field_evidence(target_rows, _ABSTRACT_METRIC_MAP)
 
     return FinancialSnapshot(
         symbol=symbol,
         report_date=report_date,
         quarter_name=quarter_name,
+        conflicting_fields=conflicting_fields,
         **fields,
     )
 
@@ -166,17 +154,12 @@ def build_financial_history_from_abstract(
                 quarter_name = str(qn)
                 break
 
-        fields: dict = {}
-        for row in rows:
-            metric_name = str(row.get("metric_name", ""))
-            field_name = history_metric_map.get(metric_name)
-            if not field_name:
-                continue
-            fields[field_name] = _to_float(row.get("value"))
+        fields, conflicting_fields = _abstract_field_evidence(rows, history_metric_map)
 
         points.append(FinancialHistoryPoint(
             report_date=rd,
             quarter_name=quarter_name,
+            conflicting_fields=conflicting_fields,
             **fields,
         ))
 
@@ -230,5 +213,8 @@ def build_financial_summary_text(snapshot: FinancialSnapshot | None, symbol: str
 
     if snapshot.basic_eps is not None:
         parts.append(f"EPS {snapshot.basic_eps:.2f}")
+
+    if snapshot.conflicting_fields:
+        parts.append("部分同报表日指标存在冲突，相关数值未确认")
 
     return f"{symbol} " + "，".join(parts) if len(parts) > 1 else f"{symbol} 财务数据暂无"

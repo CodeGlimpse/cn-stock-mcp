@@ -426,3 +426,34 @@ def test_financial_nan_values_are_unavailable_not_rendered_metrics():
     summary = build_financial_summary_text(snap, "600000.SH")
     assert "nan" not in summary and "inf" not in summary
     assert "净利率0.00%" in summary and "同比-12.5%" in summary
+
+
+def test_financial_abstract_keeps_zero_when_duplicate_row_lacks_value():
+    rows = [
+        {"report_date": "2026-09-30", "quarter_name": "三季报", "metric_name": "parent_holder_net_profit", "value": 0},
+        {"report_date": "2026-09-30", "quarter_name": "三季报", "metric_name": "parent_holder_net_profit", "value": None},
+    ]
+    for supplied in (rows, rows[::-1]):
+        snapshot = build_financial_snapshot_from_abstract("000001.SZ", supplied)
+        history = build_financial_history_from_abstract(supplied)
+        assert snapshot.net_profit == history[0].net_profit == 0
+        assert snapshot.conflicting_fields == history[0].conflicting_fields == []
+
+
+def test_financial_abstract_conflicting_finite_values_are_order_independent():
+    rows = [
+        {"report_date": "2026-09-30", "quarter_name": "三季报", "metric_name": metric, "value": value}
+        for metric, value in [
+            ("operating_income_total", 100), ("basic_eps", 1.5),
+            ("operating_income_total", 200), ("basic_eps", "1.5"),
+        ]
+    ]
+    for supplied in (rows, rows[::-1]):
+        snapshot = build_financial_snapshot_from_abstract("000001.SZ", supplied)
+        history = build_financial_history_from_abstract(supplied)
+        for point in (snapshot, history[0]):
+            assert point.operating_revenue is None
+            assert point.basic_eps == 1.5
+            assert point.conflicting_fields == ["operating_revenue"]
+        summary = build_financial_summary_text(snapshot, "000001.SZ")
+        assert "存在冲突" in summary and "营收" not in summary

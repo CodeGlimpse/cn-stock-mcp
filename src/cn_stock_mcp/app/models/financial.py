@@ -57,6 +57,7 @@ class FinancialSnapshot(BaseModel):
     business_cycle: float | None = None
 
     source: str = "akshare"
+    conflicting_fields: list[str] = Field(default_factory=list)
 
 
 class FinancialDetailItem(BaseModel):
@@ -86,6 +87,7 @@ class FinancialHistoryPoint(BaseModel):
     roe_weighted: float | None = None
     sale_net_margin: float | None = None
     assets_debt_ratio: float | None = None
+    conflicting_fields: list[str] = Field(default_factory=list)
 
 
 class StockFinancialResult(BaseModel):
