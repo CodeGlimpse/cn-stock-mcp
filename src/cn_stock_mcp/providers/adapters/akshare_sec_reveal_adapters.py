@@ -38,6 +38,7 @@ def _clean_str(value):
 
 def adapt_seat_detail_row(row: dict, side: str | None = None) -> SeatDetailItem:
     broker_name = _clean_str(row.get("交易营业部名称"))
+    net = _to_float(row.get("净额"))
     return SeatDetailItem(
         rank=_to_int(row.get("序号")),
         broker_name=broker_name,
@@ -46,7 +47,7 @@ def adapt_seat_detail_row(row: dict, side: str | None = None) -> SeatDetailItem:
         buy_ratio=_to_float(row.get("买入金额-占总成交比例")),
         sell_amount=_to_float(row.get("卖出金额")),
         sell_ratio=_to_float(row.get("卖出金额-占总成交比例")),
-        net_amount=_to_float(row.get("净额")),
+        net_amount=net if net is not None and isfinite(net) else None,
         reason_type=_clean_str(row.get("类型")),
         side=side,
     )
@@ -104,9 +105,13 @@ def build_sec_reveal_summary(stock_buy, stock_sell, active, inst_detail, inst_tr
     parts = []
     tag_summary = summarize_broker_tags([*stock_buy, *stock_sell, *active])
     if stock_buy or stock_sell:
-        buy_net = sum((i.net_amount or 0.0) for i in stock_buy)
-        sell_net = sum((i.net_amount or 0.0) for i in stock_sell)
-        parts.append(f"个股席位买榜{len(stock_buy)}席/卖榜{len(stock_sell)}席，合计净额{(buy_net + sell_net) / 1e8:.2f}亿")
+        # The two ranked lists may contain the same seat and reason, and can
+        # be truncated independently. Their net amounts are not additive.
+        seat_text = f"个股席位买榜{len(stock_buy)}条/卖榜{len(stock_sell)}条（榜单可能重叠，不合计净额）"
+        unknown = sum(i.net_amount is None for i in [*stock_buy, *stock_sell])
+        if unknown:
+            seat_text += f"，净额未知{unknown}条"
+        parts.append(seat_text)
     if active:
         net_in = [i for i in active if i.net_amount is not None and i.net_amount > 0]
         parts.append(f"活跃营业部{len(active)}家，净买入{len(net_in)}家")

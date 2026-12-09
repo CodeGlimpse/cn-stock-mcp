@@ -159,3 +159,78 @@ def test_sec_reveal_institution_net_requires_both_observed_legs():
     ]
     assert rows[-2]["inst_buy_amount"] is None and rows[-1]["inst_sell_amount"] is None
     assert "净买入1条" in result["summary"] and "净额未知3条" in result["summary"]
+
+
+@pytest.mark.parametrize(
+    ("buy_nets", "sell_nets", "top_n", "expected_buy", "expected_sell", "unknown"),
+    [
+        ([70_000_000, 0], [70_000_000, -30_000_000], 1, [70_000_000], [70_000_000], 0),
+        ([0, None], [0, float("inf")], 5, [0, None], [0, None], 2),
+        ([70_000_000, 0], [70_000_000, -30_000_000], 5,
+         [70_000_000, 0], [70_000_000, -30_000_000], 0),
+    ],
+)
+def test_sec_reveal_never_sums_overlapping_seat_rankings(
+    monkeypatch, buy_nets, sell_nets, top_n, expected_buy, expected_sell, unknown
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def row(name, net, buy=100_000_000, sell=30_000_000):
+        # The pinned SDK selects buy fields by name and sell fields by position.
+        return {
+            "SECURITY_CODE": "600001", "SECURITY_NAME_ABBR": "合成证券",
+            "TRADE_DATE": "2030-01-02", "OPERATEDEPT_CODE": "mock-only",
+            "OPERATEDEPT_NAME": name, "EXPLANATION": "同一上榜原因",
+            "MOCK7": None, "MOCK8": None, "MOCK9": None, "MOCK10": None,
+            "BUY": buy, "SELL": sell, "NET": net,
+            "MOCK14": None, "MOCK15": None, "MOCK16": None, "MOCK17": None,
+            "TOTAL_BUYRIO": 0.1, "TOTAL_SELLRIO": 0.2, "MOCK19": None,
+        }
+
+    buy_rows = [row("合成证券营业部甲", buy_nets[0]), row("合成证券营业部乙", buy_nets[1], 0, 0)]
+    sell_rows = [row("合成证券营业部甲", sell_nets[0]), row("合成证券营业部丙", sell_nets[1], 0)]
+    report_buy = "RPT_BILLBOARD_DAILYDETAILSBUY"
+    report_sell = "RPT_BILLBOARD_DAILYDETAILSSELL"
+    seen = []
+
+    def fixture_get(url, *, params):
+        assert url.startswith("https://datacenter-web.eastmoney.com/")
+        report = params["reportName"]
+        seen.append((report, params["sortColumns"]))
+        data = {report_buy: buy_rows, report_sell: sell_rows}[report]
+        return SimpleNamespace(json=lambda: {"result": {"data": data}})
+
+    sdk = import_module(akshare.stock_lhb_stock_detail_em.__module__)
+    monkeypatch.setattr(sdk, "http", SimpleNamespace(get=fixture_get))
+    monkeypatch.setattr(SecRevealUseCase, "_shared_cache", None)
+    result = create_server(profile_override="full").call_tool(
+        "sec_reveal",
+        {"include": ["stock_seat_detail"], "symbol": "600001",
+         "trade_date": "2030-01-02", "top_n": top_n},
+    )
+
+    assert result["success"], result["error"]
+    data = result["data"]
+    buy, sell = data["stock_seat_buy"], data["stock_seat_sell"]
+    assert seen == [(report_buy, "BUY"), (report_sell, "SELL")]
+    assert buy[0]["broker_name"] == sell[0]["broker_name"] == "合成证券营业部甲"
+    assert buy[0]["reason_type"] == sell[0]["reason_type"] == "同一上榜原因"
+    assert buy[0]["buy_amount"] == sell[0]["buy_amount"] == 100_000_000
+    assert [r["net_amount"] for r in buy] == expected_buy
+    assert [r["net_amount"] for r in sell] == expected_sell
+    assert [r["side"] for r in buy] == ["buy"] * len(expected_buy)
+    assert [r["side"] for r in sell] == ["sell"] * len(expected_sell)
+    assert data["stock_seat_buy_count"] == len(expected_buy)
+    assert data["stock_seat_sell_count"] == len(expected_sell)
+    assert f"个股席位买榜{len(expected_buy)}条/卖榜{len(expected_sell)}条" in data["summary"]
+    assert "榜单可能重叠，不合计净额" in data["summary"]
+    assert "合计净额1.40亿" not in data["summary"]
+    if unknown:
+        assert f"净额未知{unknown}条" in data["summary"]
+    else:
+        assert "净额未知" not in data["summary"]
