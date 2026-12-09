@@ -290,3 +290,65 @@ def test_northbound_history_all_unverifiable_has_no_dated_observations():
     provider._require_ak = lambda: SimpleNamespace(stock_hsgt_hist_em=lambda **kwargs: None)
     provider._call_ak_quietly = lambda endpoint, **kwargs: SimpleNamespace(to_dict=lambda orient: rows)
     assert provider.get_northbound_history(limit=1) == []
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "raw_code"),
+    [(None, None), ("--", "-"), ("  ", "NA"), ("nan", "<NA>")],
+)
+def test_northbound_optional_leader_keeps_valid_flow_history(
+    monkeypatch, akshare_fixture_http, raw_name, raw_code
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.infra.json_utils import to_json_safe
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def row(day, name, code, nav):
+        return {
+            "TRADE_DATE": day, "MUTUAL_TYPE": "005", "NET_DEAL_AMT": nav,
+            "BUY_AMT": 150, "SELL_AMT": 150, "ACCUM_DEAL_AMT": 2_000_000,
+            "FUND_INFLOW": 0, "QUOTA_BALANCE": 5200, "HOLD_MARKET_CAP": 240,
+            "LEAD_STOCKS_NAME": name, "LEAD_STOCKS_CODE": code, "LS_CHANGE_RATE": 0,
+            "INDEX_CLOSE_PRICE": 3920, "INDEX_CHANGE_RATE": 0,
+        }
+
+    report = "RPT_MUTUAL_DEAL_HISTORY"
+    requests = []
+    rows = [
+        row("2030-01-02 00:00:00", raw_name, raw_code, 0),
+        row("2030-01-01 00:00:00", "模拟沪深通成分股", "000001", 150),
+    ]
+
+    def fixture_get(url, *, params):
+        assert url.startswith("https://datacenter-web.eastmoney.com/")
+        assert params["reportName"] == report
+        assert params["filter"] == '(MUTUAL_TYPE="005")'
+        requests.append(params["pageNumber"])
+        return SimpleNamespace(json=lambda: {"result": {"pages": 1, "data": rows}})
+
+    sdk = import_module(akshare.stock_hsgt_hist_em.__module__)
+    akshare_fixture_http(sdk, get=fixture_get)
+    monkeypatch.setattr(sdk, "get_tqdm", lambda: (lambda result, **_kwargs: result))
+    response = create_server(profile_override="full").call_tool(
+        "northbound", {"include": ["history"], "history_n": 2},
+    )
+    assert response["success"], response["error"]
+    data = to_json_safe(response["data"])
+    assert requests == ["1", 1]
+    assert data["history_count"] == 2
+    assert "持股市值240.00亿" in data["summary"]
+    assert "领涨股" not in data["summary"]
+    previous, latest = data["history"]
+    assert (previous["date"], previous["leading_stock"], previous["leading_stock_code"]) == (
+        "2030-01-01", "模拟沪深通成分股", "000001"
+    )
+    assert previous["net_buy_amount"] == 1.5
+    assert (latest["date"], latest["leading_stock"], latest["leading_stock_code"]) == (
+        "2030-01-02", None, None
+    )
+    assert latest["net_buy_amount"] == latest["daily_inflow"] == latest["leading_stock_change"] == 0
+    assert latest["hold_market_cap"] == 240

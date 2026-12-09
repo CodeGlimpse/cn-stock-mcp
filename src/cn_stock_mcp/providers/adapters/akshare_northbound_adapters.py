@@ -28,6 +28,17 @@ def _to_int(value) -> int | None:
         return None
 
 
+def _optional_leader_text(value: object) -> str | None:
+    # The SDK preserves source placeholders and may convert a missing string
+    # to float NaN. Only return observed text; never guess a stock code.
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.casefold() in {"", "-", "--", "nan", "nat", "na", "<na>", "n/a"}:
+        return None
+    return text
+
+
 def adapt_em_hist_row(row: dict) -> NorthboundFlowRecord:
     """Adapt a row from ak.stock_hsgt_hist_em() to NorthboundFlowRecord."""
     date_val = str(row.get("日期", ""))[:10]
@@ -40,9 +51,9 @@ def adapt_em_hist_row(row: dict) -> NorthboundFlowRecord:
         daily_inflow=_to_float(row.get("当日资金流入")),
         balance=_to_float(row.get("当日余额")),
         hold_market_cap=_to_float(row.get("持股市值")),
-        leading_stock=row.get("领涨股") or None,
+        leading_stock=_optional_leader_text(row.get("领涨股")),
         leading_stock_change=_to_float(row.get("领涨股-涨跌幅")),
-        leading_stock_code=row.get("领涨股-代码") or None,
+        leading_stock_code=_optional_leader_text(row.get("领涨股-代码")),
         csi300=_to_float(row.get("沪深300")),
         csi300_change=_to_float(row.get("沪深300-涨跌幅")),
     )
