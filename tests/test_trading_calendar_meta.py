@@ -70,6 +70,31 @@ def _calendar_envelope(monkeypatch, trade_dates, query, now):
     return server.call_tool("trading_calendar", {"date": query, "provider": "akshare"})
 
 
+def test_compact_point_query_uses_same_calendar_and_clock_as_dashed_date(monkeypatch):
+    sessions = ["2026-05-08", "2026-05-11", "2026-05-12", "2026-05-13", "2026-05-14"]
+    now = "2026-05-12T10:30:00+08:00"
+    for date, status, trading_day, previous, following in [
+        ("2026-05-07", "unknown", None, None, "2026-05-08"),
+        ("2026-05-10", "historical", False, "2026-05-08", "2026-05-11"),
+        ("2026-05-12", "morning_session", True, "2026-05-11", "2026-05-13"),
+        ("2026-05-13", "future", True, "2026-05-12", "2026-05-14"),
+        ("2026-05-15", "unknown", None, "2026-05-14", None),
+    ]:
+        dashed = _calendar_envelope(monkeypatch, sessions, date, now)["data"]
+        compact = _calendar_envelope(monkeypatch, sessions, date.replace("-", ""), now)["data"]
+        assert compact == dashed
+        assert compact["date"] == compact["session_context"]["query_date"] == date
+        assert compact["session_context"]["session_status"] == status
+        assert compact["is_trading_day"] is trading_day
+        assert compact["previous_trading_day"] == previous
+        assert compact["next_trading_day"] == following
+
+    for week_date in ("2026-W20-2", "2026W202"):
+        assert _calendar_envelope(monkeypatch, sessions, week_date, now)["data"] == (
+            _calendar_envelope(monkeypatch, sessions, "2026-05-12", now)["data"]
+        )
+
+
 def test_exhausted_calendar_does_not_confirm_a_market_closure(monkeypatch):
     result = _calendar_envelope(
         monkeypatch, ["2026-11-30", "2026-12-01"], "2026-12-03", "2026-12-03T10:30:00+08:00",

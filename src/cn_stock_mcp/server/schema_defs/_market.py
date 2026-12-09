@@ -22,6 +22,9 @@ class TradingCalendarRequest(BaseModel):
         self.date, self.start_date, self.end_date = validate_date_range(
             self.date, self.start_date, self.end_date, default_to_today=False
         )
+        if self.date:
+            # Calendar bounds and the Shanghai clock use dashed ISO dates.
+            self.date = date.fromisoformat(self.date).isoformat()
         return self
 
 
