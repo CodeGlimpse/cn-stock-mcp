@@ -361,3 +361,48 @@ def test_calendar_region_day_differs_across_midnight(monkeypatch):
     assert adapters._calendar_local_date("cn") == date(2026, 5, 8)
     assert adapters._calendar_local_date("euro") == date(2026, 5, 8)
     assert adapters._calendar_local_date("global") == date(2026, 5, 8)
+
+
+@pytest.mark.parametrize("observed", [True, False])
+def test_lpr_drops_undated_readings_before_latest_and_history_limit(
+    monkeypatch, akshare_fixture_http, observed
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def row(day, value):
+        return {"TRADE_DATE": day, "LPR1Y": value, "LPR5Y": 4.05,
+                "RATE_1": 2.8, "RATE_2": 3.6}
+
+    rows = [row("not-a-release-date", 9), row(None, 8)]
+    if observed:
+        rows.extend([row("2030-02-20 00:00:00", 3.25), row("2030-01-20 00:00:00", 3.5)])
+
+    def fixture_get(url, *, params):
+        assert url.startswith("https://datacenter-web.eastmoney.com/")
+        assert params["reportName"] == "RPTA_WEB_RATE"
+        return SimpleNamespace(json=lambda: {"result": {"pages": 1, "data": rows}})
+
+    sdk_func = getattr(akshare, "interest_rate_lpr_em", None) or akshare.macro_china_lpr
+    sdk = import_module(sdk_func.__module__)
+    akshare_fixture_http(sdk, get=fixture_get)
+    monkeypatch.setattr(sdk, "get_tqdm", lambda: (lambda items, **_kwargs: items))
+    result = create_server(profile_override="full").call_tool("macro_indicator", {
+        "region": "cn", "indicator": "lpr", "include": ["latest", "history"], "history_n": 1,
+        "provider": "akshare",
+    })
+    assert result["success"], result["error"]
+    data = result["data"]
+    if not observed:
+        assert data["latest"] is None
+        assert data["history"] == [] and data["history_count"] == 0
+        assert data["summary"] == "LPR报价数据暂无"
+    else:
+        assert (data["latest"]["date"], data["latest"]["actual"]) == ("2030-02-20", 3.25)
+        assert data["history"] == [data["latest"]]
+        assert data["history_count"] == 1
+        assert "2030-02-20" in data["summary"] and "NaT" not in data["summary"]

@@ -113,7 +113,20 @@ def normalize_format_c(df, entry: MacroEntry) -> list[MacroDataPoint]:
 
     points: list[MacroDataPoint] = []
     for row in df.to_dict("records"):
-        date_val = str(row.get("TRADE_DATE", row.get("日期", "")))[:10]
+        raw_date = str(row.get("TRADE_DATE", row.get("日期", ""))).strip()
+        # The SDK preserves rows whose calendar date was coerced to NaT.
+        # An undated value cannot be the latest published quotation.
+        if raw_date[4:5] != "-" or raw_date[7:8] != "-":
+            continue
+        try:
+            if len(raw_date) == 10:
+                date_val = date.fromisoformat(raw_date).isoformat()
+            elif raw_date[10:11] in {" ", "T"}:
+                date_val = datetime.fromisoformat(raw_date).date().isoformat()
+            else:
+                continue
+        except ValueError:
+            continue
         actual = _to_float(row.get(value_col, row.get(renamed_value_col)))
         points.append(MacroDataPoint(date=date_val, actual=actual))
     return sorted(points, key=lambda point: point.date)
