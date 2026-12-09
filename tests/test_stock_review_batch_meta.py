@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 
 
@@ -157,3 +159,54 @@ def test_stock_review_batch_keeps_input_order_for_error_collection_with_concurre
     assert result["partial_failure"] is True
     assert result["errors"][0]["symbol"] == "000001.SZ"
     uc._run_single = original_run_single
+
+
+@pytest.mark.parametrize(("bounds", "filters", "shown", "status", "source_date"), [
+    ([("2026-05-06", "2026-05-07"), ("2026-05-06", "2026-05-08")],
+     {}, 2, "mixed", "2026-05-08"),
+    ([("2026-05-06", "2026-05-07"), ("2026-05-06", "2026-05-08")],
+     {"top_n": 1}, 1, "agreed", "2026-05-07"),
+    ([("2026-05-06", "2026-05-07"), ("2026-05-06", "2026-05-08")],
+     {"min_return": 4}, 1, "agreed", "2026-05-07"),
+    ([("2026-05-06", "2026-05-07"), None],
+     {}, 2, "partial", "2026-05-07"),
+    ([None, ("2026-05-08", "2026-05-07")],
+     {}, 2, "unavailable", None),
+    ([("2026-05-06", "2026-05-07"), ("2026-05-06", "2026-05-08")],
+     {"min_return": 9}, 0, "unavailable", None),
+])
+def test_stock_review_batch_range_uses_returned_stock_observations_for_freshness(
+    monkeypatch, bounds, filters, shown, status, source_date,
+):
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    symbols = ["600519.SH", "000001.SZ"]
+    review_results = {}
+    for i, (symbol, dates) in enumerate(zip(symbols, bounds, strict=True)):
+        evidence = {} if dates is None else {
+            "observed_start_date": dates[0], "observed_end_date": dates[1],
+        }
+        review_results[symbol] = {
+            "symbol": symbol, "mode": "range_review",
+            "start_date": "2026-05-06", "end_date": "2026-05-08",
+            "stats": {"return_pct": 4.0-i},
+            "benchmark": {"latest_bar": {"time": "2026-05-06"}},
+            "meta": {"daily_session_evidence": evidence},
+        }
+
+    monkeypatch.setattr(StockReviewBatchUseCase, "_collect_reviews", lambda _self, _req: review_results)
+    payload = create_server(profile_override="full").call_tool("stock_review_batch", {
+        "symbols": symbols, "start_date": "2026-05-06", "end_date": "2026-05-09",
+        "sort_by": "return", **filters,
+    })
+    assert payload["success"]
+    data = payload["data"]
+    assert data["requested_end_date"] == "2026-05-09"
+    assert data["count"] == shown
+    assert data["filtered_from"] == 2
+    assert [row["return"] for row in data["items"]] == [4.0, 3.0][:shown]
+    assert data["meta"]["source_date"] == payload["meta"]["freshness"]["as_of"] == source_date
+    evidence = data["meta"]["range_sample_evidence"]
+    assert evidence["status"] == status and evidence["sample_card_count"] == shown
+    if shown:
+        assert data["items"][0]["benchmark"]["latest_bar"]["time"] == "2026-05-06"

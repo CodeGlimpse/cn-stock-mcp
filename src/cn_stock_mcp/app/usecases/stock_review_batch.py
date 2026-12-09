@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA
+from cn_stock_mcp.app.services.review_sessions import summarize_range_samples
 from cn_stock_mcp.app.usecases.stock_review import StockReviewUseCase
 from cn_stock_mcp.infra.config import get_settings
 
@@ -44,9 +45,20 @@ class StockReviewBatchUseCase:
         sorted_items = self._sort_items(filtered_items, request.sort_by, request.descending)
         top_items = sorted_items[: request.top_n]
         groups = self._build_groups(top_items)
+        mode = top_items[0]["mode"] if top_items else (
+            "range_review" if request.start_date and request.end_date else "trade_date_review"
+        )
+        range_meta = {}
+        if mode == "range_review":
+            sample = summarize_range_samples(top_items)
+            sample["basis"] = "returned_cards_observed_daily_bar_date_bounds"
+            range_meta = {
+                "source_date": max((bounds["end_date"] for bounds in sample["observed_ranges"]), default=None),
+                "range_sample_evidence": sample,
+            }
 
         return {
-            "mode": top_items[0]["mode"] if top_items else ("range_review" if request.start_date and request.end_date else "trade_date_review"),
+            "mode": mode,
             "requested_trade_date": request.trade_date,
             "requested_start_date": request.start_date,
             "requested_end_date": request.end_date,
@@ -67,6 +79,7 @@ class StockReviewBatchUseCase:
             "errors": errors,
             "summary": self._build_summary(top_items, request.sort_by, groups),
             "meta": {
+                **range_meta,
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "max_workers": max(1, min(len(request.symbols), int(getattr(self.settings, "stock_review_batch_max_workers", 4) or 4))),
                 "completed_count": len(items),

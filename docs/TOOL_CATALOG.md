@@ -5464,6 +5464,8 @@ Batch review multiple stocks and rank the results for replay workflows.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+区间复盘的 `data.meta.source_date` 和响应外层 `meta.freshness.as_of` 是筛选及截取后实际返回的卡片中，可核实股票日线的最新日期。没有可核实股票日期时为 `null`，不以请求区间或基准日期替代。这个日期不表示所有股票共用同一天或区间完整；各卡片的具体区间和汇总日期证据仍分别保留。
+
 最小示例：
 
 ```json

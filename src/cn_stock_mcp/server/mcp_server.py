@@ -260,11 +260,14 @@ class MCPServerStub(BaseModel):
                 # events, not obtained from any of the event sources.
                 source_meta = {key: value for key, value in calendar_meta.items() if key != "as_of_date"}
                 freshness = build_data_freshness({**data, "meta": source_meta})
-            elif name == "watchlist_review" and isinstance(data, Mapping) and data.get("mode") == "range_review":
+            elif (
+                name in {"watchlist_review", "stock_review_batch"} and isinstance(data, Mapping)
+                and data.get("mode") == "range_review"
+            ):
                 # A nested benchmark bar can be older than the stock evidence.
                 # Do not use it, or the requested bounds, as a substitute.
-                watchlist_meta = data.get("meta")
-                source_date = watchlist_meta.get("source_date") if isinstance(watchlist_meta, Mapping) else None
+                review_meta = data.get("meta")
+                source_date = review_meta.get("source_date") if isinstance(review_meta, Mapping) else None
                 freshness = build_data_freshness({"meta": {"source_date": source_date}})
             elif name == "sector_leaders" and isinstance(data, Mapping):
                 # The requested bounds and nested benchmark dates do not
