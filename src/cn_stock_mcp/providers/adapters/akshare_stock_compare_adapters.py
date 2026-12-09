@@ -38,17 +38,24 @@ def _first_not_none(*values):
 
 
 def _to_percent(value):
-    """Normalize ratio-like financial fields to percentage points.
+    """Preserve the compatibility heuristic for untyped financial rows.
 
-    The normalized AKShare financial model stores ratios as fractions (for
-    example 0.125), while some legacy wide tables expose 12.5.  Values in
-    [-1, 1] are therefore interpreted as fractions; larger values are kept.
+    Mixed-unit legacy inputs may provide 0.125 or 12.5. Values in [-1, 1]
+    are interpreted as fractions; larger values are kept.
     """
 
     number = _to_float(value)
     if number is not None and -1 <= number <= 1:
         return number * 100
     return number
+
+
+def _snapshot_fraction_to_percent(value: float | None) -> float | None:
+    """Convert a normalized FinancialSnapshot fraction by its declared unit."""
+    if value is None:
+        return None
+    percent = value * 100
+    return percent if isfinite(percent) else None
 
 
 def _observed_quote_fields(row, keys: dict[str, str]) -> dict[str, float]:
@@ -161,12 +168,13 @@ def merge_financial(item: StockCompareItem, raw_result) -> StockCompareItem:
         raw_rows = raw_result.get("rows", raw_result.get("raw_rows", []))
 
     if snapshot is not None:
+        ratio_to_percent = _snapshot_fraction_to_percent if isinstance(snapshot, FinancialSnapshot) else _to_percent
         updates = {
             "revenue": _to_float(_get_value(snapshot, "operating_revenue")),
             "net_profit": _to_float(_get_value(snapshot, "net_profit")),
-            "roe": _to_percent(_get_value(snapshot, "roe_weighted")),
-            "gross_margin": _to_percent(_get_value(snapshot, "sale_gross_margin")),
-            "debt_ratio": _to_percent(_get_value(snapshot, "assets_debt_ratio")),
+            "roe": ratio_to_percent(_get_value(snapshot, "roe_weighted")),
+            "gross_margin": ratio_to_percent(_get_value(snapshot, "sale_gross_margin")),
+            "debt_ratio": ratio_to_percent(_get_value(snapshot, "assets_debt_ratio")),
             "eps": _to_float(_get_value(snapshot, "basic_eps")),
             "source_financial": "akshare",
         }

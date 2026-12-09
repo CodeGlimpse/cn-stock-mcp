@@ -479,3 +479,47 @@ def test_quote_comparison_does_not_treat_unobserved_cache_row_as_hit():
     assert result["items"][0]["latest_price"] == 1800.0
     assert result["items"][1]["change_pct"] == result["items"][1]["volume"] == 0
     fallback.get_quote.assert_called_once_with("600519.SH", "stock")
+
+
+@pytest.mark.parametrize(
+    ("ratios", "expected"),
+    [
+        pytest.param((-1.25, 0.333, 1.5), (-125.0, 33.3, 150.0), id="negative-roe-and-debt-over-100"),
+        pytest.param((1.5, -1.25, 1.0), (150.0, -125.0, 100.0), id="large-and-exact-100"),
+        pytest.param((0.0, None, 0.5), (0.0, None, 50.0), id="measured-zero-and-missing"),
+        pytest.param((1e308, -1e308, 0.75), (None, None, 75.0), id="conversion-overflow"),
+    ],
+)
+def test_stock_compare_uses_fraction_unit_for_normalized_snapshot(ratios, expected):
+    from cn_stock_mcp.app.models.financial import FinancialSnapshot
+    from cn_stock_mcp.app.models.stock_compare import StockCompareItem
+    from cn_stock_mcp.providers.adapters.akshare_stock_compare_adapters import merge_financial
+
+    item = StockCompareItem(symbol="600001.SH", name="")
+    snapshot = FinancialSnapshot(
+        symbol=item.symbol, report_date="2025-12-31",
+        roe_weighted=ratios[0], sale_gross_margin=ratios[1], assets_debt_ratio=ratios[2],
+        operating_revenue=120_000_000, net_profit=0, basic_eps=0,
+    )
+    result = merge_financial(item, ([], snapshot, []))
+    assert result.roe == (None if expected[0] is None else pytest.approx(expected[0]))
+    assert result.gross_margin == (None if expected[1] is None else pytest.approx(expected[1]))
+    assert result.debt_ratio == (None if expected[2] is None else pytest.approx(expected[2]))
+    assert (result.revenue, result.net_profit, result.eps, result.source_financial) == (120_000_000, 0, 0, "akshare")
+
+
+def test_stock_compare_legacy_financial_units_remain_compatible():
+    from cn_stock_mcp.app.models.stock_compare import StockCompareItem
+    from cn_stock_mcp.providers.adapters.akshare_stock_compare_adapters import merge_financial
+
+    item = StockCompareItem(symbol="600001.SH", name="")
+    for legacy in (
+        [
+            {"指标": "净资产收益率", "20251231": -1.25},
+            {"指标": "毛利率", "20251231": 0.25},
+            {"指标": "资产负债率", "20251231": 35.0},
+        ],
+        {"snapshot": {"roe_weighted": -1.25, "sale_gross_margin": 0.25, "assets_debt_ratio": 35.0}},
+    ):
+        result = merge_financial(item, legacy)
+        assert (result.roe, result.gross_margin, result.debt_ratio) == (-1.25, 25.0, 35.0)
