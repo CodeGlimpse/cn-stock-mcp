@@ -10,7 +10,7 @@ import httpx
 
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.infra.http_client import build_http_client
-from cn_stock_mcp.infra.time_utils import detect_board, normalize_qualified_search_symbol, normalize_symbol
+from cn_stock_mcp.infra.time_utils import detect_board, normalize_exchange, normalize_qualified_search_symbol, normalize_symbol
 from cn_stock_mcp.providers.adapters.zhitu_instrument_adapters import (
     adapt_zhitu_fund_list_item,
     adapt_zhitu_index_list_item,
@@ -1046,16 +1046,32 @@ class ZhituProvider:
     def get_market_overview(self, market: str = "CN"):
         index_list = self._get_json("/hz/list/hszs")
         selected = []
-        target_names = {"上证指数", "深证成指", "创业板指", "北证50"}
+        target_names = {
+            "000001.SH": "上证指数", "399001.SZ": "深证成指",
+            "399006.SZ": "创业板指", "899050.BJ": "北证50",
+        }
+        attempted: set[str] = set()
         for raw in index_list:
-            name = str(raw.get("mc", ""))
-            symbol = str(raw.get("dm", ""))
-            if name in target_names or symbol in {"000001.SH", "399001.SZ", "399006.SZ", "899050.BJ"}:
-                self._cache_instrument_name("index", symbol, name)
-                try:
-                    selected.append(self.get_quote(symbol, "index"))
-                except Exception:
-                    continue
+            if not isinstance(raw, dict) or not isinstance(identifier := raw.get("dm"), str):
+                continue
+            identifier = identifier.strip()
+            exchange = raw.get("jys")
+            exchange = normalize_exchange(exchange.strip()) if isinstance(exchange, str) else None
+            symbol = normalize_qualified_search_symbol(identifier)
+            if symbol and exchange and not symbol.endswith(f".{exchange}"):
+                continue
+            if symbol is None and exchange in {"SH", "SZ", "BJ"}:
+                symbol = normalize_qualified_search_symbol(f"{identifier}.{exchange}")
+            if symbol not in target_names or symbol in attempted:
+                continue
+            attempted.add(symbol)
+            # Benchmark identity and display label come from the fixed
+            # benchmark set, never an ambiguous provider catalog name.
+            self._cache_instrument_name("index", symbol, target_names[symbol])
+            try:
+                selected.append(self.get_quote(symbol, "index"))
+            except Exception:
+                continue
         return {"market": market, "indices": selected, "source": "zhitu"}
 
     def get_market_pool(self, pool_type: str, trade_date: str | None = None):

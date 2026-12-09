@@ -29,3 +29,30 @@ def test_market_overview_quotes_include_names():
     assert result['indices'][0].name == '上证指数'
     assert result['indices'][1].name == '深证成指'
     assert result['indices'][2].name == '创业板指'
+
+
+def test_market_overview_selects_only_canonical_unique_benchmark_identities():
+    class AmbiguousCatalog(_Zhitu):
+        def __init__(self):
+            super().__init__()
+            self.quoted = []
+        def _get_json(self, path: str, params=None):
+            if path == "/hz/list/hszs":
+                return [
+                    {"dm":"000300.SH","mc":"上证指数"},
+                    {"dm":"sh000001","mc":"上证指数"},
+                    {"dm":"000001.SH","mc":"上证指数"},
+                    {"dm":"399001", "jys":"sz", "mc":"深证成指"},
+                    {"dm":"399006.SZ", "jys":"sh", "mc":"创业板指"},
+                    {"dm":"899050", "mc":"北证50"},
+                ]
+            return super()._get_json(path, params)
+        def get_quote(self, symbol, sec_type):
+            self.quoted.append(symbol)
+            from cn_stock_mcp.app.models.quote import Quote
+            return Quote(symbol=symbol, sec_type=sec_type, source="zhitu", price=100)
+
+    provider = AmbiguousCatalog()
+    result = provider.get_market_overview()
+    assert [row.symbol for row in result["indices"]] == ["000001.SH", "399001.SZ"]
+    assert provider.quoted == ["000001.SH", "399001.SZ"]
