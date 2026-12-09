@@ -1209,9 +1209,21 @@ class ZhituProvider:
 
         if "profile" in include:
             raw = self._get_json(f"/hs/gs/gsjj/{code}")
-            if isinstance(raw, list) and raw:
-                raw = raw[0]
-            profile = adapt_zhitu_profile(raw, normalized)
+            if isinstance(raw, list):
+                raw = raw[0] if raw else {}
+            if not isinstance(raw, dict):
+                raise ProviderError("PROVIDER_BAD_RESPONSE", "Zhitu basic profile returned an unexpected payload", retryable=True)
+            if raw.get("error") or raw.get("success") is False:
+                raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu basic profile reported an upstream error", retryable=True)
+            try:
+                profile = adapt_zhitu_profile(raw, normalized)
+            except (AttributeError, TypeError, ValueError):
+                raise ProviderError("PROVIDER_BAD_RESPONSE", "Zhitu basic profile returned invalid company fields", retryable=True) from None
+            fields = profile.model_dump(exclude={"symbol", "source", "concepts"})
+            missing = {"", "-", "--", "nan", "nat", "<na>"}
+            if not any(isinstance(value, str) and value.strip().casefold() not in missing
+                       for value in (*fields.values(), *profile.concepts)):
+                raise ProviderError("PROVIDER_EMPTY", "Zhitu basic profile returned no usable company data", retryable=True)
 
         if "dividends" in include:
             raw = self._get_json(f"/hs/gs/jnff/{code}")
