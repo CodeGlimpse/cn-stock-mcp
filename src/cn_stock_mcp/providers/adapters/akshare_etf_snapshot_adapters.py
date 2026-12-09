@@ -106,10 +106,13 @@ def adapt_etf_scale_row(row: dict) -> ETFScaleItem:
     )
 
 
-def adapt_etf_nav_row(row: dict) -> ETFNAVItem:
-    """Adapt a row from ak.fund_etf_fund_info_em()."""
+def adapt_etf_nav_row(row: dict) -> ETFNAVItem | None:
+    """Adapt an ETF NAV row only when its observation date is known."""
+    observed_date = _trade_date(row.get("净值日期"))
+    if observed_date is None:
+        return None
     return ETFNAVItem(
-        date=str(row.get("净值日期", ""))[:10],
+        date=observed_date,
         nav=_to_float(row.get("单位净值")),
         acc_nav=_to_float(row.get("累计净值")),
         daily_growth=_to_float(row.get("日增长率")),
@@ -153,7 +156,7 @@ def build_etf_snapshot_summary_text(
     if nav:
         latest = nav[-1] if nav else None
         if latest and latest.nav is not None:
-            parts.append(f"最新净值{latest.nav:.4f}")
+            parts.append(f"最新净值{latest.nav:.4f}（{latest.date}）")
             if latest.daily_growth is not None:
                 parts.append(f"日增长{latest.daily_growth:.2f}%")
 

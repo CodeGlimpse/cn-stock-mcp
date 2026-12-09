@@ -188,3 +188,64 @@ def test_etf_scale_rejects_noncanonical_or_impossible_date(bad):
 
     with pytest.raises(ValidationError, match="scale_date"):
         ETFSnapshotRequest(include=["scale"], scale_date=bad)
+
+
+def test_nav_history_limits_only_verified_dated_rows(monkeypatch):
+    class Provider(FixtureProvider):
+        def get_etf_nav(self, fund):
+            assert fund == "159919"
+            return [
+                {"净值日期": "2026-05-07T15:00:00+08:00", "单位净值": 0, "日增长率": 0},
+                {"净值日期": "2026-05-06", "单位净值": 1.2},
+                {"净值日期": "2026-05-08garbage", "单位净值": 99, "日增长率": 40},
+                {"净值日期": "NaT", "单位净值": 98},
+            ]
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    data = tool.execute(ETFSnapshotRequest(include=["nav"], symbol="159919.SZ", history_n=1))
+    assert data["section_status"] == {"nav": "ok"}
+    assert not data["partial_failure"]
+    assert data["nav_unknown_date_count"] == 2
+    assert data["nav_count"] == 1
+    assert data["nav"][0]["date"] == "2026-05-07"
+    assert data["nav"][0]["nav"] == data["nav"][0]["daily_growth"] == 0
+    assert "最新净值0.0000（2026-05-07）" in data["summary"] and "日增长0.00%" in data["summary"]
+    assert "2条净值记录日期不可用" in data["summary"]
+
+
+def test_nav_all_undated_is_unavailable_not_observed_empty(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    class Provider(FixtureProvider):
+        def get_etf_nav(self, fund):
+            return [{"净值日期": None, "单位净值": 99}, {"净值日期": "2026-02-30", "单位净值": 98}]
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    with pytest.raises(ProviderError) as error:
+        tool.execute(ETFSnapshotRequest(include=["nav"], symbol="159919.SZ"))
+    assert error.value.code == "PROVIDER_UNAVAILABLE" and error.value.retryable
+
+    data = tool.execute(ETFSnapshotRequest(include=["spot", "nav"], symbol="159919.SZ"))
+    assert data["spot_count"] == 1
+    assert data["section_status"] == {"spot": "ok", "nav": "error"}
+    assert data["partial_failure"]
+    assert data["nav"] == []
+    assert data["nav_unknown_date_count"] == 2
+    assert data["errors"][0]["section"] == "nav"
+    assert "最新净值" not in data["summary"]
+
+
+def test_empty_nav_is_still_empty_not_an_unknown_date(monkeypatch):
+    class Provider(FixtureProvider):
+        def get_etf_nav(self, fund):
+            return []
+
+    tool = ETFSnapshotUseCase()
+    monkeypatch.setattr(tool.router, "get_provider", lambda _: Provider())
+    data = tool.execute(ETFSnapshotRequest(include=["nav"], symbol="159919.SZ"))
+    assert data["section_status"] == {"nav": "empty"}
+    assert not data["partial_failure"]
+    assert data["nav_count"] == 0
+    assert "nav_unknown_date_count" not in data

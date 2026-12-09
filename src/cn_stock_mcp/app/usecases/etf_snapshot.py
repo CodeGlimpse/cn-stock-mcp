@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TypeVar
 
-from cn_stock_mcp.app.models.etf_snapshot import ETFSnapshotResult
+from cn_stock_mcp.app.models.etf_snapshot import ETFNAVItem, ETFSnapshotResult
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
 from cn_stock_mcp.providers.errors import ProviderError
@@ -92,11 +92,25 @@ class ETFSnapshotUseCase:
 
                 scale = load("scale", load_scale)
         nav = []
+        nav_unknown_date_count = 0
         if "nav" in include:
             # The code-only NAV endpoint must not attribute data to a
             # different exchange from the requested instrument.
             if len(code) == 6 and code.isascii() and code.isdigit() and matches(format_etf_symbol(code)):
-                nav = load("nav", lambda: [adapt_etf_nav_row(row) for row in provider.get_etf_nav(fund=code)][-history_n:])
+                def load_nav() -> list[ETFNAVItem]:
+                    nonlocal nav_unknown_date_count
+                    rows = provider.get_etf_nav(fund=code)
+                    dated = [item for row in rows if (item := adapt_etf_nav_row(row)) is not None]
+                    nav_unknown_date_count = len(rows) - len(dated)
+                    if rows and not dated:
+                        raise ProviderError(
+                            "PROVIDER_UNAVAILABLE", "No ETF NAV rows with a verified date", retryable=True,
+                        )
+                    # AKShare can sort undated rows after the latest valid day.
+                    # Apply the history limit only to dated observations.
+                    return sorted(dated, key=lambda item: item.date)[-history_n:]
+
+                nav = load("nav", load_nav)
             else:
                 sections["nav"] = "not_applicable"
 
@@ -104,6 +118,8 @@ class ETFSnapshotUseCase:
             raise failures[0][1]
 
         summary = build_etf_snapshot_summary_text(spot, scale, nav)
+        if nav_unknown_date_count:
+            summary += f"；{nav_unknown_date_count}条净值记录日期不可用，未计入历史"
         if failures:
             summary += "；部分请求分区不可用：" + "、".join(section for section, _ in failures)
 
@@ -121,6 +137,7 @@ class ETFSnapshotUseCase:
             "section_status": sections,
             "requested_scale_date": request.scale_date if "scale" in include else None,
             "partial_failure": bool(failures),
+            **({"nav_unknown_date_count": nav_unknown_date_count} if nav_unknown_date_count else {}),
             "errors": [
                 {
                     "section": section, "error_code": error.code, "message": error.message,

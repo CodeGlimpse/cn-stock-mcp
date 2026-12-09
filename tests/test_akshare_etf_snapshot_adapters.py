@@ -200,3 +200,8 @@ def test_etf_inflow_summary_reports_ties_without_false_unique_leader():
 ])
 def test_spot_data_date_requires_valid_day_or_timestamp(raw, expected):
     assert adapt_etf_spot_row({"代码": "510300", "数据日期": raw}).trade_date == expected
+
+
+@pytest.mark.parametrize("value", [None, "", "NaT", "2026-02-30", "2026-05-08garbage", "2026-05-08 99:99:99"])
+def test_nav_adapter_does_not_turn_a_missing_or_malformed_date_into_history(value):
+    assert adapt_etf_nav_row({"净值日期": value, "单位净值": 0}) is None
