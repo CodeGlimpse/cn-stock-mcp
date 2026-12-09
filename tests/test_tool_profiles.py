@@ -32,6 +32,17 @@ def test_server_applies_profile_from_user_config(tmp_path, monkeypatch):
     assert server.version == __import__("cn_stock_mcp").__version__
 
 
+@pytest.mark.parametrize("selector", ["   ", "\t "], ids=["spaces", "tab"])
+def test_whitespace_environment_selector_preserves_saved_retail_profile(tmp_path, monkeypatch, selector):
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(config_path))
+    monkeypatch.setenv("TOOL_PROFILE", selector)
+    monkeypatch.setenv("ZHITU_TOKEN_CONFIG_PATH", "")
+    monkeypatch.chdir(tmp_path)
+
+    assert set(create_server().tools) == RETAIL_V1_PREVIEW
+
 @pytest.mark.parametrize("selector", [None, False, 3, ["full"], {"profile": "full"}, "", "   "])
 def test_invalid_present_tool_profile_in_user_config_keeps_registry_bounded(tmp_path, monkeypatch, selector):
     config_path = tmp_path / "config.json"

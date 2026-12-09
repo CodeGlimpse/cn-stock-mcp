@@ -233,7 +233,8 @@ class Settings(BaseSettings):
         data, status, _message = self._read_zhitu_token_config()
         if status not in {"ok", "missing"}:
             return SAFE_FALLBACK_PROFILE
-        profile = str(self.tool_profile or "full").strip()
+        # Normalize a blank environment selector before checking the saved profile.
+        profile = str(self.tool_profile or "").strip() or "full"
         if profile == "full" and "tool_profile" in data:
             configured = data["tool_profile"]
             # A missing key preserves the legacy default. An explicit but
@@ -241,7 +242,6 @@ class Settings(BaseSettings):
             if not isinstance(configured, str) or not configured.strip():
                 return SAFE_FALLBACK_PROFILE
             profile = configured.strip()
-        profile = profile or "full"
         if profile not in TOOL_PROFILES:
             return SAFE_FALLBACK_PROFILE
         return profile
