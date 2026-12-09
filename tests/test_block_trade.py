@@ -239,3 +239,26 @@ def test_block_trade_daily_rank_before_top_n(sort_by, descending, expected):
     assert [row["name"] for row in capped["daily_detail"]] == [name for name, _ in expected[:2]]
     assert full["daily_stat"][0]["discount_rate"] == -9
     assert full["daily_stat"][0]["turnover_to_float_cap"] == 2.5
+
+
+@pytest.mark.parametrize(
+    ("discounts", "summary"),
+    [
+        pytest.param([2, 0, None], "大宗交易日统计 3 条", id="nonempty-without-large-discount"),
+        pytest.param([-8], "大宗交易日统计 1 条；折价>5%个股 1 只", id="existing-discount-qualifier"),
+        pytest.param([], "无大宗交易数据", id="empty"),
+    ],
+)
+def test_block_trade_reports_returned_daily_statistics_without_requiring_a_discount(discounts, summary):
+    use_case = BlockTradeUseCase()
+    provider = MagicMock()
+    provider.get_block_trade_daily_stat.return_value = [
+        {"交易日期": f"2025-12-{29 + i}", "证券代码": "600001", "折溢率": discount}
+        for i, discount in enumerate(discounts)
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        request = BlockTradeRequest(include=["daily_stat"], start_date="2025-12-29", end_date="2025-12-31")
+        result = use_case.execute(request)
+    assert result["summary"] == summary
+    assert result["daily_stat_count"] == len(discounts)
+    assert [r["discount_rate"] for r in result["daily_stat"]] == discounts

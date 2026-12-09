@@ -135,6 +135,7 @@ def build_block_trade_summary_text(
     if daily_detail:
         parts.append(f"大宗交易明细 {len(daily_detail)} 笔")
     if daily_stat:
+        parts.append(f"大宗交易日统计 {len(daily_stat)} 条")
         top_discount = [s for s in daily_stat if s.discount_rate is not None and s.discount_rate < -0.05]
         if top_discount:
             parts.append(f"折价>5%个股 {len(top_discount)} 只")
