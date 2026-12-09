@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from cn_stock_mcp.providers.akshare_provider import AKShareProvider
 import cn_stock_mcp.providers.akshare_provider as akp
@@ -46,3 +47,32 @@ def test_akshare_stock_history_weekly_aggregation(monkeypatch):
     assert bars[1].open == 11.4
     assert bars[1].close == 12.1
     assert bars[1].prev_close == 11.3
+
+
+@pytest.mark.parametrize("interval", ["1w", "1M"])
+@pytest.mark.parametrize(("field", "missing"), [
+    ("high", None), ("high", float("nan")), ("high", float("inf")),
+    ("low", None), ("low", float("nan")), ("low", float("-inf")),
+])
+def test_akshare_local_stock_period_extrema_require_all_observed_daily_values(interval, field, missing):
+    from cn_stock_mcp.app.models.bar import Bar
+
+    first = Bar(time="2026-05-11", open=10, high=11, low=9, close=10, volume=100, turnover=10)
+    last = Bar(time="2026-05-12", open=11, high=13, low=10, close=12, volume=0, turnover=0)
+    source = last.model_copy(update={field: missing})
+    bar, = AKShareProvider()._aggregate_bars([first, source], interval)
+    assert bar.high == (None if field == "high" else 13)
+    assert bar.low == (None if field == "low" else 9)
+    assert (bar.time, bar.open, bar.close, bar.volume, bar.turnover) == ("2026-05-12", 10, 12, 100, 10)
+
+
+@pytest.mark.parametrize("interval", ["1w", "1M"])
+def test_akshare_local_stock_period_extrema_preserve_complete_fields_and_finite_zero(interval):
+    from cn_stock_mcp.app.models.bar import Bar
+
+    group = [
+        Bar(time="2026-05-11", high=11, low=9, close=10, volume=0, turnover=0),
+        Bar(time="2026-05-12", high=13, low=0, close=12, volume=0, turnover=0),
+    ]
+    bar, = AKShareProvider()._aggregate_bars(group, interval)
+    assert (bar.high, bar.low, bar.volume, bar.turnover) == (13, 0, 0, 0)

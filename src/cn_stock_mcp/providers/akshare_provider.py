@@ -217,12 +217,13 @@ class AKShareProvider:
         return text
 
     def _max_or_none(self, values: list[float | None]) -> float | None:
-        valid = [v for v in values if v is not None]
-        return max(valid) if valid else None
+        # A maximum of a partial set does not establish the period's high.
+        valid = [v for v in values if v is not None and isfinite(v)]
+        return max(valid) if valid and len(valid) == len(values) else None
 
     def _min_or_none(self, values: list[float | None]) -> float | None:
-        valid = [v for v in values if v is not None]
-        return min(valid) if valid else None
+        valid = [v for v in values if v is not None and isfinite(v)]
+        return min(valid) if valid and len(valid) == len(values) else None
 
     def _fill_prev_close(self, bars: list[Bar]) -> list[Bar]:
         prev_close = None
