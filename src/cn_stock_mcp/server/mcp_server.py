@@ -183,12 +183,25 @@ class MCPServerStub(BaseModel):
         if tool is None:
             return {"valid": False, "error": {"error_code": "TOOL_NOT_FOUND", "message": "Tool is not available in the active profile"}}
         _, error = self._check_tool_payload(tool, payload)
+        fields = tool.input_model.model_fields
         if error is None:
-            return {"valid": True, "tool": tool.name}
+            result: dict[str, Any] = {"valid": True, "tool": tool.name}
+            # The current request models use their declared field names. If
+            # a model accepts extras or uses aliases, do not infer that extra
+            # keys were ignored from the declared names alone.
+            if (isinstance(payload, Mapping) and tool.input_model.model_config.get("extra") in (None, "ignore")
+                    and all(field.validation_alias is None for field in fields.values())):
+                ignored_count = sum(key not in fields for key in payload)
+                if ignored_count:
+                    result["warnings"] = [{
+                        "code": "UNKNOWN_ARGUMENTS_IGNORED",
+                        "count": ignored_count,
+                        "message": "Unrecognized top-level arguments would be ignored; check --describe-tool.",
+                    }]
+            return result
 
         # Preserve schema field and error type without echoing submitted values,
         # including custom validators that build messages from user-supplied text.
-        fields = tool.input_model.model_fields
         details = []
         for detail in error["details"]:
             location = detail.get("loc") or []

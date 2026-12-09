@@ -163,6 +163,56 @@ def test_offline_preflight_uses_registry_without_calling_tool(monkeypatch, capsy
     assert json.loads(capsys.readouterr().out)["error"]["error_code"] == "TOOL_NOT_FOUND"
 
 
+def test_offline_preflight_warns_about_ignored_keys_without_echoing_them(monkeypatch, capsys):
+    import json
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    registry = create_server(profile_override="retail_v1_preview")
+
+    def never_run(_request):
+        pytest.fail("preflight must not execute the tool")
+
+    registry.tools["stock_quote"].handler = never_run
+    monkeypatch.setattr(cli, "TransportApp", lambda: type("App", (), {"server": registry})())
+    cli.main(["--validate-tool", "stock_quote", "--payload", json.dumps({
+        "symbols": ["600519.SH"], "max_quote_age_second": 180,
+        "PRIVATE_KEY_NAME": {"nested": "PRIVATE_VALUE"},
+    })])
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert "PRIVATE_" not in output.out and "max_quote_age_second" not in output.out
+    assert json.loads(output.out) == {
+        "valid": True,
+        "tool": "stock_quote",
+        "warnings": [{
+            "code": "UNKNOWN_ARGUMENTS_IGNORED",
+            "count": 2,
+            "message": "Unrecognized top-level arguments would be ignored; check --describe-tool.",
+        }],
+    }
+
+
+def test_offline_preflight_does_not_flag_an_accepted_alias_or_extra():
+    from pydantic import BaseModel, Field
+
+    from cn_stock_mcp.server.mcp_server import MCPTool, create_server
+
+    class AliasedRequest(BaseModel):
+        value: int = Field(validation_alias="alternate")
+
+    class ExtraRequest(BaseModel):
+        model_config = {"extra": "allow"}
+
+    registry = create_server(profile_override="retail_v1_preview")
+    for model, payload in [(AliasedRequest, {"alternate": 0}), (ExtraRequest, {"extra_key": 0})]:
+        registry.register_tool(MCPTool(
+            name="fixture_tool", description="Synthetic only",
+            input_model=model, handler=lambda _request: pytest.fail("preflight must not execute the tool"),
+        ))
+        assert registry.validate_tool("fixture_tool", payload) == {"valid": True, "tool": "fixture_tool"}
+
+
 def test_offline_preflight_returns_schema_errors_without_echoing_input(capsys):
     import json
 
