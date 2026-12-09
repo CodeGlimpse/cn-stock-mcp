@@ -356,13 +356,22 @@ class ZhituProvider:
         if isinstance(payload, dict) and not payload.get("error"):
             payload = next((payload[key] for key in ("data", "items", "list") if key in payload), None)
         if isinstance(payload, list):
-            rows = [
-                row for row in payload
-                if isinstance(row, dict) and isinstance(row.get("dm"), str) and row["dm"].strip()
-                and (sec_type == "sector" or row.get("jys") is None or (
-                    isinstance(row["jys"], str) and row["jys"].lower() in {"", "sh", "sz", "bj", "bk"}
-                ))
-            ]
+            rows = []
+            for row in payload:
+                if not isinstance(row, dict) or not isinstance(code := row.get("dm"), str) or not code.strip():
+                    continue
+                if sec_type != "sector":
+                    raw_exchange = row.get("jys")
+                    if raw_exchange is not None and (
+                        not isinstance(raw_exchange, str) or raw_exchange.lower() not in {"", "sh", "sz", "bj", "bk"}
+                    ):
+                        continue
+                    qualified = normalize_qualified_search_symbol(code)
+                    exchange = normalize_exchange(raw_exchange)
+                    if qualified and exchange in {"SH", "SZ", "BJ"} and not qualified.endswith(f".{exchange}"):
+                        # Neither conflicting venue can verify the record's identity.
+                        continue
+                rows.append(row)
             if rows or not payload:
                 return rows
         # Do not echo application-error bodies or mislabel them as no match.

@@ -218,3 +218,46 @@ def test_zhitu_search_prefers_exact_normalized_name_before_limit_without_reorder
     assert [item.symbol for item in provider.search_instruments("沪深300", ["fund"], limit=3)] == [
         "159919.SZ", "510300.SH", "510330.SH",
     ]
+
+
+@pytest.mark.parametrize(("catalog", "path", "code", "wrong", "right", "symbol"), [
+    ("stock", "/hs/list/all", "600001.SH", "sz", "SH", "600001.SH"),
+    ("index", "/hz/list/hszs", "sz399001", "sh", "SZ", "399001.SZ"),
+    ("fund", "/fund/list/all", "SH510300", "sz", "sh", "510300.SH"),
+    ("stock", "/hs/list/all", "920001.BJ", "sz", "bj", "920001.BJ"),
+])
+def test_zhitu_search_discards_conflicting_identity_before_names_and_dedup(
+    monkeypatch, catalog, path, code, wrong, right, symbol,
+):
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    payloads = {path: [
+        {"dm": code, "jys": wrong, "mc": "Fixture conflict"},
+        {"dm": symbol[:6], "jys": right, "mc": "Fixture coherent"},
+        {"dm": symbol, "jys": right, "mc": "Fixture verified alias duplicate"},
+    ]}
+    monkeypatch.setattr(provider, "_get_json", lambda requested: payloads[requested])
+    found = provider.search_instruments(symbol, [catalog], limit=1)
+    assert [(r.symbol, r.exchange, r.name) for r in found] == [(symbol, right.upper(), "Fixture coherent")]
+    assert provider._instrument_name_cache == {(catalog, symbol): "Fixture coherent"}
+    assert provider.search_instruments("Fixture conflict", [catalog]) == []
+
+
+def test_zhitu_search_all_conflicting_identities_are_unavailable_not_empty(monkeypatch):
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
+
+    provider = object.__new__(ZhituProvider)
+    provider._instrument_name_cache = {}
+    monkeypatch.setattr(provider, "_get_json", lambda _: [
+        {"dm": "510300.SH", "jys": "sz", "mc": "Fixture not a verified venue"}
+    ])
+    with pytest.raises(ProviderError) as failure:
+        provider.search_instruments("510300.SH", ["fund"])
+    assert failure.value.code == "PROVIDER_UNAVAILABLE" and failure.value.retryable
+    assert "Fixture" not in failure.value.message and provider._instrument_name_cache == {}
+
+    monkeypatch.setattr(provider, "_get_json", lambda _: {"data": []})
+    assert provider.search_instruments("510300.SH", ["fund"]) == []
