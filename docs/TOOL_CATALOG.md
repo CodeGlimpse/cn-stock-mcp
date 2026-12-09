@@ -3776,6 +3776,8 @@ Provider mode: `composite`; providers: `zhitu, akshare`
 
 板块成分按证券代码和交易所去重后再应用 `limit`，同一证券的不同代码写法不会重复占用名额或参与统计。
 
+单日复盘保留原始 `requested_trade_date`。只有纳入统计的复盘样本确认属于同一个交易日时，`trade_date` 才返回该实际日期；样本为空、证据不全或日期不一致时返回 `null`，详见 `meta.trade_date_evidence`。休市日请求不会被误写为实际交易日，`top_n` 展示限制不改变该判断。
+
 最小示例：
 
 ```json

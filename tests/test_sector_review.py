@@ -1,3 +1,7 @@
+from types import SimpleNamespace
+
+import pytest
+
 from cn_stock_mcp.app.usecases.sector_review import SectorReviewUseCase
 
 
@@ -212,6 +216,42 @@ def test_sector_review_aggregates_members_and_batch_review():
     assert result["summary"]
 
 
+@pytest.mark.parametrize(
+    "dates, expected, status",
+    [
+        (["2026-04-30", "2026-04-30"], "2026-04-30", "agreed"),
+        (["2026-04-30", "2026-04-29"], None, "mixed"),
+        (["2026-04-30", "20260430"], None, "partial"),
+        ([], None, "unavailable"),
+    ],
+)
+def test_sector_review_uses_sessions_of_aggregated_cards(monkeypatch, dates, expected, status):
+    uc = SectorReviewUseCase()
+    uc.sector_lookup = _SectorLookup()
+    req = _build_req()
+    req.top_n = 1
+    batch = _BatchReview().execute(SimpleNamespace(symbols=["000001.SZ", "300750.SZ", "600519.SH"]))
+    batch["items"] = [{**item, "trade_date": day} for item, day in zip(batch["items"], dates)]
+    monkeypatch.setattr(uc.batch_review, "execute", lambda _: batch)
+
+    result = uc.execute(req)
+
+    assert result["requested_trade_date"] == "2026-05-02"
+    assert result["trade_date"] == expected
+    assert result["meta"]["trade_date_evidence"] == {
+        "status": status,
+        "basis": "filtered_review_sample",
+        "observed_trade_dates": sorted({day for day in dates if day != "20260430"}),
+        "dated_reviewed_count": sum(day != "20260430" for day in dates),
+    }
+    assert result["reviewed_count"] == len(dates)
+    assert result["displayed_count"] == min(1, len(dates))
+    if expected is not None:
+        assert f"实际复盘交易日 {expected}" in result["summary"]
+    else:
+        assert "无法确认统一的实际复盘交易日" in result["summary"]
+
+
 def test_sector_review_adds_sentiment_structure_rankings_and_buckets():
     uc = SectorReviewUseCase()
     uc.sector_lookup = _SectorLookup()
@@ -292,6 +332,8 @@ def test_sector_review_adds_range_rotation_signals():
     result = uc.execute(req)
 
     assert result["mode"] == "range_review"
+    assert result["trade_date"] is None and result["requested_trade_date"] is None
+    assert result["meta"]["trade_date_evidence"] is None
     assert result["rotation"]["range_mode"] is True
     assert result["rotation"]["label"] == "leader_driven"
     assert result["rotation"]["label_zh"] == "龙头驱动"

@@ -11,6 +11,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.app.services.review_sessions import summarize_reviewed_sessions
 from cn_stock_mcp.app.usecases.sector_lookup import SectorLookupUseCase
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.providers.errors import ProviderError
@@ -58,6 +59,13 @@ class SectorReviewUseCase:
         )
 
         items = batch_resp.get("items", [])
+        # A display limit cannot hide contradictory dates in cards that still
+        # participate in the statistics and rankings.
+        mode = batch_resp.get("mode")
+        trade_date = trade_date_evidence = None
+        if mode == "trade_date_review":
+            trade_date, trade_date_evidence = summarize_reviewed_sessions(items)
+            trade_date_evidence["basis"] = "filtered_review_sample"
         displayed_items = items[:request.top_n]
         sources = sorted({item["source"] for item in items if item.get("source")})
         stats = self._build_sector_stats(items)
@@ -72,7 +80,7 @@ class SectorReviewUseCase:
             breadth=breadth,
             continuity=continuity,
             rankings=rankings,
-            mode=batch_resp.get("mode"),
+            mode=mode,
         )
         structure = self._build_structure(
             items=items,
@@ -95,17 +103,23 @@ class SectorReviewUseCase:
             rankings=rankings,
             structure=structure,
             continuity=continuity,
-            mode=batch_resp.get("mode"),
+            mode=mode,
             rotation=rotation,
         )
+
+        if trade_date_evidence is not None:
+            if trade_date is not None:
+                summary += f"实际复盘交易日 {trade_date}。"
+            else:
+                summary += "无法确认统一的实际复盘交易日。"
 
         return {
             "subject_type": "sector",
             "subject_name": request.sector_name,
             "sector_name": request.sector_name,
             "sector_type": getattr(request, "sector_type", "primary"),
-            "mode": batch_resp.get("mode"),
-            "trade_date": batch_resp.get("requested_trade_date"),
+            "mode": mode,
+            "trade_date": trade_date,
             "requested_trade_date": batch_resp.get("requested_trade_date"),
             "start_date": batch_resp.get("requested_start_date"),
             "end_date": batch_resp.get("requested_end_date"),
@@ -129,6 +143,7 @@ class SectorReviewUseCase:
             "errors": batch_resp.get("errors", []),
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
+                "trade_date_evidence": trade_date_evidence,
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "rotation_score_schema": {

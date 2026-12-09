@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
@@ -12,6 +11,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     SENTIMENT_SCORE_SCHEMA_NAME,
     build_sentiment_payload,
 )
+from cn_stock_mcp.app.services.review_sessions import is_iso_session, summarize_reviewed_sessions
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 
@@ -75,7 +75,7 @@ class WatchlistReviewUseCase:
 
         effective_mode = batch_resp.get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
         effective_trade_date, date_evidence = (
-            self._reviewed_session(scored_items) if effective_mode == "trade_date_review" else (None, None)
+            summarize_reviewed_sessions(scored_items) if effective_mode == "trade_date_review" else (None, None)
         )
         range_evidence = self._range_sample_evidence(output_items) if effective_mode == "range_review" else None
         if range_evidence and output_items:
@@ -158,14 +158,7 @@ class WatchlistReviewUseCase:
         }
 
     @staticmethod
-    def _iso_session(day) -> bool:
-        try:
-            return isinstance(day, str) and date.fromisoformat(day).isoformat() == day
-        except ValueError:
-            return False
-
-    @classmethod
-    def _range_sample_evidence(cls, items: list[dict]) -> dict:
+    def _range_sample_evidence(items: list[dict]) -> dict:
         # These are the cards actually used by the stats and rankings.
         # Date endpoints do not prove the completeness of interior sessions.
         observed: set[tuple[str, str]] = set()
@@ -175,7 +168,7 @@ class WatchlistReviewUseCase:
             if not isinstance(evidence, dict):
                 continue
             before, after = evidence.get("observed_start_date"), evidence.get("observed_end_date")
-            if not cls._iso_session(before) or not cls._iso_session(after) or before > after:
+            if not is_iso_session(before) or not is_iso_session(after) or before > after:
                 continue
             observed.add((before, after))
             dated_count += 1
@@ -196,32 +189,6 @@ class WatchlistReviewUseCase:
             "dated_card_count": dated_count,
             "missing_effective_boundary_count": missing_boundary_count,
             "observed_ranges": [{"start_date": before, "end_date": after} for before, after in sorted(observed)],
-        }
-
-    @classmethod
-    def _reviewed_session(cls, items: list[dict]) -> tuple[str | None, dict]:
-        # Evaluate all reviewed cards, not just the selected or ranked ones.
-        # The requested day cannot establish a reviewed session.
-        observed: set[str] = set()
-        dated_count = 0
-        for item in items:
-            day = item.get("trade_date")
-            if not cls._iso_session(day):
-                continue
-            observed.add(day)
-            dated_count += 1
-
-        dates = sorted(observed)
-        if not dates:
-            status = "unavailable"
-        elif len(dates) > 1:
-            status = "mixed"
-        elif dated_count != len(items):
-            status = "partial"
-        else:
-            status = "agreed"
-        return (dates[0] if status == "agreed" else None), {
-            "status": status, "observed_trade_dates": dates, "dated_reviewed_count": dated_count,
         }
 
     def _to_watchlist_card(self, item: dict) -> dict:
