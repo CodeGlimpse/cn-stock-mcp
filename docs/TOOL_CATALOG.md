@@ -3774,6 +3774,8 @@ Generate a review summary for a sector by aggregating its member stocks.
 
 Provider mode: `composite`; providers: `zhitu, akshare`
 
+板块成分按证券代码和交易所去重后再应用 `limit`，同一证券的不同代码写法不会重复占用名额或参与统计。
+
 最小示例：
 
 ```json

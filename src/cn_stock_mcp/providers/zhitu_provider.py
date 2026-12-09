@@ -604,6 +604,7 @@ class ZhituProvider:
         if not isinstance(raw, list):
             raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu sector members returned an unexpected payload", retryable=True)
         items = []
+        seen_symbols: set[str] = set()
         for row in raw:
             if not isinstance(row, dict):
                 continue
@@ -611,7 +612,13 @@ class ZhituProvider:
             bare = len(code) == 6 and code.isascii() and code.isdigit()
             if not bare and normalize_qualified_search_symbol(code) is None:
                 continue
-            items.append(adapt_zhitu_sector_member_item(row))
+            item = adapt_zhitu_sector_member_item(row)
+            # Canonical aliases represent one constituent and must not
+            # occupy multiple slots when the result is capped by the caller.
+            if item.symbol in seen_symbols:
+                continue
+            seen_symbols.add(item.symbol)
+            items.append(item)
         if raw and not items:
             raise ProviderError("PROVIDER_UNAVAILABLE", "Zhitu sector members returned no usable rows", retryable=True)
         for item in items:

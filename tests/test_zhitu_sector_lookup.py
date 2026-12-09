@@ -125,3 +125,28 @@ def test_sector_members_skip_rows_without_real_member_identity(monkeypatch):
         lookup(bad)
     assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
     assert [item.symbol for item in lookup([*bad, *good])] == ["300122.SZ", "600276.SH", "920001.BJ"]
+
+
+def test_zhitu_sector_member_limit_counts_unique_security_identities(monkeypatch):
+    provider = _Zhitu()
+    original = provider._get_json
+    rows = {"stocks": [
+        {"dm": "300122.SZ", "mc": "第一条", "jys": "SZ"},
+        {"dm": "sz300122", "mc": "同一证券的前缀别名", "jys": "SZ"},
+        {"dm": "300122", "mc": "同一证券的纯代码别名", "jys": "SZ"},
+        {"dm": "600276", "mc": "另一证券", "jys": "SH"},
+    ]}
+
+    def payload(path):
+        if path in {"/hs/sectors/1000医药", "/hs/sectors/GN人工智能"}:
+            return rows
+        return original(path)
+
+    monkeypatch.setattr(provider, "_get_json", payload)
+    for sector_type, name in (("primary", "医药"), ("concept", "人工智能")):
+        actual = provider.get_sector_lookup(mode="children", sector_type=sector_type, sector_name=name, limit=2)
+        assert [item.symbol for item in actual] == ["300122.SZ", "600276.SH"]
+        assert [item.name for item in actual] == ["第一条", "另一证券"]
+
+    # A repeated row must not replace the first canonical member's cached name.
+    assert provider._instrument_name_cache[("stock", "300122.SZ")] == "第一条"
