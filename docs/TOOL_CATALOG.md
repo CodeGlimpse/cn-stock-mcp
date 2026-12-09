@@ -1802,6 +1802,8 @@ Provider mode: `composite`; providers: `akshare, zhitu`
 没有可用权重时，增强收益和超额收益为 `null`，不自动改为等权；需要等权时显式指定 `weighting=equal`。
 `meta.weighting_coverage` 区分不可用、部分返回样本可用及整个返回样本可用，不表示全指数覆盖率。
 
+如果返回成分的有效涨跌幅报价与基准最后一条日线的已知日期不一致，保留各自收益，不计算超额收益。日期和原因见 `meta`，`compared_member_count` 为 0，不代表持平。同一日期也不证明报价与基准是同一时刻采集的。
+
 最小示例：
 
 ```json

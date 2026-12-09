@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from cn_stock_mcp.app.models.index_compose import IndexComposeSummary, IndexConstituentItem
 from cn_stock_mcp.app.models.profile import StockProfile, StockProfileDetail
 from cn_stock_mcp.app.models.quote import Quote
@@ -207,3 +209,50 @@ def test_index_enhance_labels_partial_weighted_sample():
     assert result["meta"]["weighted_member_count"] == 1
     assert result["meta"]["returned_member_count"] == 3
     assert "1/3" in result["summary_text"]
+
+
+@pytest.mark.parametrize(
+    ("benchmark_day", "timestamps", "expected_days"),
+    [
+        pytest.param("2025-12-30", ["2025-12-31"] * 3, ["2025-12-31"], id="newer-quotes"),
+        pytest.param("2025-12-31", ["2025-12-30"] * 3, ["2025-12-30"], id="older-quotes"),
+        pytest.param("2025-12-31", ["2025-12-31", "2025-12-30", None], ["2025-12-30", "2025-12-31"], id="mixed-quotes"),
+        pytest.param("2025-12-31", ["2025-12-30T16:01:00Z"] * 3, None, id="offset-aligned"),
+        pytest.param("20251231", [None, "not-a-date", "2025-12-31"], None, id="unknown-compatibility"),
+        pytest.param("NaT", ["2025-12-31"] * 3, None, id="unknown-benchmark-time"),
+    ],
+)
+def test_index_enhance_does_not_compare_known_mismatched_observation_days(benchmark_day, timestamps, expected_days):
+    uc = IndexEnhanceUseCase()
+    uc.index_compose = _Compose()
+    uc.stock_history = MagicMock()
+    uc.stock_history.execute.return_value = {
+        "items": [{"time": "2025-12-29", "close": 100.0}, {"time": benchmark_day, "close": 101.0}],
+    }
+    uc._get_quotes = MagicMock(return_value={
+        sym: quote.model_copy(update={"timestamp": ts})
+        for (sym, quote), ts in zip(_quotes().items(), timestamps, strict=True)
+    })
+    uc._get_industries = MagicMock(return_value={})
+
+    result = uc.execute(IndexEnhanceRequest(index_code="000300", top_n=3))
+    summary = result["summary"]
+    assert summary["benchmark_return"] == 1.0
+    assert summary["enhanced_return"] == pytest.approx(7 / 6)
+    assert result["meta"]["weighting_coverage"] == "complete_sample"
+    assert all(member["weighted_contribution"] is not None for member in result["members"])
+    if expected_days is None:
+        assert summary["excess_return"] == pytest.approx(1 / 6)
+        assert "comparison_unavailable_reason" not in result["meta"]
+    else:
+        assert summary["excess_return"] is None
+        assert (summary["outperform_count"], summary["underperform_count"]) == (0, 0)
+        assert all(m["excess_vs_index"] is None for m in result["members"])
+        assert all(i["excess_contribution_sum"] is None for i in result["industry_exposure"])
+        assert "不计算超额收益" in result["summary_text"]
+        assert all(s not in result["summary_text"] for s in ("跑赢", "跑输"))
+        assert result["meta"]["comparison_unavailable_reason"] == "benchmark_quote_date_mismatch"
+        assert result["meta"]["compared_member_count"] == 0
+        assert result["meta"]["benchmark_observation_date"] == benchmark_day
+        assert result["meta"]["observed_member_quote_dates"] == expected_days
+        assert ("不代表同日组合" in result["summary_text"]) == (len(expected_days) > 1)

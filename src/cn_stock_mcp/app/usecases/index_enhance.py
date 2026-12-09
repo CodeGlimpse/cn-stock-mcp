@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+from math import isfinite
+
 from cn_stock_mcp.app.models.index_enhance import IndexEnhanceResult
 from cn_stock_mcp.app.usecases.index_compose import IndexComposeUseCase
 from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
 from cn_stock_mcp.app.services.cache_service import CacheService
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.adapters.index_enhance_adapters import (
     build_enhance_members,
@@ -18,6 +22,22 @@ from cn_stock_mcp.providers.adapters.index_enhance_adapters import (
     positive_weight_quote_members,
 )
 from cn_stock_mcp.app.services.fallback import run_with_fallback
+
+
+def _observation_day(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) == 8 and text.isascii() and text.isdigit():
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    try:
+        if date.fromisoformat(text[:10]).isoformat() != text[:10]:
+            return None
+        if len(text) > 10 and text[10] not in {" ", "T"}:
+            return None
+        return as_shanghai_time(datetime.fromisoformat(text)).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
 
 
 class _HistoryRequest:
@@ -79,13 +99,31 @@ class IndexEnhanceUseCase:
             limit=1000 if historical else 2,
             adjust=None,
         ))
-        benchmark_return = calc_index_return(history.get("items", []))
+        history_items = history.get("items", [])
+        benchmark_return = calc_index_return(history_items)
 
         symbols = [normalize_stock_symbol(self._field(c, "symbol"), self._field(c, "exchange")) for c in constituents]
         # Latest member quotes are not historical constituent returns.
         quotes = {} if historical else self._get_quotes(symbols)
+
+        benchmark_day = None
+        quote_days: set[str] = set()
+        if not historical and benchmark_return is not None:
+            # calc_index_return always terminates on the final returned bar.
+            benchmark_day = _observation_day(self._field(history_items[-1], "time"))
+            if benchmark_day is not None:
+                for symbol in symbols:
+                    quote = quotes.get(symbol)
+                    change = getattr(quote, "change_percent", None)
+                    if change is not None and isfinite(change):
+                        day = _observation_day(getattr(quote, "timestamp", None))
+                        if day is not None:
+                            quote_days.add(day)
+        date_mismatch = benchmark_day is not None and any(day != benchmark_day for day in quote_days)
+        comparison_benchmark = None if date_mismatch else benchmark_return
+
         industries = self._get_industries(symbols)
-        members = build_enhance_members(constituents, quotes, benchmark_return, industries=industries)
+        members = build_enhance_members(constituents, quotes, comparison_benchmark, industries=industries)
         enhanced_return, total_weight = calc_enhanced_return(members, weighting)
         if weighting == "equal":
             total_weight = None
@@ -96,24 +134,35 @@ class IndexEnhanceUseCase:
         summary = build_index_enhance_summary(
             index_code=index_code,
             index_name=index_name,
-            benchmark_return=benchmark_return,
+            benchmark_return=comparison_benchmark,
             enhanced_return=enhanced_return,
             members=members,
             total_weight=total_weight,
             weighting=weighting,
         )
+        if date_mismatch:
+            # Keep the separately observed benchmark without treating it as comparable.
+            summary.benchmark_return = benchmark_return
         weight_exposure = build_weight_exposure(members)
         industry_exposure, industry_coverage = build_industry_exposure(members)
+        weighted_unavailable = weighting == "weight" and enhanced_return is None
         if historical:
             summary.method = "historical_benchmark_only"
             summary_text = f"{index_code} 历史基准与当前成分暴露；缺少同期成分收益，不计算超额收益。"
-        elif weighting == "weight" and enhanced_return is None:
+        elif weighted_unavailable:
             summary.method = "weighted_quote_unavailable"
             summary_text = f"{index_code} 未计算指数权重收益：没有同时具备有效涨跌幅和正指数权重的返回成分。"
-        else:
+        elif not date_mismatch:
             summary_text = build_index_enhance_summary_text(summary)
-            if eligible_count is not None and eligible_count < len(members):
-                summary_text += f"；加权收益仅使用本次返回的 {eligible_count}/{len(members)} 只成分"
+        else:
+            summary_text = f"{index_code} 成分报价日期与基准日期不一致，不计算超额收益"
+        if date_mismatch:
+            if weighted_unavailable:
+                summary_text = summary_text.rstrip("。") + "；成分报价日期与基准日期不一致，不计算超额收益"
+            if len(quote_days) > 1:
+                summary_text += "；成分报价来自不同日期，样本收益和权重不代表同日组合"
+        if not historical and not weighted_unavailable and eligible_count is not None and eligible_count < len(members):
+            summary_text += f"；加权收益仅使用本次返回的 {eligible_count}/{len(members)} 只成分"
 
         result = IndexEnhanceResult(
             summary=summary,
@@ -143,6 +192,13 @@ class IndexEnhanceUseCase:
                 "weighted_member_count": eligible_count,
                 "returned_member_count": len(members),
             }
+        if date_mismatch:
+            payload.setdefault("meta", {}).update({
+                "comparison_unavailable_reason": "benchmark_quote_date_mismatch",
+                "benchmark_observation_date": benchmark_day,
+                "observed_member_quote_dates": sorted(quote_days),
+                "compared_member_count": 0,
+            })
         return payload
 
     def _get_quotes(self, symbols: list[str]) -> dict[str, object]:
