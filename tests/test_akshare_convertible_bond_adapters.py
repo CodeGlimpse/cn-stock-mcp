@@ -1,6 +1,9 @@
 """Tests for akshare_convertible_bond_adapters: adapt, sort, summary."""
 from __future__ import annotations
 
+from datetime import date, datetime
+
+import pandas as pd
 import pytest
 
 from cn_stock_mcp.app.models.convertible_bond import (
@@ -272,3 +275,43 @@ def test_convertible_summary_uses_minimum_in_returned_sample_and_does_not_break_
         assert "返回样本双低最低120.0（2条记录并列）" in text
         assert "已观测最小值" not in text and "另一条并列" not in text
     assert "返回样本双低未知" in build_cb_summary_text([unknown], [], [])
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        pytest.param(None, id="null"),
+        pytest.param(pd.NaT, id="coerced-nat"),
+        pytest.param(pd.NA, id="pandas-na"),
+        pytest.param(float("nan"), id="numeric-nan"),
+        pytest.param("", id="blank"),
+    ],
+)
+def test_convertible_bond_dates_preserve_missing_observations(missing):
+    spot = adapt_cb_spot_row({"到期时间": missing})
+    redeem = adapt_cb_redeem_row({
+        "转股起始日": missing,
+        "最后交易日": missing,
+        "到期日": missing,
+        "强赎状态": "已公告强赎",
+    })
+    assert spot.maturity_date is None
+    assert redeem.conv_start_date is None
+    assert redeem.last_trade_date is None
+    assert redeem.maturity_date is None
+    assert redeem.call_status == "已公告强赎"
+
+
+def test_convertible_bond_dates_keep_evidence_independent():
+    spot = adapt_cb_spot_row({"到期时间": date(2030, 9, 30)})
+    redeem = adapt_cb_redeem_row({
+        "转股起始日": datetime(2025, 12, 31, 10, 0),
+        "最后交易日": pd.NaT,
+        "到期日": date(2030, 9, 30),
+        "强赎状态": "已公告强赎",
+    })
+    assert spot.maturity_date == "2030-09-30"
+    assert redeem.conv_start_date == "2025-12-31"
+    assert redeem.last_trade_date is None
+    assert redeem.maturity_date == "2030-09-30"
+    assert redeem.call_status == "已公告强赎"

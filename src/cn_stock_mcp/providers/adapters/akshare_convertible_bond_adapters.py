@@ -28,6 +28,16 @@ def _to_int(value) -> int | None:
     return int(count) if count is not None and count >= 0 and count.is_integer() else None
 
 
+def _optional_bond_date(value: object) -> str | None:
+    """Keep absent Jisilu dates nullable after AKShare's date coercion."""
+    if value is None:
+        return None
+    text = str(value)
+    if text.strip().lower() in {"", "nat", "nan", "<na>"}:
+        return None
+    return text[:10]
+
+
 def _format_cb_symbol(code: str) -> str:
     """Format convertible bond code: 12xxxx → .SZ, 11xxxx → .SH."""
     code = str(code).strip()
@@ -72,7 +82,7 @@ def adapt_cb_spot_row(row: dict) -> CBSpotItem:
         put_trigger_price=_to_float(row.get("回售触发价")),
         call_trigger_price=_to_float(row.get("强赎触发价")),
         cb_ratio=_to_float(row.get("转债占比")),
-        maturity_date=str(row.get("到期时间", ""))[:10] or None,
+        maturity_date=_optional_bond_date(row.get("到期时间")),
         remaining_years=_to_float(row.get("剩余年限")),
         remaining_size=_to_float(row.get("剩余规模")),
         turnover=_to_float(row.get("成交额")),
@@ -112,9 +122,9 @@ def adapt_cb_redeem_row(row: dict) -> CBRedeemItem:
         stock_name=str(row.get("正股名称", "")) or None,
         total_size=_to_float(row.get("规模")),
         remaining_size=_to_float(row.get("剩余规模")),
-        conv_start_date=str(row.get("转股起始日", ""))[:10] or None,
-        last_trade_date=str(row.get("最后交易日", ""))[:10] or None,
-        maturity_date=str(row.get("到期日", ""))[:10] or None,
+        conv_start_date=_optional_bond_date(row.get("转股起始日")),
+        last_trade_date=_optional_bond_date(row.get("最后交易日")),
+        maturity_date=_optional_bond_date(row.get("到期日")),
         conv_price=_to_float(row.get("转股价")),
         call_trigger_ratio=_to_float(row.get("强赎触发比")),
         call_trigger_price=_to_float(row.get("强赎触发价")),
