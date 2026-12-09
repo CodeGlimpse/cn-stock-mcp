@@ -216,6 +216,42 @@ def test_sector_review_aggregates_members_and_batch_review():
     assert result["summary"]
 
 
+def test_sector_review_distinguishes_capped_member_lookup_from_price_date(monkeypatch):
+    uc = SectorReviewUseCase()
+    req = _build_req()
+    req.limit = 1
+    snapshot = _SectorLookup().execute(SimpleNamespace(mode="children", sector_name=req.sector_name))
+    batch = _BatchReview().execute(SimpleNamespace(symbols=["000001.SZ", "300750.SZ", "600519.SH"]))
+
+    def lookup(request):
+        assert request.limit == 1
+        assert not hasattr(request, "trade_date")
+        assert not hasattr(request, "start_date")
+        assert not hasattr(request, "end_date")
+        return {**snapshot, "items": snapshot["items"][:1], "total": 1}
+
+    def review(request):
+        assert request.trade_date == "2026-05-02"
+        assert request.symbols == ["000001.SZ"]
+        card = {**batch["items"][-1], "trade_date": "2026-04-30"}
+        return {**batch, "items": [card]}
+
+    monkeypatch.setattr(uc.sector_lookup, "execute", lookup)
+    monkeypatch.setattr(uc.batch_review, "execute", review)
+    result = uc.execute(req)
+
+    assert result["requested_trade_date"] == "2026-05-02"
+    assert result["trade_date"] == "2026-04-30"
+    assert result["member_count"] == result["reviewed_count"] == 1
+    assert result["meta"]["sector_lookup"] == {
+        "source": "zhitu", "total": 1, "returned_sample_count": 1, "requested_member_limit": 1,
+        "membership_basis": "undated_provider_membership_lookup", "membership_as_of": None,
+        "meta": {"used_fallback": False},
+    }
+    assert "成员样本 1 只" in result["summary"]
+    assert "不能据此确定当时的板块成分" in result["summary"]
+
+
 @pytest.mark.parametrize(
     "dates, expected, status",
     [

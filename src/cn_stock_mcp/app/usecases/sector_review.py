@@ -126,6 +126,7 @@ class SectorReviewUseCase:
                 summary += range_sample_warning(range_evidence)
                 if range_evidence["status"] == "agreed":
                     summary += "日线样本的起止边界不证明区间内每个交易日都有数据。"
+        summary += "成员名单查询未带复盘日期，不能据此确定当时的板块成分。"
 
         return {
             "subject_type": "sector",
@@ -172,6 +173,10 @@ class SectorReviewUseCase:
                 "sector_lookup": {
                     "source": members_resp.get("source"),
                     "total": members_resp.get("total"),
+                    "membership_basis": "undated_provider_membership_lookup",
+                    "membership_as_of": None,
+                    "requested_member_limit": request.limit,
+                    "returned_sample_count": len(symbols),
                     "meta": members_resp.get("meta", {}),
                 },
                 "batch_review": {
@@ -520,7 +525,7 @@ class SectorReviewUseCase:
         if mode == "range_review" and rotation:
             rotation_part = f"轮动 {rotation.get('label_zh')}；"
         return (
-            f"板块复盘完成：{sector_name}，{mode_label}；成员 {member_count} 只，成功复盘 {reviewed_count} 只；"
+            f"板块复盘完成：{sector_name}，{mode_label}；成员样本 {member_count} 只，成功复盘 {reviewed_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对{benchmark_name}强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，情绪 {sentiment.get('label_zh')}；"
             f"{rotation_part}上涨 {breadth.get('positive_count', 0)} 只，下跌 {breadth.get('negative_count', 0)} 只，持续强势 {continuity.get('sustained_strength_count', 0)} 只；"
             f"收益领涨 {leader}，相对强势 {strong}，落后 {laggard}；结构标签 {', '.join(structure.get('tags', []))}。"
