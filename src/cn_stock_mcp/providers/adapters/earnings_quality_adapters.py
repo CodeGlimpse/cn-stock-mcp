@@ -15,7 +15,9 @@ def _finite(value: float | None) -> float | None:
 
 
 def _ratio(numerator: float | None, denominator: float | None) -> float | None:
-    if numerator is None or denominator in (None, 0):
+    # These scoring ratios assume a positive base. Dividing one loss by
+    # another could otherwise make it look like positive quality evidence.
+    if numerator is None or denominator is None or denominator <= 0:
         return None
     return _finite(numerator / denominator)
 
