@@ -9,6 +9,7 @@ from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.provider_types import ProviderSelection
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol, normalize_symbol
 from cn_stock_mcp.providers.errors import ProviderError
 
 
@@ -57,6 +58,18 @@ class StockHistoryUseCase:
 
     def execute(self, request):
         started_at = time.perf_counter()
+        if request.sec_type and (qualified := normalize_qualified_search_symbol(request.symbol)):
+            inferred = self.resolver.resolve(request.symbol, None).sec_type
+            # The resolver's default "stock" is not positive identity evidence
+            # for arbitrary qualified codes. Require the known stock market
+            # inferred from a bare code to agree with the explicit exchange.
+            known_type = inferred in {"index", "fund"} or (
+                inferred == "stock" and normalize_symbol(qualified.split(".", 1)[0]) == qualified
+            )
+            if known_type and inferred != request.sec_type:
+                raise ProviderError(
+                    "INVALID_ARGUMENT", "sec_type conflicts with the exchange-qualified symbol", retryable=False,
+                )
         resolved = self.resolver.resolve(request.symbol, request.sec_type)
         # Existing minute and index routes do not apply a stock adjustment.
         # Keep their longstanding unadjusted result, but report that mode;

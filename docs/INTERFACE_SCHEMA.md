@@ -95,6 +95,7 @@ Last Updated: 2026-09-05
 
 ### symbol
 - 推荐 canonical：`000001.SZ`、`600519.SH`、`899050.BJ` 等。
+- `stock_history` 中，显式交易所代码的已知类别与 `sec_type` 冲突时，在查询数据源前返回 `INVALID_ARGUMENT`；不会用同号其他类别或交易所的历史行情替代。裸代码和无法确认类别的代码保留既有行为。
 - 输出中的 `symbol` 应为标准化结果。
 
 ---

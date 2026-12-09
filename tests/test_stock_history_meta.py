@@ -1,4 +1,8 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
+from cn_stock_mcp.providers.errors import ProviderError
+from cn_stock_mcp.server.schemas import StockHistoryRequest
 
 
 class _Bar:
@@ -43,6 +47,52 @@ class _Resolver:
 
     def resolve(self, symbol, sec_type):
         return self._Resolved()
+
+
+@pytest.mark.parametrize(("symbol", "sec_type"), [
+    ("000001.SZ", "index"),
+    ("sZ000001", "index"),
+    ("600001.SH", "fund"),
+    ("000001.SH", "stock"),
+    ("SH510300", "index"),
+])
+def test_history_rejects_a_known_qualified_security_type_conflict_before_routing(symbol, sec_type):
+    usecase = StockHistoryUseCase()
+
+    class NoRoute:
+        def choose_provider(self, **kwargs):
+            pytest.fail("conflicting security identity must not route to a provider")
+
+    usecase.router = NoRoute()
+    with pytest.raises(ProviderError) as error:
+        usecase.execute(StockHistoryRequest(symbol=symbol, interval="1d", sec_type=sec_type))
+    assert error.value.code == "INVALID_ARGUMENT" and not error.value.retryable
+
+
+@pytest.mark.parametrize(("symbol", "sec_type", "expected_symbol", "expected_type"), [
+    ("000001.SH", "index", "000001.SH", "index"),
+    ("SZ000001", "stock", "000001.SZ", "stock"),
+    ("510300.SH", "fund", "510300.SH", "fund"),
+    ("000001", "index", "000001.SZ", "index"),
+    ("987654.BJ", "index", "987654.BJ", "index"),
+    ("600001.SH", None, "600001.SH", "stock"),
+])
+def test_history_preserves_supported_and_explicitly_typed_unclassified_routes(
+    symbol, sec_type, expected_symbol, expected_type,
+):
+    usecase = StockHistoryUseCase()
+    usecase.router = _Router()
+    seen = []
+
+    def data(**params):
+        seen.append((params["symbol"], params["sec_type"]))
+        return [_Bar("2026-05-01")]
+
+    usecase.router.providers["zhitu"].get_history = data
+    out = usecase.execute(StockHistoryRequest(symbol=symbol, interval="1d", sec_type=sec_type))
+    assert seen == [(expected_symbol, expected_type)]
+    assert out["symbol"] == expected_symbol and out["sec_type"] == expected_type
+    assert out["count"] == 1 and out["source"] == "zhitu"
 
 
 def test_bounded_minute_stock_history_uses_shanghai_timestamp_before_local_limit():
