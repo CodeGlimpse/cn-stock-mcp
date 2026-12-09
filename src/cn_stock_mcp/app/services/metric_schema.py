@@ -5,7 +5,8 @@ REVIEW_METRIC_SCHEMA = {
     "max_drawdown_pct": "max peak-to-trough drawdown percentage within window",
     "relative_strength_pct": "difference in close-to-close percentage returns over matching observed endpoints",
     "volatility_pct": "population stddev of daily return percentages within window",
-    "volume_ratio": "latest volume / average volume of previous lookback bars",
+    "volume_ratio": "latest daily volume / mean of the previous 5 daily-bar volumes; null unless all 6 values are observed and the mean is positive",
+    "turnover_ratio": "latest daily turnover / mean of the previous 5 daily-bar turnovers; null unless all 6 values are observed and the mean is positive",
 }
 
 REVIEW_WINDOWS = {

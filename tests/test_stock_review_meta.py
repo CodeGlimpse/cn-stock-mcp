@@ -1,3 +1,6 @@
+import pytest
+
+from cn_stock_mcp.app.models.bar import Bar
 from cn_stock_mcp.app.usecases.stock_review import StockReviewUseCase
 
 
@@ -603,3 +606,29 @@ def test_range_review_distinguishes_calendar_bounds_from_return_sample(monkeypat
         "start_observed": False, "end_observed": False,
     }
     assert "实际样本 2026-04-28~2026-04-29" in result["summary"]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([100, None, None, None, None, 300], None),
+        ([0, 100, 100, 100, 200, 300], 3.0),
+        ([0, 100, 100, 100, 200, 0], 0.0),
+        ([0, 0, 0, 0, 0, 300], None),
+        ([100, 100, 100, 100, 100, None], None),
+        ([100, 100, 100, 100, 300], None),
+        ([900, 100, 100, 100, 100, 100, 200], 2.0),
+        ([100, 100, 100, 100, -1, 300], None),
+        ([100, 100, 100, 100, float("nan"), 300], None),
+        ([100, 100, 100, 100, 100, -1], None),
+        ([100, 100, 100, 100, 100, float("inf")], None),
+        ([1e-300, 1e-300, 1e-300, 1e-300, 1e-300, 1e300], None),
+    ],
+)
+def test_activity_ratio_uses_every_observation_in_fixed_lookback(values, expected):
+    bars = [Bar(time=f"2026-05-{i + 6:02d}", volume=value, turnover=100) for i, value in enumerate(values)]
+    usecase = StockReviewUseCase()
+
+    assert usecase._ratio_to_prev_avg(bars, "volume") == expected
+    # One field's incompleteness must not obscure the independent measure.
+    assert usecase._ratio_to_prev_avg(bars, "turnover") == (1.0 if len(bars) >= 6 else None)

@@ -550,13 +550,17 @@ class StockReviewUseCase:
         if len(bars) < lookback + 1:
             return None
         latest = getattr(bars[-1], field, None)
-        prev_vals = [getattr(bar, field, None) for bar in bars[-(lookback + 1):-1] if getattr(bar, field, None) is not None]
-        if latest is None or not prev_vals:
+        if latest is None or not isfinite(latest) or latest < 0:
             return None
-        avg = sum(prev_vals) / len(prev_vals)
+        # A fixed-window ratio cannot use a smaller denominator sample.
+        prior_total = observed_trade_total(getattr(bar, field, None) for bar in bars[-(lookback + 1):-1])
+        if prior_total is None:
+            return None
+        avg = prior_total / lookback
         if avg == 0:
             return None
-        return latest / avg
+        ratio = latest / avg
+        return ratio if isfinite(ratio) else None
 
     def _distance_to_level(self, latest_close, level):
         return self._price_return(level, latest_close)
