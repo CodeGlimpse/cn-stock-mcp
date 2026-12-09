@@ -199,6 +199,34 @@ def test_malformed_optional_default_selector_does_not_break_other_config(tmp_pat
             assert settings.zhitu_token_source_status()["source"] == "config_file"
 
 
+@pytest.mark.parametrize("nested", [True, False], ids=["nested", "legacy"])
+def test_token_config_status_reports_unconfigured_default_name_without_changing_order(tmp_path, monkeypatch, nested):
+    import json
+
+    from cn_stock_mcp.infra import config as config_module
+
+    source = {
+        "default": "private-fixture-selector",
+        "tokens": {"backup": "private-fixture-first", "primary": "private-fixture-second"},
+    }
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"zhitu": source} if nested else source), encoding="utf-8")
+    path.chmod(0o600)
+    settings = Settings(zhitu_token_config_path=str(path), zhitu_token="")
+    monkeypatch.setattr(config_module, "_config_permission_status", lambda _path: ("secure", "owner only"))
+
+    status = settings.zhitu_token_config_status()
+    assert status["status"] == "invalid_default_selector"
+    assert "does not name an entry" in status["message"]
+    assert "private-fixture" not in status["message"]
+    assert settings.resolve_zhitu_tokens() == ["private-fixture-first", "private-fixture-second"]
+
+    monkeypatch.setattr(config_module, "_config_permission_status", lambda _path: ("insecure", "fixture permissions"))
+    status = settings.zhitu_token_config_status()
+    assert status["status"] == "insecure_permissions"
+    assert "fixture permissions" in status["message"]
+    assert "private-fixture" not in status["message"]
+
 def test_init_config_refuses_directory_without_changing_its_permissions(tmp_path: Path):
     import stat
 

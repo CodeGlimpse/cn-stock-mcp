@@ -132,6 +132,14 @@ class Settings(BaseSettings):
                 result["status"] = "invalid_default_selector"
                 message = "token config 'default' must be a token name string; ignored that selection"
                 result["message"] = message
+            elif (
+                isinstance(default_name, str)
+                and default_name.strip()
+                and default_name not in source.get("tokens", {})
+            ):
+                result["status"] = "invalid_default_selector"
+                message = "token config 'default' does not name an entry in 'tokens'; ignored that selection"
+                result["message"] = message
             permission_status, permission_message = _config_permission_status(path)
             result["permission_status"] = permission_status
             if permission_status == "insecure":
