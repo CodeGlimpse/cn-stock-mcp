@@ -13,18 +13,22 @@ class StockSearchUseCase:
             sec_type=None,
             preferred=getattr(request, "provider", None),
         )
-        result, fallback_meta = run_with_fallback_meta(
-            self.router,
-            selection,
-            lambda provider: provider.search_instruments(
-                query=request.query,
-                sec_types=request.sec_types,
-                market=request.market,
-                limit=request.limit,
-            ),
-            should_fallback_result=lambda items: len(items) == 0,
+        def search(provider):
+            arguments = {
+                "query": request.query,
+                "sec_types": request.sec_types,
+                "market": request.market,
+                "limit": request.limit,
+            }
+            with_status = getattr(provider, "search_instruments_with_catalog_status", None)
+            if callable(with_status):
+                return with_status(**arguments)
+            return provider.search_instruments(**arguments), []
+
+        (items, failed_catalogs), fallback_meta = run_with_fallback_meta(
+            self.router, selection, search, should_fallback_result=lambda result: len(result[0]) == 0,
         )
-        if not result and fallback_meta.last_error:
+        if not items and fallback_meta.last_error:
             # An attempted route failed, so the other provider's empty
             # result alone cannot establish that there were no matches.
             failure = fallback_meta.last_error
@@ -33,10 +37,11 @@ class StockSearchUseCase:
                 "No match was returned and a requested search route was unavailable",
                 retryable=failure["retryable"],
             )
-        return {
-            "items": result,
-            "total": len(result),
-            "source": fallback_meta.final_provider or selection.primary,
+        source = fallback_meta.final_provider or selection.primary
+        result = {
+            "items": items,
+            "total": len(items),
+            "source": source,
             "meta": {
                 "selected_primary": fallback_meta.selected_primary,
                 "selected_fallback": fallback_meta.selected_fallback,
@@ -45,3 +50,17 @@ class StockSearchUseCase:
                 "used_fallback": fallback_meta.used_fallback,
             },
         }
+        if items and failed_catalogs:
+            result["partial_failure"] = True
+            result["errors"] = [
+                {
+                    "scope": "search_catalog",
+                    "sec_type": sec_type,
+                    "provider": source,
+                    "error_code": "PROVIDER_UNAVAILABLE",
+                    "message": "A requested search catalog could not be read",
+                    "retryable": True,
+                }
+                for sec_type in failed_catalogs
+            ]
+        return result

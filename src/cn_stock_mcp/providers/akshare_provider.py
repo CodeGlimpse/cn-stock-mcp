@@ -324,6 +324,13 @@ class AKShareProvider:
         )
 
     def search_instruments(self, query: str, sec_types=None, market: str | None = None, limit: int = 10):
+        items, _ = self.search_instruments_with_catalog_status(query, sec_types, market, limit)
+        return items
+
+    def search_instruments_with_catalog_status(
+        self, query: str, sec_types=None, market: str | None = None, limit: int = 10,
+    ) -> tuple[list[Instrument], list[str]]:
+        """Return matches and any requested catalogs that could not be read."""
         lib = self._require_ak()
         sec_types = sec_types or ["stock", "index", "fund"]
         items: list[Instrument] = []
@@ -367,7 +374,7 @@ class AKShareProvider:
             )
 
         items.sort(key=lambda item: self._search_rank(item, query))
-        return items[:limit]
+        return items[:limit], failed_catalogs
 
     def _get_bj_spot_map(self) -> dict[str, dict]:
         """Fetch full BJ spot table and return {code: row_dict}. Cached for _bj_spot_cache_ttl seconds."""

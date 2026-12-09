@@ -60,6 +60,35 @@ def test_stock_search_response_contains_meta_and_fallback_source():
     assert result["meta"]["used_fallback"] is True
 
 
+@pytest.mark.parametrize("partial_success", [True, False])
+def test_search_catalog_failures_only_describe_the_provider_results_returned(partial_success):
+    from cn_stock_mcp.server.schemas import StockSearchRequest
+
+    class AkShare(_Provider):
+        def search_instruments_with_catalog_status(self, **kwargs):
+            return self.search_instruments(**kwargs), ["index"]
+
+    akshare = AkShare(should_fail=not partial_success, result=[{"symbol": "510300.SH"}])
+    zhitu = _Provider(should_fail=False, result=[{"symbol": "000003.SH"}, {"symbol": "510300.SH"}])
+    uc = StockSearchUseCase()
+    uc.router = _Router()
+    uc.router.providers = {"akshare": akshare, "zhitu": zhitu}
+    args = StockSearchRequest(query="合成", sec_types=["index", "fund"])
+    result = uc.execute(args)
+    assert result["items"] == (akshare.result if partial_success else zhitu.result)
+    if partial_success:
+        assert result["source"] == "akshare" and result["meta"]["attempted"] == ["akshare"]
+        assert result["partial_failure"] is True
+        assert result["errors"] == [{
+            "scope": "search_catalog", "sec_type": "index", "provider": "akshare",
+            "error_code": "PROVIDER_UNAVAILABLE", "message": "A requested search catalog could not be read",
+            "retryable": True,
+        }]
+    else:
+        assert result["source"] == "zhitu" and result["meta"]["attempted"] == ["akshare", "zhitu"]
+        assert "partial_failure" not in result and "errors" not in result
+
+
 def test_stock_search_empty_primary_result_falls_back_to_secondary():
     uc = StockSearchUseCase()
     router = _Router()
