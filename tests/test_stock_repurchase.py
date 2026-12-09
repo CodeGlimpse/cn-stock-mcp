@@ -1,6 +1,8 @@
 """Tests for stock_repurchase usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_repurchase import StockRepurchaseUseCase
 from cn_stock_mcp.server.schemas import StockRepurchaseRequest
 
@@ -132,3 +134,22 @@ def test_repurchase_total_requires_complete_amounts_in_returned_rows():
     assert shown["total_count"] == 1 and shown["matched_count"] == 3
     assert shown["returned_done_amount"] == 500000000 and "返回明细已回购总额" in shown["summary"]
     assert known_zero["returned_done_amount"] == 0 and known_zero["returned_done_amount_missing_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("amount", "displayed"),
+    [(240_000, "0.0024"), (-240_000, "-0.0024"), (5e-324, "5e-332"),
+     (0, "0.00"), (1_200_000, "0.01")],
+)
+def test_repurchase_summary_does_not_round_observed_nonzero_cash_to_zero(amount, displayed):
+    from cn_stock_mcp.providers.adapters.akshare_stock_repurchase_adapters import (
+        adapt_repurchase_row,
+        build_repurchase_summary,
+        summarize_returned_done_amount,
+    )
+
+    items = [adapt_repurchase_row({"股票代码": "600001", "股票简称": "fixture", "已回购金额": amount})]
+    total, missing = summarize_returned_done_amount(items)
+    assert total == amount and missing == 0
+    text = build_repurchase_summary(items, "all", len(items), total, missing)
+    assert text.endswith(f"返回明细已回购总额 {displayed} 亿")

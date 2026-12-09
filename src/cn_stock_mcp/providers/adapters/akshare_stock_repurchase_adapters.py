@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
 from cn_stock_mcp.app.models.stock_repurchase import RepurchaseItem
 from cn_stock_mcp.infra.time_utils import normalize_symbol
@@ -79,7 +80,11 @@ def build_repurchase_summary(
     if missing:
         parts.append(f"{missing}条金额未知，不提供金额合计")
     elif amount is not None:
-        parts.append(f"返回明细已回购总额 {amount/1e8:.2f} 亿")
+        displayed_amount = f"{amount / 1e8:.2f}"
+        if amount != 0 and displayed_amount in {"0.00", "-0.00"}:
+            # Keep the same unit, even for amounts too small to scale as a float.
+            displayed_amount = format(Decimal(str(amount)).scaleb(-8).normalize(), "g")
+        parts.append(f"返回明细已回购总额 {displayed_amount} 亿")
     else:
         parts.append("返回明细金额合计不可用")
     return "；".join(parts)
