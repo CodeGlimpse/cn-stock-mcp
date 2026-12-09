@@ -264,6 +264,39 @@ def test_watchlist_named_rankings_only_use_observations(monkeypatch, scenario):
         assert "sentiment_neutral" not in result["structure"]["tags"]
 
 
+@pytest.mark.parametrize(("relative", "compared", "stronger", "ratio"), [
+    ([1.0, None], 1, 1, None),
+    ([None, None], 0, 0, None),
+    ([float("inf"), float("nan")], 0, 0, None),
+    ([0.0, 0.0], 2, 0, 0.0),
+    ([-1.0, -2.0], 2, 0, 0.0),
+    ([1.0, -2.0], 2, 1, 0.5),
+    ([1.0, 2.0], 2, 2, 1.0),
+])
+def test_watchlist_outperform_ratio_requires_complete_returned_benchmark_comparisons(
+    monkeypatch, relative, compared, stronger, ratio,
+):
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    symbols = ["600519.SH", "000001.SZ"]
+    usecase = WatchlistReviewUseCase()
+    monkeypatch.setattr(usecase.batch_review, "execute", lambda _: {
+        "mode": "trade_date_review", "requested_trade_date": "2026-05-06",
+        "items": [
+            {"symbol": symbol, "trade_date": "2026-05-06", "relative_strength": value, "return": 0.0}
+            for symbol, value in zip(symbols, relative)
+        ],
+    })
+    result = usecase.execute(WatchlistReviewRequest(
+        symbols=symbols, trade_date="2026-05-06", sort_by="return",
+    ))
+    assert [item["symbol"] for item in result["items"]] == symbols
+    assert result["breadth"]["benchmark_comparison_count"] == compared
+    assert result["breadth"]["stronger_than_benchmark_count"] == stronger
+    assert result["structure"]["stronger_ratio"] == ratio
+    assert ("benchmark_outperform" in result["structure"]["tags"]) is (ratio in (0.5, 1.0))
+
+
 def test_watchlist_card_with_no_scoring_evidence_stays_unranked(monkeypatch):
     from cn_stock_mcp.server.schemas import WatchlistReviewRequest
 

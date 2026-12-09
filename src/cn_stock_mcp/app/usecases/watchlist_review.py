@@ -336,10 +336,12 @@ class WatchlistReviewUseCase:
         return median(values) if values else None
 
     def _build_breadth(self, items: list[dict]) -> dict:
+        comparable_returns = self._metric_values(items, "relative_strength")
         return {
             "positive_count": sum(1 for item in items if item.get("return") is not None and item.get("return") > 0),
             "negative_count": sum(1 for item in items if item.get("return") is not None and item.get("return") < 0),
-            "stronger_than_benchmark_count": sum(1 for item in items if item.get("relative_strength") is not None and item.get("relative_strength") > 0),
+            "stronger_than_benchmark_count": sum(value > 0 for value in comparable_returns),
+            "benchmark_comparison_count": len(comparable_returns),
             "high_volume_count": sum(1 for item in items if item.get("volume_ratio") is not None and item.get("volume_ratio") >= 1.2),
             "focus_count": sum(1 for item in items if item.get("status_label") == "focus"),
             "monitor_count": sum(1 for item in items if item.get("status_label") == "monitor"),
@@ -469,14 +471,20 @@ class WatchlistReviewUseCase:
         returned_count = len(items)
         focus_ratio = (breadth.get("focus_count", 0) / returned_count) if returned_count else 0.0
         risk_ratio = (breadth.get("risk_alert_count", 0) / returned_count) if returned_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / returned_count) if returned_count else 0.0
+        # Unknown comparisons do not count as non-outperformers. The
+        # denominator is all returned cards only when all are comparable.
+        stronger_ratio = (
+            breadth["stronger_than_benchmark_count"] / returned_count
+            if returned_count and breadth["benchmark_comparison_count"] == returned_count
+            else None
+        )
         tags: list[str] = []
 
         if focus_ratio >= 0.3:
             tags.append("focus_dense")
         if risk_ratio >= 0.3:
             tags.append("risk_dense")
-        if stronger_ratio >= 0.5:
+        if stronger_ratio is not None and stronger_ratio >= 0.5:
             tags.append("benchmark_outperform")
         if stats.get("watchlist_score_stddev") is not None and stats.get("watchlist_score_stddev") >= 3:
             tags.append("high_dispersion")
