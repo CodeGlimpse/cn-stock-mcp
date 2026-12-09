@@ -47,9 +47,9 @@ def _detail_jsonp():
 
 
 @pytest.fixture
-def call_institute_hold(monkeypatch):
+def call_institute_hold(akshare_fixture_http):
     akshare = pytest.importorskip("akshare")
-    # Both public functions use the same HTTP wrapper; their table and JSONP
+    # Both public functions use HTTP; their table and JSONP
     # parsers run unchanged on the offline response bodies.
     hold_module = import_module(akshare.stock_institute_hold.__module__)
     detail_module = import_module(akshare.stock_institute_hold_detail.__module__)
@@ -62,8 +62,8 @@ def call_institute_hold(monkeypatch):
         assert params == {"symbol": "600519", "quarter": "20241"}
         return SimpleNamespace(text=_detail_jsonp())
 
-    monkeypatch.setattr(hold_module.http, "get", fixture_get)
-    monkeypatch.setattr(detail_module.http, "get", fixture_get)
+    akshare_fixture_http(hold_module, get=fixture_get)
+    akshare_fixture_http(detail_module, get=fixture_get)
     server = create_server(profile_override="full")
 
     def call(quarter, **request):

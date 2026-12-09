@@ -39,7 +39,7 @@ _CONCEPT_HTML = _table(
 )
 
 
-def test_industry_chain_html_missing_optional_text_is_null(monkeypatch):
+def test_industry_chain_html_missing_optional_text_is_null(monkeypatch, akshare_fixture_http):
     akshare = pytest.importorskip("akshare")
     industry_sdk = import_module(akshare.stock_board_industry_summary_ths.__module__)
     concept_sdk = import_module(akshare.stock_board_concept_summary_ths.__module__)
@@ -63,7 +63,7 @@ def test_industry_chain_html_missing_optional_text_is_null(monkeypatch):
 
     for sdk in (industry_sdk, concept_sdk):
         monkeypatch.setattr(sdk.py_mini_racer, "MiniRacer", LocalMiniRacer)
-        monkeypatch.setattr(sdk.http, "get", fixture_get)
+        akshare_fixture_http(sdk, get=fixture_get)
 
     provider = AKShareProvider()
 

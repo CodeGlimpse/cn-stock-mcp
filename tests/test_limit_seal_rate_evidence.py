@@ -17,7 +17,7 @@ _BROKEN = ["000001", "ignored", "Fixture B", 22000, 24000, 8.1, 4400, 4100, 8100
 
 
 @pytest.fixture
-def call_limit_stat(monkeypatch):
+def call_limit_stat(monkeypatch, akshare_fixture_http):
     akshare = pytest.importorskip("akshare")
     sdk = import_module(akshare.stock_zt_pool_em.__module__)
     provider = AKShareProvider()
@@ -59,7 +59,7 @@ def call_limit_stat(monkeypatch):
             assert name in {"akshare", "zhitu"}
             return provider if name == "akshare" else SimpleNamespace(get_market_pool=fake_down)
 
-        monkeypatch.setattr(sdk.http, "get", fake_get)
+        akshare_fixture_http(sdk, get=fake_get)
         monkeypatch.setattr(ProviderRouter, "get_provider", fake_provider)
         result = create_server(profile_override="full").call_tool("limit_stat", {
             "trade_date": today, "include": include,

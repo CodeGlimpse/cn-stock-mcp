@@ -171,7 +171,7 @@ def test_sec_reveal_institution_net_requires_both_observed_legs():
     ],
 )
 def test_sec_reveal_never_sums_overlapping_seat_rankings(
-    monkeypatch, buy_nets, sell_nets, top_n, expected_buy, expected_sell, unknown
+    monkeypatch, akshare_fixture_http, buy_nets, sell_nets, top_n, expected_buy, expected_sell, unknown
 ):
     from importlib import import_module
     from types import SimpleNamespace
@@ -181,7 +181,7 @@ def test_sec_reveal_never_sums_overlapping_seat_rankings(
     from cn_stock_mcp.server.mcp_server import create_server
 
     def row(name, net, buy=100_000_000, sell=30_000_000):
-        # The pinned SDK selects buy fields by name and sell fields by position.
+        # Preserve field order for SDK versions that parse by position.
         return {
             "SECURITY_CODE": "600001", "SECURITY_NAME_ABBR": "合成证券",
             "TRADE_DATE": "2030-01-02", "OPERATEDEPT_CODE": "mock-only",
@@ -206,7 +206,7 @@ def test_sec_reveal_never_sums_overlapping_seat_rankings(
         return SimpleNamespace(json=lambda: {"result": {"data": data}})
 
     sdk = import_module(akshare.stock_lhb_stock_detail_em.__module__)
-    monkeypatch.setattr(sdk, "http", SimpleNamespace(get=fixture_get))
+    akshare_fixture_http(sdk, get=fixture_get)
     monkeypatch.setattr(SecRevealUseCase, "_shared_cache", None)
     result = create_server(profile_override="full").call_tool(
         "sec_reveal",

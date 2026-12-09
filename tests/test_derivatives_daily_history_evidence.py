@@ -10,7 +10,7 @@ from cn_stock_mcp.server.mcp_server import create_server
 
 
 @pytest.fixture(params=["qvix", "futures_hist"])
-def call_history(request, monkeypatch):
+def call_history(request, akshare_fixture_http, akshare_fixture_csv):
     akshare = pytest.importorskip("akshare")
     section = request.param
     rows = []
@@ -27,7 +27,7 @@ def call_history(request, monkeypatch):
             )
             return BytesIO(csv.encode("gbk"))
 
-        monkeypatch.setattr(sdk_module.http, "get_buffer", fixture_get_buffer)
+        akshare_fixture_csv(sdk_module, fixture_get_buffer)
     else:
         sdk_module = import_module(akshare.futures_zh_daily_sina.__module__)
 
@@ -40,7 +40,7 @@ def call_history(request, monkeypatch):
             ]
             return SimpleNamespace(text="var fixture=(" + json.dumps(records) + ");")
 
-        monkeypatch.setattr(sdk_module.http, "get", fixture_get)
+        akshare_fixture_http(sdk_module, get=fixture_get)
 
     server = create_server(profile_override="full")
 

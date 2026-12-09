@@ -212,7 +212,9 @@ def test_money_rate_headlines_use_finite_observations_only(raw, expected):
 
 @pytest.mark.parametrize("repo_mode", ["latest", "hist"])
 @pytest.mark.parametrize("observed", [True, False])
-def test_money_rate_limits_and_headlines_require_dated_observations(monkeypatch, repo_mode, observed):
+def test_money_rate_limits_and_headlines_require_dated_observations(
+    monkeypatch, akshare_fixture_http, akshare_fixture_csv, repo_mode, observed
+):
     from importlib import import_module
     from io import BytesIO
     from types import SimpleNamespace
@@ -221,7 +223,8 @@ def test_money_rate_limits_and_headlines_require_dated_observations(monkeypatch,
 
     from cn_stock_mcp.server.mcp_server import create_server
 
-    def sdk(function):
+    def sdk(modern, legacy):
+        function = getattr(akshare, modern, None) or getattr(akshare, legacy)
         return import_module(function.__module__)
 
     def response(payload):
@@ -251,18 +254,26 @@ def test_money_rate_limits_and_headlines_require_dated_observations(monkeypatch,
         interbank_data.extend([interbank_row("2030-01-02", -0.25), interbank_row("2030-01-01", 1.2)])
         repo_csv += ["2030-01-02,1.3,1.35,1.4", "2030-01-01,1.3,1.2,1.4"]
         repo_history += [repo_row("2030-01-02", 0), repo_row("2030-01-01", 1.2)]
-    monkeypatch.setattr(sdk(akshare.interest_rate_shibor_js), "http", SimpleNamespace(
+    akshare_fixture_http(
+        sdk("interest_rate_shibor_js", "macro_china_shibor_all"),
         get=lambda **_kwargs: response({"values": stored_shibor}),
-    ))
-    interbank_module = sdk(akshare.interest_rate_interbank_em)
-    monkeypatch.setattr(interbank_module, "http", SimpleNamespace(
+    )
+    interbank_module = sdk("interest_rate_interbank_em", "rate_interbank")
+    akshare_fixture_http(
+        interbank_module,
         get=lambda *_args, **_kwargs: response({"result": {"pages": 1, "data": interbank_data}}),
-    ))
+    )
     monkeypatch.setattr(interbank_module, "get_tqdm", lambda: (lambda rows, **_kwargs: rows))
-    monkeypatch.setattr(sdk(akshare.interest_rate_repo_query_cm), "http", SimpleNamespace(
-        get_buffer=lambda _url: BytesIO(("\n".join(repo_csv) + "\n").encode()),
-        post=lambda *_args, **_kwargs: response({"records": repo_history}),
-    ))
+    if repo_mode == "latest":
+        akshare_fixture_csv(
+            sdk("interest_rate_repo_query_cm", "repo_rate_query"),
+            lambda _url: BytesIO(("\n".join(repo_csv) + "\n").encode()),
+        )
+    else:
+        akshare_fixture_http(
+            sdk("interest_rate_repo_hist_cm", "repo_rate_hist"),
+            post=lambda *_args, **_kwargs: response({"records": repo_history}),
+        )
     request = {"include": ["shibor", "interbank", "repo"], "shibor_days": 1,
                "interbank_days": 1, "repo_mode": repo_mode}
     if repo_mode == "hist":

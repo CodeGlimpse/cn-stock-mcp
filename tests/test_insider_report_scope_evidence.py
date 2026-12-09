@@ -8,7 +8,7 @@ from cn_stock_mcp.server.mcp_server import create_server
 
 
 @pytest.fixture
-def call_insider(monkeypatch):
+def call_insider(akshare_fixture_http):
     akshare = pytest.importorskip("akshare")
     top10 = import_module(akshare.stock_gdfx_free_top_10_em.__module__)
     change = import_module(akshare.stock_shareholder_change_ths.__module__)
@@ -19,7 +19,11 @@ def call_insider(monkeypatch):
             if url.endswith("/PageSDLTGD"):
                 assert kwargs["params"] == {"code": "SH600519", "date": "2025-09-30"}
                 reads.append("top10")
+                # Legacy AKShare reads by column position; newer versions
+                # select named fields from the same raw response.
                 payload = {"sdltgd": [{
+                    "SECURITY_CODE": "600519", "REPORT_DATE": "2025-09-30",
+                    "HOLDER_CODE": "synthetic", "RANK": 1,
                     "HOLDER_NAME": "合成流通股东", "HOLDER_TYPE": "机构", "SHARES_TYPE": "A股",
                     "HOLD_NUM": 30, "FREE_HOLDNUM_RATIO": 0.3,
                     "HOLD_NUM_CHANGE": 10, "CHANGE_RATIO": 0.1,
@@ -44,8 +48,8 @@ def call_insider(monkeypatch):
             )
             return SimpleNamespace(text=html)
 
-        monkeypatch.setattr(top10.http, "get", fixture_get)
-        monkeypatch.setattr(change.http, "get", fixture_get)
+        akshare_fixture_http(top10, get=fixture_get)
+        akshare_fixture_http(change, get=fixture_get)
         request = {"symbol": "600519.SH", "quarter": "20253", "include": include}
         if top_n is not None:
             request["top_n"] = top_n
