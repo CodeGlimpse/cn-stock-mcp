@@ -469,6 +469,8 @@ def test_market_brief_does_not_label_price_only_index_sample_neutral(monkeypatch
     monkeypatch.setattr(provider, "get_market_overview", price_only)
     result = usecase.execute(MarketBriefRequest(include_pools=False))
     assert result["index_ranking"][0]["price"] == 101
+    assert result["items"][0]["return"] is None
+    assert result["rankings"]["leaders_by_return"] == result["rankings"]["laggards_by_return"] == []
     assert result["stats"]["avg_return"] is None
     assert result["sentiment"]["label"] == result["rotation"]["label"] == "unknown"
     assert result["structure"]["index_change_observed_count"] == 0
@@ -500,3 +502,30 @@ def test_market_brief_does_not_label_price_only_index_sample_neutral(monkeypatch
     assert flat["structure"]["index_change_observed_count"] == 1
     assert flat["stats"]["avg_return"] == flat["structure"]["positive_ratio"] == 0
     assert flat["sentiment"]["label"] == "neutral" and flat["rotation"]["score"] == 0
+
+
+def test_market_brief_return_rankings_only_include_observed_index_changes(monkeypatch):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    uc = MarketBriefUseCase()
+    uc.router = _Router()
+    provider = uc.router.get_provider("akshare")
+    closes = {"000001.SH": 102.0, "399001.SZ": 100.0, "399006.SZ": 98.0, "899050.BJ": 94.0}
+
+    def history(symbol, **kwargs):
+        observed = _Bar(time="2026-05-06", close=closes[symbol])
+        if symbol == "899050.BJ":
+            return [observed]
+        return [_Bar(time="2026-04-30", close=100.0), observed]
+
+    monkeypatch.setattr(provider, "get_history", history)
+    result = uc.execute(MarketBriefRequest(trade_date="2026-05-06", include_pools=False, top_n=4))
+
+    assert not result["partial_failure"]
+    assert [(card["close"], card["return"]) for card in result["items"] if card["symbol"] == "899050.BJ"] == [(94.0, None)]
+    assert [(card["symbol"], card["return"]) for card in result["rankings"]["leaders_by_return"]] == [
+        ("000001.SH", 2.0), ("399001.SZ", 0.0), ("399006.SZ", -2.0),
+    ]
+    assert [(card["symbol"], card["return"]) for card in result["rankings"]["laggards_by_return"]] == [
+        ("399006.SZ", -2.0), ("399001.SZ", 0.0), ("000001.SH", 2.0),
+    ]

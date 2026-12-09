@@ -187,7 +187,7 @@ class MarketBriefUseCase:
         known_ranking = [item for item in index_ranking if item.get("change_percent") is not None]
         leaders = self._build_item_cards(known_ranking[: request.top_n], mode=("trade_date_review" if review_mode else "realtime_brief"), trade_date=effective_trade_date)
         laggards = self._build_item_cards(list(reversed(known_ranking[-request.top_n:])), mode=("trade_date_review" if review_mode else "realtime_brief"), trade_date=effective_trade_date) if known_ranking and request.top_n else []
-        rankings = self._build_rankings(leaders, laggards, index_ranking, request.top_n, effective_trade_date, review_mode)
+        rankings = self._build_rankings(known_ranking, request.top_n, effective_trade_date, review_mode)
         buckets = self._build_buckets(pools, request.top_n, effective_trade_date, review_mode)
         benchmark_summary = self._build_benchmark_summary(index_ranking)
         rotation = self._build_rotation(index_ranking, breadth, review_mode)
@@ -657,10 +657,12 @@ class MarketBriefUseCase:
             )
         return cards
 
-    def _build_rankings(self, leaders: list[dict], laggards: list[dict], index_ranking: list[dict], top_n: int, trade_date: str, review_mode: bool) -> dict:
-        items = self._build_item_cards(index_ranking, mode=("trade_date_review" if review_mode else "realtime_brief"), trade_date=trade_date)
-        sorted_by_return = sorted(items, key=lambda item: (float("-inf") if item.get("return") is None else item.get("return")), reverse=True)
-        sorted_by_return_asc = sorted(items, key=lambda item: (float("inf") if item.get("return") is None else item.get("return")))
+    def _build_rankings(self, known_ranking: list[dict], top_n: int, trade_date: str, review_mode: bool) -> dict:
+        # A verified point level without a change is still useful as a card,
+        # but it cannot compete with measured returns in either direction.
+        items = self._build_item_cards(known_ranking, mode=("trade_date_review" if review_mode else "realtime_brief"), trade_date=trade_date)
+        sorted_by_return = sorted(items, key=lambda item: item["return"], reverse=True)
+        sorted_by_return_asc = sorted(items, key=lambda item: item["return"])
         return {
             "leaders_by_return": sorted_by_return[:top_n],
             "laggards_by_return": sorted_by_return_asc[:top_n],
