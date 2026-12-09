@@ -59,7 +59,7 @@ cn-stock-mcp --doctor-network
 cn-stock-mcp --init-config
 ```
 
-然后由用户手动填写 `%LOCALAPPDATA%\\cn-stock-mcp\\config.json`；不要把 token 写进宿主配置。
+然后由用户手动填写命令输出所指的配置文件；不要把 token 写进宿主配置。初始化与运行时读取同一个位置：先使用环境变量或当前目录 `.env` 中的 `ZHITU_TOKEN_CONFIG_PATH`（前者优先），未设置则使用 `CN_STOCK_MCP_CONFIG` 或系统默认位置。已有配置的内容不会被覆盖。
 
 最简单的处理方式是直接参考：
 - `.mcp.sample.json`

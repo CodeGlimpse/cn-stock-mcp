@@ -244,7 +244,7 @@ class ConfigDestinationError(ValueError):
 
 def initialize_user_config(path: str | None = None) -> tuple[Path, bool]:
     """Create a token config template without ever accepting a token value."""
-    settings = Settings(zhitu_token_config_path=path or "")
+    settings = Settings() if path is None else Settings(zhitu_token_config_path=path)
     target = settings._resolve_zhitu_token_config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     try:

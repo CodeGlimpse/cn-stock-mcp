@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from cn_stock_mcp.infra.config import Settings
 from cn_stock_mcp.infra.config import initialize_user_config
 from cn_stock_mcp import __version__
@@ -256,3 +258,40 @@ def test_posix_token_config_hardening_uses_open_file_descriptors(tmp_path: Path,
     assert initialize_user_config(str(target)) == (target, False)
     assert target.read_bytes() == before
     assert calls == [(True, 0o600), (True, 0o600)]
+
+
+@pytest.mark.parametrize("source", ["environment", "dotenv"])
+def test_initialize_user_config_uses_runtime_path_precedence(tmp_path, monkeypatch, source):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ZHITU_TOKEN_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("zhitu_token_config_path", raising=False)
+    monkeypatch.setenv("TOOL_PROFILE", "full")
+    fallback = tmp_path / "fallback.json"
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(fallback))
+    (tmp_path / ".env").write_text("ZHITU_TOKEN_CONFIG_PATH=dot-env/config.json\n", encoding="utf-8")
+    dotenv_path = tmp_path / "dot-env" / "config.json"
+    if source == "environment":
+        monkeypatch.setenv("ZHITU_TOKEN_CONFIG_PATH", "environment/config.json")
+        expected = tmp_path / "environment" / "config.json"
+    else:
+        expected = dotenv_path
+
+    assert initialize_user_config() == (expected, True)
+    assert Settings().resolve_tool_profile() == "retail_v1_preview"
+    assert not fallback.exists()
+    if source == "environment":
+        assert not dotenv_path.exists()
+    original = b'{ "tool_profile": "retail_v1_preview" }\n'
+    expected.write_bytes(original)
+    assert initialize_user_config() == (expected, False)
+    assert expected.read_bytes() == original
+
+
+def test_initialize_user_config_explicit_path_still_wins_over_configured_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ZHITU_TOKEN_CONFIG_PATH", "environment.json")
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(tmp_path / "fallback.json"))
+    explicit = tmp_path / "explicit.json"
+    assert initialize_user_config(str(explicit)) == (explicit, True)
+    assert not (tmp_path / "environment.json").exists()
+    assert not (tmp_path / "fallback.json").exists()
