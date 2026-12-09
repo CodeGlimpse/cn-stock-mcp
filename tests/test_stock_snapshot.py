@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.stock_snapshot import StockSnapshotUseCase
 from cn_stock_mcp.server.schemas import StockSnapshotRequest
 
@@ -343,6 +345,53 @@ def test_snapshot_propagates_only_relevant_profile_failures_without_losing_rows(
     valuation = uc.execute(StockSnapshotRequest(symbols=[sym], include=["valuation"]))
     assert not valuation["partial_failure"]
     assert valuation["errors"] == []
+
+
+@pytest.mark.parametrize(("completion_at", "provider_error", "timed_out"), [
+    (4.5, False, False),
+    (5.0, False, True),
+    (5.5, False, True),
+    (4.5, True, False),
+])
+def test_snapshot_checks_quote_completion_not_late_collector_resume(monkeypatch, completion_at, provider_error, timed_out):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.usecases import stock_snapshot
+
+    now = [0.0]
+    usecase = StockSnapshotUseCase()
+
+    class Quotes:
+        def execute(self, request):
+            now[0] = completion_at
+            if provider_error:
+                return {"items": [], "errors": [{"symbol": request.symbols[0], "error_code": "PROVIDER_UNAVAILABLE"}]}
+            return _Quotes().execute(request)
+
+    class Scheduler:
+        def __init__(self, **_kwargs):
+            pass
+
+        def submit(self, work, *args):
+            done = Future()
+            done.set_result(work(*args))
+            now[0] = 6.0  # The collector resumes with a ready future after the deadline.
+            return done
+
+        def shutdown(self, **_kwargs):
+            pass
+
+    usecase.quote = Quotes()
+    monkeypatch.setattr(stock_snapshot, "ThreadPoolExecutor", Scheduler)
+    monkeypatch.setattr(stock_snapshot, "time", SimpleNamespace(monotonic=lambda: now[0], perf_counter=lambda: now[0]))
+    result = usecase.execute(StockSnapshotRequest(symbols=["600519.SH"], include=["quote"], max_total_timeout_seconds=5))
+
+    assert result["meta"]["timed_out"] is timed_out
+    assert result["meta"]["latency_ms"] == 6000
+    assert (result["items"][0]["quote"] is None) is (timed_out or provider_error)
+    expected = ["PROVIDER_TIMEOUT"] if timed_out else (["PROVIDER_UNAVAILABLE"] if provider_error else [])
+    assert [error["error_code"] for error in result["errors"]] == expected
 
 
 def test_snapshot_timeout_retains_preceding_same_symbol_sections_and_skips_later_group(monkeypatch):

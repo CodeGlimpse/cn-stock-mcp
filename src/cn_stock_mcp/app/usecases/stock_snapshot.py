@@ -287,6 +287,10 @@ class StockSnapshotUseCase:
 
             progress.publish(profile_sections, sections, errors)
 
+    def _load_quote_result(self, request: StockQuoteRequest) -> tuple[dict, float]:
+        result = self.quote.execute(request)
+        return result, time.monotonic()
+
     def execute(self, request) -> dict[str, Any]:
         started_at = time.perf_counter()
         include = set(request.include)
@@ -337,7 +341,7 @@ class StockSnapshotUseCase:
             quote_future: Future | None = None
             if quote_requested and time.monotonic() < deadline:
                 quote_future = executor.submit(
-                    self.quote.execute,
+                    self._load_quote_result,
                     StockQuoteRequest(
                         symbols=[raw for _, raw, _ in resolved_items],
                         sec_type=request.sec_type,
@@ -380,7 +384,11 @@ class StockSnapshotUseCase:
 
             if quote_future is not None:
                 try:
-                    quote_result = quote_future.result(timeout=max(0, deadline - time.monotonic()))
+                    quote_result, finished_at = quote_future.result(timeout=max(0, deadline - time.monotonic()))
+                    # A ready future can be returned even when timeout=0.
+                    # Use the worker's completion, not the collector's clock.
+                    if finished_at >= deadline:
+                        raise FuturesTimeoutError
                     quotes_by_symbol: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
                     for item in quote_result.get("items", []):
                         quote = self._to_dict(item)
