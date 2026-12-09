@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.usecases.market_brief import MarketBriefUseCase
 from cn_stock_mcp.app.models.quote import Quote
 
@@ -637,3 +639,92 @@ def test_brief_deduplicates_only_identical_pool_observations_before_count_and_li
     assert brief["pools"]["strong"]["top_items"] == [a, conflict]
     assert brief["pools"]["limit_up"]["source"] == "akshare"
     assert len(pools["limit_up"]) == 3
+
+
+@pytest.mark.parametrize(("target_closes", "fallback_enabled"), [
+    ([95.0, 105.0], False),
+    ([105.0, 95.0], False),
+    ([95.0, 105.0], True),
+    ([105.0, 95.0], True),
+    ([102.0, 102.0], True),
+])
+def test_historical_brief_selects_an_unambiguous_target_close(target_closes, fallback_enabled):
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    primary = usecase.router.get_provider("zhitu")
+    primary.should_fail = False
+    original = primary.get_history
+    usecase.router.choose_provider = lambda *args, **kwargs: ProviderSelection(
+        primary="zhitu", fallback=["akshare"] if fallback_enabled else [],
+    )
+
+    def history(symbol, *args, **kwargs):
+        if symbol != "000001.SH":
+            return original(symbol, *args, **kwargs)
+        return [
+            _Bar("2026-04-30", 100.0),
+            *[_Bar("2026-05-02", close, 100.0) for close in target_closes],
+        ]
+
+    primary.get_history = history
+    data = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=False, top_n=4))
+    cards = {card["symbol"]: card for card in data["items"]}
+    conflict = len(set(target_closes)) > 1
+    if conflict and not fallback_enabled:
+        assert "000001.SH" not in cards and data["partial_failure"]
+        assert data["structure"]["covered_index_count"] == 3
+        assert [error["error_code"] for error in data["errors"] if error.get("symbol") == "000001.SH"] == [
+            "PROVIDER_BAD_RESPONSE",
+        ]
+        assert all(
+            card["symbol"] != "000001.SH"
+            for key in ("leaders_by_return", "laggards_by_return") for card in data["rankings"][key]
+        )
+    else:
+        target = cards["000001.SH"]
+        assert not data["partial_failure"] and data["structure"]["covered_index_count"] == 4
+        assert (target["close"], target["return"], target["source"]) == (
+            (101.0, 1.0, "akshare") if conflict else (102.0, 2.0, "zhitu")
+        )
+        meta = next(item for item in data["meta"]["overview"]["per_index"] if item["symbol"] == "000001.SH")
+        assert meta["attempted"] == (["zhitu", "akshare"] if conflict else ["zhitu"])
+
+
+@pytest.mark.parametrize(("previous", "declared", "expected_return", "reason"), [
+    ([96.0, 104.0], [], None, "conflicting_previous_session_closes"),
+    ([104.0, 96.0], [], None, "conflicting_previous_session_closes"),
+    ([100.0, 100.0], [], 0.0, None),
+    ([96.0, 104.0], [100.0], 0.0, None),
+    ([100.0], [96.0, 104.0], None, "conflicting_reported_previous_closes"),
+    ([100.0], [104.0, 96.0], None, "conflicting_reported_previous_closes"),
+])
+def test_historical_brief_keeps_a_known_target_close_when_day_change_evidence_conflicts(
+    previous, declared, expected_return, reason,
+):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    usecase = MarketBriefUseCase()
+    usecase.router = _Router()
+    primary = usecase.router.get_provider("zhitu")
+    primary.should_fail = False
+    original = primary.get_history
+
+    def history(symbol, *args, **kwargs):
+        if symbol != "000001.SH":
+            return original(symbol, *args, **kwargs)
+        return [
+            *[_Bar("2026-04-30", close) for close in previous],
+            *[_Bar("2026-05-02", 100.0, price) for price in (declared or [None])],
+        ]
+
+    primary.get_history = history
+    data = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=False, top_n=4))
+    card = next(card for card in data["items"] if card["symbol"] == "000001.SH")
+    assert card["close"] == 100.0 and card["return"] == expected_return
+    meta = next(item for item in data["meta"]["overview"]["per_index"] if item["symbol"] == "000001.SH")
+    assert meta["attempted"] == ["zhitu"] and meta.get("day_change_unavailable_reason") == reason
+    assert data["structure"]["covered_index_count"] == 4 and not data["partial_failure"]
+    assert data["structure"]["index_change_observed_count"] == (3 if reason else 4)

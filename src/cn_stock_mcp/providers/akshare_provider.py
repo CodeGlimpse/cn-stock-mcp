@@ -530,8 +530,9 @@ class AKShareProvider:
         return self.get_history(**kwargs, apply_local_limit=False)
 
     def get_index_history_for_day_change(self, **kwargs):
-        # The preceding returned row need not be the previous trading day.
-        return self.get_history(**kwargs, infer_index_prev_close=False)
+        # Preserve received observations for comparison; the preceding row
+        # need not be the previous trading day or its only returned record.
+        return self.get_history(**kwargs, infer_index_prev_close=False, apply_local_limit=False)
 
     def get_history(self, symbol: str, sec_type: str, interval: str, start=None, end=None, limit=None, adjust=None,
                     *, apply_local_limit: bool = True, infer_index_prev_close: bool = True):

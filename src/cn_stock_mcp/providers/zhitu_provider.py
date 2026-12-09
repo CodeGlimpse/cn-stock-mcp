@@ -1003,6 +1003,11 @@ class ZhituProvider:
         # This does not change the upstream limit or any other consumer.
         return self.get_history(**kwargs, apply_local_limit=False)
 
+    def get_index_history_for_day_change(self, **kwargs):
+        # Reuse daily history without local slicing to validate all received
+        # candidate closes while leaving the supplier's limit unchanged.
+        return self.get_daily_history_for_validation(**kwargs)
+
     def get_intraday_history_for_date_scope(self, **kwargs):
         # Keep the same upstream bounds and limit. Local date validation
         # must see the full payload before applying the returned-row limit.

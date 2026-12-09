@@ -341,17 +341,17 @@ class MarketBriefUseCase:
         def usable_close(value) -> bool:
             return type(value) in (int, float) and isfinite(value) and value > 0
 
-        def bar_for_session(bars, session: str | None):
-            if not bars or not session:
-                return None
-            return next((bar for bar in reversed(bars)
-                         if str(bar.time)[:10] == session and usable_close(bar.close)), None)
+        def bars_for_session(bars, session: str | None):
+            return [
+                bar for bar in (bars or [])
+                if session and str(bar.time)[:10] == session and usable_close(bar.close)
+            ]
 
         def load_index_bars(provider, symbol: str):
             # Use only a reported previous close or a separately observed
             # bar from the exact preceding trading session for day change.
             fetch = getattr(provider, "get_index_history_for_day_change", provider.get_history)
-            return fetch(
+            bars = fetch(
                 symbol=symbol,
                 sec_type="index",
                 interval="1d",
@@ -360,6 +360,13 @@ class MarketBriefUseCase:
                 limit=2,
                 adjust="none",
             )
+            target_rows = bars_for_session(bars, trade_date)
+            if len({bar.close for bar in target_rows}) > 1:
+                raise ProviderError(
+                    "PROVIDER_BAD_RESPONSE", f"Conflicting benchmark closes for {symbol} on {trade_date}",
+                    retryable=True,
+                )
+            return bars, target_rows
 
         for symbol, name in self.REVIEW_INDICES:
             selection = self.router.choose_provider(
@@ -369,21 +376,29 @@ class MarketBriefUseCase:
                 preferred=preferred,
             )
             try:
-                bars, fallback_meta = run_with_fallback_meta(
+                (bars, target_rows), fallback_meta = run_with_fallback_meta(
                     self.router,
                     selection,
                     lambda p, _symbol=symbol: load_index_bars(p, _symbol),
-                    should_fallback_result=lambda value: bar_for_session(value, trade_date) is None,
+                    should_fallback_result=lambda value: not value[1],
                 )
-                target_bar = bar_for_session(bars, trade_date)
-                if target_bar is None:
+                if not target_rows:
+                    last_error = fallback_meta.last_error or {}
+                    if last_error.get("error_code") == "PROVIDER_BAD_RESPONSE":
+                        raise ProviderError("PROVIDER_BAD_RESPONSE", last_error["message"], retryable=True)
                     raise ProviderError(
                         "PROVIDER_EMPTY", f"No usable index close for {symbol} on {trade_date}", retryable=True
                     )
-                prev_close = target_bar.prev_close
-                if not usable_close(prev_close):
-                    previous_bar = bar_for_session(bars, previous_trade_date)
-                    prev_close = previous_bar.close if previous_bar is not None else None
+                target_bar = target_rows[-1]
+                prev_candidates = {bar.prev_close for bar in target_rows if usable_close(bar.prev_close)}
+                change_unavailable_reason = None
+                if not prev_candidates:
+                    prev_candidates = {bar.close for bar in bars_for_session(bars, previous_trade_date)}
+                    if len(prev_candidates) > 1:
+                        change_unavailable_reason = "conflicting_previous_session_closes"
+                elif len(prev_candidates) > 1:
+                    change_unavailable_reason = "conflicting_reported_previous_closes"
+                prev_close = next(iter(prev_candidates)) if len(prev_candidates) == 1 else None
                 change = None
                 change_percent = None
                 if prev_close is not None:
@@ -418,6 +433,8 @@ class MarketBriefUseCase:
                         "attempted": fallback_meta.attempted,
                         "final_provider": fallback_meta.final_provider,
                         "used_fallback": fallback_meta.used_fallback,
+                        **({"day_change_unavailable_reason": change_unavailable_reason}
+                           if change_unavailable_reason else {}),
                     }
                 )
             except Exception as exc:
