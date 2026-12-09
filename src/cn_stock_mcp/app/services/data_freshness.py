@@ -301,6 +301,24 @@ def build_quote_freshness(
     }
 
 
+
+def build_market_overview_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
+    """Retain the latest source time; show clock coverage of returned indices only."""
+    observed = observed_at or datetime.now(timezone.utc)
+    freshness = build_data_freshness(data, observed)
+    mapping = _as_mapping(data) or {}
+    quote_times = build_quote_freshness({"items": mapping.get("indices")}, observed)
+    # The overview has no requested-symbol denominator. Do not report missing
+    # quotes or treat a subset of returned indices as the benchmark universe.
+    return {
+        **freshness,
+        **{key: quote_times[key] for key in (
+            "coverage", "max_quote_age_seconds", "counts", "oldest_as_of", "latest_as_of", "per_item",
+        )},
+        "coverage_scope": "returned_indices",
+    }
+
+
 def build_snapshot_freshness(data: Any, observed_at: datetime | None = None) -> dict[str, Any]:
     """Do not promote rejected quote times or unavailable financial shells."""
     mapping = _as_mapping(data) or {}

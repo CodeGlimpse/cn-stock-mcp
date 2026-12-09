@@ -6,7 +6,12 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field, ValidationError
 
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness, build_snapshot_freshness
+from cn_stock_mcp.app.services.data_freshness import (
+    build_data_freshness,
+    build_market_overview_freshness,
+    build_quote_freshness,
+    build_snapshot_freshness,
+)
 from cn_stock_mcp.app.services.data_quality import build_data_quality
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.tool_profiles import select_tool_names
@@ -245,6 +250,8 @@ class MCPServerStub(BaseModel):
                 )
             elif name == "stock_snapshot":
                 freshness = build_snapshot_freshness(data)
+            elif name == "market_overview":
+                freshness = build_market_overview_freshness(data)
             elif name == "watchlist_review" and isinstance(data, Mapping) and data.get("mode") == "range_review":
                 # A nested benchmark bar can be older than the stock evidence.
                 # Do not use it, or the requested bounds, as a substitute.

@@ -2866,6 +2866,8 @@ Input schema：
 
 Get high-level overview of China market major indices.
 
+`meta.freshness.as_of` still describes the latest identifiable source timestamp, or a source date if no timestamp is available. The freshness `coverage`, `counts` and `per_item` apply only to returned indices (`coverage_scope: returned_indices`); they do not say which indices were expected or whether trading is active. Date-only or untimed quotes have unknown timestamp freshness.
+
 Provider route: `zhitu`; fallback: `akshare`
 
 最小示例：

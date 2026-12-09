@@ -149,3 +149,70 @@ def test_market_overview_cache_respects_effective_provider_order(monkeypatch):
     final = run("akshare")
     assert final["meta"]["selected_fallback"] == [] and final["source"] == "akshare"
     assert calls == ["zhitu", "akshare", "akshare"]
+
+
+def _call_market_overview_in_fixed_clock(monkeypatch, indices):
+    from datetime import datetime, timezone
+
+    from cn_stock_mcp.app.services import data_freshness
+    from cn_stock_mcp.server.mcp_server import MCPServerStub, MCPTool
+    from cn_stock_mcp.server.schemas import MarketOverviewRequest
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2025, 12, 31, 6, 30, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(data_freshness, "datetime", Clock)
+    server = MCPServerStub(name="fixture", version="0")
+    server.register_tool(MCPTool(
+        name="market_overview", description="fixture", input_model=MarketOverviewRequest,
+        handler=lambda _: {"indices": indices},
+    ))
+    result = server.call_tool("market_overview", {})
+    assert result["success"]
+    return result["meta"]
+
+
+def test_market_overview_outer_freshness_keeps_latest_and_counts_mixed_returned_indices(monkeypatch):
+    from cn_stock_mcp.app.models.quote import Quote
+
+    quotes = [
+        Quote(symbol="000001.SH", sec_type="index", price=1000, change_percent=0,
+              timestamp="2025-12-31T14:29:50+08:00", source="zhitu"),
+        Quote(symbol="399001.SZ", sec_type="index", price=1000,
+              timestamp="2025-12-30T14:29:50+08:00", source="zhitu"),
+        Quote(symbol="399006.SZ", sec_type="index", price=1000, source="zhitu"),
+    ]
+    meta = _call_market_overview_in_fixed_clock(monkeypatch, quotes)
+    freshness = meta["freshness"]
+    assert freshness["as_of"] == "2025-12-31T06:29:50Z"
+    assert freshness["age_seconds"] == 10
+    quality = meta["data_quality"]
+    assert set(quality["flags"]) == {"stale_quotes", "freshness_unknown"}
+    assert quality["factors"]["missing_quote_count"] == 0 and quality["score"] == 50
+    assert freshness["latest_as_of"] == freshness["as_of"]
+    assert freshness["oldest_as_of"] == "2025-12-30T06:29:50Z"
+    assert freshness["coverage"] == "mixed" and freshness["coverage_scope"] == "returned_indices"
+    assert "availability" not in freshness
+    assert freshness["counts"] == {"fresh": 1, "stale": 1, "unknown": 1}
+    assert [(item["symbol"], item["state"], item["observed_at"]) for item in freshness["per_item"]] == [
+        ("000001.SH", "fresh", freshness["observed_at"]),
+        ("399001.SZ", "stale", freshness["observed_at"]),
+        ("399006.SZ", "unknown", freshness["observed_at"]),
+    ]
+
+
+def test_market_overview_date_only_keeps_generic_as_of_without_inventing_quote_clock(monkeypatch):
+    meta = _call_market_overview_in_fixed_clock(monkeypatch, [
+        {"symbol": "000001.SH", "timestamp": "2025-12-30"},
+        {"symbol": "399001.SZ", "timestamp": "2025-12-31"},
+    ])
+    result = meta["freshness"]
+    assert (result["as_of"], result["basis"], result["status"]) == ("2025-12-31", "source_date", "dated")
+    assert result.get("coverage") == "unknown"
+    assert result["counts"] == {"fresh": 0, "stale": 0, "unknown": 2}
+    assert result["oldest_as_of"] is None and result["latest_as_of"] is None
+    assert [(row["as_of"], row["state"]) for row in result["per_item"]] == [
+        ("2025-12-30", "unknown"), ("2025-12-31", "unknown")
+    ]
