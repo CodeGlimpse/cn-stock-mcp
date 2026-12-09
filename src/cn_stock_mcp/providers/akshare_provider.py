@@ -1818,16 +1818,26 @@ class AKShareProvider:
                 frame = self._call_ak_quietly(endpoint, symbol=code)
                 if frame is None:
                     continue
-                row: dict[str, object] = {"代码": code, "合约代码": code}
+                quote_fields: dict[str, object] = {}
                 for item in frame.to_dict(orient="records"):
                     key = str(item.get("字段", item.get("字 段", ""))).replace(" ", "")
                     if key:
-                        row[key] = item.get("值")
+                        quote_fields[key] = item.get("值")
+                # Sina can reply with an empty string for a listed contract.
+                # Its SDK returns a blank cell, not an empty DataFrame.
+                if not any(
+                    value is not None and str(value).strip().casefold() not in {"", "nan", "nat", "<na>"}
+                    for value in quote_fields.values()
+                ):
+                    continue
+                row = {"代码": code, "合约代码": code, **quote_fields}
                 row["合约名称"] = row.get("期权合约简称") or code
                 rows.append(row)
-            return rows
         except Exception as exc:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"AKShare etf_option failed: {exc}", retryable=True) from exc
+        if combined_codes and not rows:
+            raise ProviderError("PROVIDER_UNAVAILABLE", "ETF quotes are unavailable for the listed contracts", retryable=True)
+        return rows
 
     def get_commodity_option(self, exchange: str = "郑商所") -> list[dict]:
         """Fetch commodity option quotes from ak.option_sina_sse().

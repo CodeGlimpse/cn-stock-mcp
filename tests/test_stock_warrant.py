@@ -186,3 +186,104 @@ def test_missing_legacy_akshare_option_endpoints_are_not_retryable(monkeypatch):
             method()
         assert exc.value.code == "PROVIDER_ENDPOINT_UNAVAILABLE"
         assert not exc.value.retryable
+
+
+def test_warrant_blank_etf_quote_is_not_counted_or_preferred_over_observed_zero(monkeypatch):
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+
+    monkeypatch.setattr(StockWarrantUseCase, "_shared_cache", None)
+    calls = []
+
+    def quote(*, symbol):
+        calls.append(symbol)
+        rows = {
+            "99000001": [("买量", " \t")],
+            "99000002": [("最新价", 0), ("成交量", "0")],
+            "99000003": [("行权价", "2.4")],
+        }[symbol]
+        return pd.DataFrame(rows, columns=["字段", "值"])
+
+    def codes(*, symbol, **_):
+        values = ["99000001", "99000003"] if symbol == "看涨期权" else ["99000002"]
+        return pd.DataFrame({"期权代码": values})
+
+    endpoints = SimpleNamespace(
+        option_sse_list_sina=lambda **_: ["202512"],
+        option_sse_codes_sina=codes,
+        option_sse_spot_price_sina=quote,
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda _: endpoints)
+    use_case = StockWarrantUseCase()
+    all_rows = use_case.execute(StockWarrantRequest())
+    capped = use_case.execute(StockWarrantRequest(top_n=1))
+    assert calls == ["99000001", "99000002", "99000003"]
+    assert all_rows["section_status"] == {"etf_option": "ok"}
+    assert all_rows["etf_option_count"] == 2 and all_rows["summary"] == "ETF期权 2 只"
+    assert [(r["symbol"], r["latest_price"], r["volume"], r["strike"]) for r in all_rows["etf_option"]] == [
+        ("99000002", 0, 0, None), ("99000003", None, None, 2.4)
+    ]
+    assert capped["etf_option"] == all_rows["etf_option"][:1] and capped["etf_option_count"] == 1
+
+
+def test_warrant_all_listed_but_blank_etf_quotes_are_unavailable_not_empty(monkeypatch):
+    from types import SimpleNamespace
+
+    import pandas as pd
+    import pytest
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(StockWarrantUseCase, "_shared_cache", None)
+    endpoints = SimpleNamespace(
+        option_sse_list_sina=lambda **_: ["202512"],
+        option_sse_codes_sina=lambda **_: pd.DataFrame({"期权代码": ["99000001"]}),
+        option_sse_spot_price_sina=lambda **_: pd.DataFrame({"字段": ["买量"], "值": [""]}),
+        option_cffex_cks=lambda: pd.DataFrame({"代码": ["Fixture"], "现价": [0]}),
+    )
+    monkeypatch.setattr(AKShareProvider, "_require_ak", lambda _: endpoints)
+    use_case = StockWarrantUseCase()
+    with pytest.raises(ProviderError) as exc:
+        use_case.execute(StockWarrantRequest())
+    assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
+    result = use_case.execute(StockWarrantRequest(include=["etf_option", "index_option"]))
+    assert result["section_status"] == {"etf_option": "error", "index_option": "ok"}
+    assert result["etf_option_count"] == 0 and result["partial_failure"]
+    assert result["index_option"][0]["latest_price"] == 0
+    assert result["errors"] == [
+        {"section": "etf_option", "error_code": "PROVIDER_UNAVAILABLE",
+         "message": "Option section could not be loaded", "retryable": True, "provider": "akshare"}
+    ]
+
+    endpoints.option_sse_list_sina = lambda **_: []
+    empty = use_case.execute(StockWarrantRequest())
+    assert empty["section_status"] == {"etf_option": "empty"}
+    assert empty["etf_option"] == [] and not empty["errors"]
+
+
+def test_etf_option_pandas_scalar_absence_does_not_make_a_quote_available(monkeypatch):
+    from types import SimpleNamespace
+
+    import pandas as pd
+    import pytest
+
+    from cn_stock_mcp.providers.akshare_provider import AKShareProvider
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = AKShareProvider()
+    endpoints = SimpleNamespace(
+        option_sse_list_sina=lambda **_: ["202512"],
+        option_sse_codes_sina=lambda **_: pd.DataFrame({"期权代码": ["99000001"]}),
+        option_sse_spot_price_sina=lambda **_: pd.DataFrame(
+            {"字段": ["买量", "持仓量", "行情时间", "最新价"],
+             "值": pd.Series([float("nan"), pd.NA, pd.NaT, None], dtype="object")}
+        ),
+    )
+    monkeypatch.setattr(provider, "_require_ak", lambda: endpoints)
+    with pytest.raises(ProviderError) as exc:
+        provider.get_etf_option()
+    assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
