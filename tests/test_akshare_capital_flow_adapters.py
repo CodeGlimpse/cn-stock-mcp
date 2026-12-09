@@ -253,3 +253,42 @@ def test_capital_flow_request_concept():
     assert req.flow_type == "concept"
     assert req.sort_by == "inflow"
     assert req.descending is False
+
+
+@pytest.mark.parametrize(
+    ("canonical", "alias", "expected"),
+    [
+        (0, None, 0),
+        (0.0, 123, 0),
+        ("0", 123, 0),
+        (None, 123, 123),
+        ("--", 123, 123),
+        (float("nan"), 123, 123),
+        ("", 0, 0),
+        (None, None, None),
+    ],
+)
+def test_sector_fallback_keeps_observed_zero_and_numeric_alias(canonical, alias, expected):
+    from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import adapt_akshare_sector_fund_flow_rank
+
+    item = adapt_akshare_sector_fund_flow_rank({
+        "名称": "Synthetic",
+        "今日涨跌幅": canonical,
+        "行业-涨跌幅": alias,
+        "今日主力净流入-净额": canonical,
+        "净额": alias,
+    })
+    assert item.sector_change_percent == expected and item.net_amount == expected
+    assert item.inflow is None and item.outflow is None
+
+
+def test_sector_fallback_keeps_the_existing_unknown_sentinel_for_sorting():
+    from math import isnan
+    from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import adapt_akshare_sector_fund_flow_rank
+
+    item = adapt_akshare_sector_fund_flow_rank({
+        "名称": "Synthetic",
+        "今日涨跌幅": float("nan"),
+        "今日主力净流入-净额": float("nan"),
+    })
+    assert isnan(item.sector_change_percent) and isnan(item.net_amount)

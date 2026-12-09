@@ -95,6 +95,19 @@ def adapt_akshare_sector_fund_flow(row: dict) -> SectorFundFlowItem:
     )
 
 
+def _sector_rank_number(row: dict, primary_key: str, alias_key: str) -> float | None:
+    primary_raw = row.get(primary_key)
+    primary = _to_float(primary_raw)
+    if primary is not None and isfinite(primary):
+        return primary
+    alias = _to_float(row.get(alias_key))
+    if alias is not None and isfinite(alias):
+        return alias
+    # Preserve the existing missing-value representation passed to the
+    # sector sorter when neither source field has a finite observation.
+    return primary if primary_raw else alias
+
+
 def adapt_akshare_sector_fund_flow_rank(row: dict) -> SectorFundFlowItem:
     """Adapt the newer stock_sector_fund_flow_rank endpoint.
 
@@ -104,8 +117,8 @@ def adapt_akshare_sector_fund_flow_rank(row: dict) -> SectorFundFlowItem:
     return SectorFundFlowItem(
         rank=_to_int(row.get("序号")),
         sector_name=str(row.get("名称") or row.get("行业") or row.get("板块") or ""),
-        sector_change_percent=_to_float(row.get("今日涨跌幅") or row.get("行业-涨跌幅")),
-        net_amount=_to_float(row.get("今日主力净流入-净额") or row.get("净额")),
+        sector_change_percent=_sector_rank_number(row, "今日涨跌幅", "行业-涨跌幅"),
+        net_amount=_sector_rank_number(row, "今日主力净流入-净额", "净额"),
         leading_stock=str(row.get("今日主力净流入最大股") or row.get("领涨股") or "") or None,
     )
 

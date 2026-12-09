@@ -232,6 +232,8 @@ Provider route: `akshare`; fallback: `none`
 大盘与个股的主力资金方向取所返回序列的最后一条记录。正净额为 `inflow`，负净额为 `outflow`，实测零为 `neutral`；没有有效净额时方向为 `null`（未知），不用更早记录替代。
 大盘读取 `market_summary.main_inflow_direction`，个股读取 `main_inflow_direction`。
 
+行业或概念资金流使用东财备用来源时，实测净额与涨跌幅的 0 仍返回 0；缺少可用数值的字段为 `null`，不把缺失当成持平或零净流入。
+
 最小示例：
 
 ```json
