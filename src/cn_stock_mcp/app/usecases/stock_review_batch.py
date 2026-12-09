@@ -125,7 +125,7 @@ class StockReviewBatchUseCase:
         tags = self._build_tags(stats, relative_strength, return_pct, max_drawdown, volume_ratio)
 
         latest_bar = review.get("latest_bar")
-        return {
+        card = {
             "symbol": review.get("symbol"),
             "mode": review.get("mode"),
             "trade_date": review.get("trade_date"),
@@ -142,6 +142,11 @@ class StockReviewBatchUseCase:
             "summary": review.get("summary"),
             "source": review.get("source"),
         }
+        if card["mode"] == "range_review":
+            evidence = (review.get("meta") or {}).get("daily_session_evidence")
+            if isinstance(evidence, dict):
+                card["daily_session_evidence"] = dict(evidence)
+        return card
 
     def _build_tags(self, stats: dict, relative_strength, return_pct, max_drawdown, volume_ratio):
         tags = []

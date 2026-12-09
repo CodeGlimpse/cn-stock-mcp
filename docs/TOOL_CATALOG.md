@@ -6369,6 +6369,10 @@ Review and prioritize a watchlist of symbols.
 
 Provider mode: `composite`; providers: `akshare, zhitu`
 
+区间复盘保留每只股票的 `daily_session_evidence`。汇总的 `meta.range_sample_evidence`
+描述实际参与统计和排行的返回条目；样本区间不一致时会提示按各自样本计算，不能当作同区间比较。
+一致仅表示日线样本的首尾日期一致，不表示中间每个交易日的数据齐全。
+
 最小示例：
 
 ```json

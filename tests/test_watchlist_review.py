@@ -318,3 +318,55 @@ def test_watchlist_separates_requested_date_from_reviewed_session(monkeypatch, d
     assert result["meta"]["trade_date_evidence"]["status"] == status
     assert result["partial_failure"] is (len(dates) < len(symbols))
     assert len(result["items"]) == min(1, len(dates))
+
+
+def test_watchlist_range_reports_actual_bounds_for_each_visible_ranking_sample():
+    from cn_stock_mcp.server.schemas import WatchlistReviewRequest
+
+    class SingleRangeReview:
+        def execute(self, request):
+            short = request.symbol == "000001.SZ"
+            return {
+                "symbol": request.symbol,
+                "mode": "range_review", "start_date": request.start_date, "end_date": request.end_date,
+                "stats": {"return_pct": 0.0 if short else 5.0},
+                "meta": {"daily_session_evidence": {
+                    "observed_start_date": "2026-04-28" if short else request.start_date,
+                    "observed_end_date": "2026-04-29" if short else request.end_date,
+                    "start_observed": not short, "end_observed": not short,
+                }},
+            }
+
+    usecase = WatchlistReviewUseCase()
+    usecase.batch_review.single = SingleRangeReview()
+    req = WatchlistReviewRequest(
+        symbols=["000001.SZ", "600519.SH"],
+        start_date="2026-04-27", end_date="2026-04-30",
+        top_n=1, sort_by="return",
+    )
+    result = usecase.execute(req)
+    assert result["start_date"] == "2026-04-27" and result["end_date"] == "2026-04-30"
+    assert result["stats"]["avg_return"] == 2.5
+    assert result["rankings"]["leaders_by_return"][0]["symbol"] == "600519.SH"
+    assert result["items"][1]["return"] == 0
+    assert result["items"][1]["daily_session_evidence"]["observed_start_date"] == "2026-04-28"
+    assert result["items"][1]["daily_session_evidence"]["observed_end_date"] == "2026-04-29"
+    assert result["meta"]["range_sample_evidence"] == {
+        "status": "mixed",
+        "basis": "returned_cards_observed_daily_bar_date_bounds",
+        "returned_card_count": 2,
+        "dated_card_count": 2,
+        "missing_effective_boundary_count": 1,
+        "observed_ranges": [
+            {"start_date": "2026-04-27", "end_date": "2026-04-30"},
+            {"start_date": "2026-04-28", "end_date": "2026-04-29"},
+        ],
+    }
+    assert "实际日线样本区间不一致" in result["summary"]
+
+    ranked = usecase.execute(req.model_copy(update={"return_mode": "ranked_only"}))
+    assert ranked["stats"]["avg_return"] == 5
+    assert ranked["meta"]["range_sample_evidence"]["status"] == "agreed"
+    assert ranked["meta"]["range_sample_evidence"]["returned_card_count"] == 1
+    assert ranked["meta"]["range_sample_evidence"]["missing_effective_boundary_count"] == 0
+    assert "实际日线样本区间不一致" not in ranked["summary"]

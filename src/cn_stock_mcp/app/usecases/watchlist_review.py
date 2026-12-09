@@ -77,6 +77,15 @@ class WatchlistReviewUseCase:
         effective_trade_date, date_evidence = (
             self._reviewed_session(scored_items) if effective_mode == "trade_date_review" else (None, None)
         )
+        range_evidence = self._range_sample_evidence(output_items) if effective_mode == "range_review" else None
+        if range_evidence and output_items:
+            status = range_evidence["status"]
+            if status == "mixed":
+                summary += "实际日线样本区间不一致；统计和排行按各标的实际样本计算，不是同区间比较。"
+            elif status in {"partial", "unavailable"}:
+                summary += "部分或全部标的的实际日线区间无法核验，不能确认统计和排行按同一区间比较。"
+            elif range_evidence["missing_effective_boundary_count"]:
+                summary += "实际日线样本未覆盖全部有效区间边界，指标仅基于返回的日线样本。"
         return {
             "subject_type": "watchlist",
             "subject_name": request.watchlist_name or "custom_watchlist",
@@ -105,6 +114,7 @@ class WatchlistReviewUseCase:
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "trade_date_evidence": date_evidence,
+                **({"range_sample_evidence": range_evidence} if range_evidence is not None else {}),
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "watchlist_score_schema": {
@@ -148,19 +158,55 @@ class WatchlistReviewUseCase:
         }
 
     @staticmethod
-    def _reviewed_session(items: list[dict]) -> tuple[str | None, dict]:
+    def _iso_session(day) -> bool:
+        try:
+            return isinstance(day, str) and date.fromisoformat(day).isoformat() == day
+        except ValueError:
+            return False
+
+    @classmethod
+    def _range_sample_evidence(cls, items: list[dict]) -> dict:
+        # These are the cards actually used by the stats and rankings.
+        # Date endpoints do not prove the completeness of interior sessions.
+        observed: set[tuple[str, str]] = set()
+        dated_count = missing_boundary_count = 0
+        for item in items:
+            evidence = item.get("daily_session_evidence")
+            if not isinstance(evidence, dict):
+                continue
+            before, after = evidence.get("observed_start_date"), evidence.get("observed_end_date")
+            if not cls._iso_session(before) or not cls._iso_session(after) or before > after:
+                continue
+            observed.add((before, after))
+            dated_count += 1
+            if evidence.get("start_observed") is False or evidence.get("end_observed") is False:
+                missing_boundary_count += 1
+        if not observed:
+            status = "unavailable"
+        elif len(observed) > 1:
+            status = "mixed"
+        elif dated_count != len(items):
+            status = "partial"
+        else:
+            status = "agreed"
+        return {
+            "status": status,
+            "basis": "returned_cards_observed_daily_bar_date_bounds",
+            "returned_card_count": len(items),
+            "dated_card_count": dated_count,
+            "missing_effective_boundary_count": missing_boundary_count,
+            "observed_ranges": [{"start_date": before, "end_date": after} for before, after in sorted(observed)],
+        }
+
+    @classmethod
+    def _reviewed_session(cls, items: list[dict]) -> tuple[str | None, dict]:
         # Evaluate all reviewed cards, not just the selected or ranked ones.
         # The requested day cannot establish a reviewed session.
         observed: set[str] = set()
         dated_count = 0
         for item in items:
             day = item.get("trade_date")
-            if not isinstance(day, str):
-                continue
-            try:
-                if date.fromisoformat(day).isoformat() != day:
-                    continue
-            except ValueError:
+            if not cls._iso_session(day):
                 continue
             observed.add(day)
             dated_count += 1
