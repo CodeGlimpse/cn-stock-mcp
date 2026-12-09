@@ -7,6 +7,8 @@ from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class StockProfileUseCase:
@@ -48,6 +50,13 @@ class StockProfileUseCase:
 
     def execute(self, request):
         started_at = time.perf_counter()
+        qualified = normalize_qualified_search_symbol(request.symbol)
+        if qualified and self.resolver.infer_sec_type(qualified) in {"index", "fund"}:
+            # Corporate data sources may strip the exchange and return a
+            # different instrument's records for the same numeric code.
+            raise ProviderError(
+                "INVALID_ARGUMENT", "stock_profile requires a stock symbol", retryable=False,
+            )
         resolved = self.resolver.resolve(request.symbol, "stock")
         selection = self.router.choose_provider(
             tool_name="stock_profile",

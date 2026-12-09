@@ -87,3 +87,48 @@ def test_basic_profile_retains_sparse_observations(raw, expected):
         observed.pop("concepts")
     assert observed == expected
     assert detail.profile.source == "zhitu"
+
+
+@pytest.mark.parametrize("symbol", ["000001.SH", "sh000001", "510300.SH", "SH510300"])
+def test_stock_profile_rejects_known_qualified_non_stock_before_provider_selection(symbol):
+    use_case = StockProfileUseCase()
+    router = use_case.router = MagicMock()
+    router.choose_provider.return_value = ProviderSelection(primary="zhitu", fallback=[])
+    # A source that only uses the bare code can still return valid-looking
+    # company records; the guard must not depend on the provider's payload.
+    router.get_provider.return_value.get_profile.return_value = StockProfileDetail(
+        profile=StockProfile(symbol=symbol, name="Fixture issuer", source="zhitu"), source="zhitu",
+    )
+    with pytest.raises(ProviderError, match="stock_profile requires a stock symbol") as captured:
+        use_case.execute(StockProfileRequest(symbol=symbol, include=["profile", "dividends"]))
+    assert captured.value.code == "INVALID_ARGUMENT"
+    assert captured.value.retryable is False
+    assert router.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    ("symbol", "resolved"),
+    [
+        ("000001.SZ", "000001.SZ"),
+        ("sz000001", "000001.SZ"),
+        ("000001", "000001.SZ"),
+        ("600001.SH", "600001.SH"),
+        ("510300", "510300"),
+        ("123456.SH", "123456.SH"),
+    ],
+)
+def test_stock_profile_preserves_qualified_stocks_and_legacy_symbol_routing(symbol, resolved):
+    use_case = StockProfileUseCase()
+    router = use_case.router = MagicMock()
+    router.choose_provider.return_value = ProviderSelection(primary="zhitu", fallback=[])
+    provider = router.get_provider.return_value
+    provider.get_profile.return_value = StockProfileDetail(
+        profile=StockProfile(symbol=resolved, name="Fixture issuer", source="zhitu"), source="zhitu",
+    )
+    result = use_case.execute(StockProfileRequest(symbol=symbol, include=["profile"]))
+    assert result["resolved_symbol"] == result["profile"]["symbol"] == resolved
+    assert result["profile"]["name"] == "Fixture issuer"
+    router.choose_provider.assert_called_once_with(
+        tool_name="stock_profile", symbol=resolved, sec_type="stock", preferred="zhitu",
+    )
+    provider.get_profile.assert_called_once_with(resolved, include=["profile"])
