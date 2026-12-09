@@ -57,7 +57,7 @@ class FundFlowUseCase:
             if raw_rows is None:
                 raw_rows = provider.get_industry_fund_flow(symbol=period)
                 self.cache.set(cache_key, raw_rows)
-            industry = [adapt_industry_fund_flow_row(r) for r in raw_rows]
+            industry = [adapt_industry_fund_flow_row(r, period=period) for r in raw_rows]
             industry = self._sort_industry(industry, request)
             if top_n:
                 industry = industry[:top_n]

@@ -66,11 +66,20 @@ def adapt_market_fund_flow_row(row: dict) -> MarketFundFlowItem:
     )
 
 
-def adapt_industry_fund_flow_row(row: dict) -> IndustryFundFlowItem:
+def adapt_industry_fund_flow_row(row: dict, *, period: str = "即时") -> IndustryFundFlowItem:
+    if period in {"3日", "5日", "10日"}:
+        # THS keeps the period change distinct from its instantaneous field
+        # and may leave a trailing percent sign on the historical column.
+        change = row.get("阶段涨跌幅")
+        if isinstance(change, str):
+            change = change.strip().removesuffix("%")
+        change_pct = None if isinstance(change, bool) else _to_float(change)
+    else:
+        change_pct = _to_float(row.get("行业-涨跌幅"))
     return IndustryFundFlowItem(
         name=_clean_str(row.get("行业")),
         index=_to_float(row.get("行业指数")),
-        change_pct=_to_float(row.get("行业-涨跌幅")),
+        change_pct=change_pct,
         inflow=_to_float(row.get("流入资金")),
         outflow=_to_float(row.get("流出资金")),
         net_inflow=_to_float(row.get("净额")),

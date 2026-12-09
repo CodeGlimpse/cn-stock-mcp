@@ -197,3 +197,53 @@ def test_fund_flow_does_not_substitute_earlier_value_when_latest_is_unknown():
     ]]
     assert market[-1].main_net_inflow is None
     assert build_fund_flow_summary(market, [], []) == "沪深市场 2026-05-14 主力净额不可用"
+
+
+@pytest.mark.parametrize("period", ["3日", "5日", "10日"])
+def test_industry_fund_flow_change_sort_reads_requested_period(period):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    uc = FundFlowUseCase()
+    uc.cache = CacheService(maxsize=16, ttl=30)
+    provider = MagicMock()
+    provider.get_industry_fund_flow.return_value = [
+        {"行业": "negative", "阶段涨跌幅": "-3.25%", "行业-涨跌幅": 90, "净额": 3},
+        {"行业": "unknown", "阶段涨跌幅": "--", "行业-涨跌幅": 100, "净额": 20},
+        {"行业": "winner", "阶段涨跌幅": 4.5, "行业-涨跌幅": -80, "净额": -20},
+        {"行业": "flat", "阶段涨跌幅": "0%", "行业-涨跌幅": -90, "净额": 12},
+        {"行业": "instant only", "行业-涨跌幅": 110, "净额": 80},
+    ]
+    with patch.object(uc.router, "get_provider", return_value=provider):
+        query = {"include": ["industry"], "period": period, "sort_by": "change_pct"}
+        descending = uc.execute(FundFlowRequest(**query))["industry"]
+        ascending = uc.execute(FundFlowRequest(**query, descending=False))["industry"]
+        top = uc.execute(FundFlowRequest(**query, top_n=1))["industry"]
+        inflow = uc.execute(FundFlowRequest(include=["industry"], period=period, sort_by="net_inflow"))["industry"]
+
+    provider.get_industry_fund_flow.assert_called_once_with(symbol=period)
+    assert [(r["name"], r["change_pct"]) for r in descending] == [
+        ("winner", 4.5), ("flat", 0), ("negative", -3.25), ("unknown", None), ("instant only", None),
+    ]
+    assert [r["name"] for r in ascending] == ["negative", "flat", "winner", "unknown", "instant only"]
+    assert top == [descending[0]]
+    assert [r["net_inflow"] for r in inflow] == [80, 20, 12, 3, -20]
+
+
+def test_industry_fund_flow_instant_does_not_read_historical_field():
+    from cn_stock_mcp.providers.adapters.akshare_fund_flow_adapters import adapt_industry_fund_flow_row
+
+    row = {"行业": "Synthetic", "行业-涨跌幅": 0, "阶段涨跌幅": "18%"}
+    assert adapt_industry_fund_flow_row(row).change_pct == 0
+    assert adapt_industry_fund_flow_row(row, period="即时").change_pct == 0
+    assert adapt_industry_fund_flow_row({"阶段涨跌幅": "18%"}, period="即时").change_pct is None
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("+4.2%", 4.2), (" -3.25 % ", -3.25), (0, 0), (None, None), ("--", None),
+    ("2%%", None), ("%2", None), (float("inf"), None), (False, None),
+])
+def test_industry_fund_flow_normalizes_only_supported_period_percent_values(raw, expected):
+    from cn_stock_mcp.providers.adapters.akshare_fund_flow_adapters import adapt_industry_fund_flow_row
+
+    item = adapt_industry_fund_flow_row({"阶段涨跌幅": raw, "行业-涨跌幅": 99}, period="5日")
+    assert item.change_pct == expected
