@@ -112,26 +112,33 @@ def build_northbound_summary_text(
     parts = []
 
     if daily and daily.trade_date:
+        daily_parts = []
         total = daily.total_north_net_buy
         if total is not None:
             label = "成交净买入" if total > 0 else "成交净卖出" if total < 0 else "成交净买额"
-            parts.append(f"北向资金{label}{abs(total):.2f}亿")
+            daily_parts.append(f"北向资金{label}{abs(total):.2f}亿")
         sh = daily.sh_north_net_buy
         sz = daily.sz_north_net_buy
         if sh is not None:
-            parts.append(f"沪股通{sh:.2f}亿")
+            daily_parts.append(f"沪股通{sh:.2f}亿")
         if sz is not None:
-            parts.append(f"深股通{sz:.2f}亿")
+            daily_parts.append(f"深股通{sz:.2f}亿")
         if daily.sh_north_up_count is not None:
-            parts.append(f"沪股通涨跌{daily.sh_north_up_count}/{daily.sh_north_down_count}")
+            daily_parts.append(f"沪股通涨跌{daily.sh_north_up_count}/{daily.sh_north_down_count}")
+        if daily_parts:
+            parts.append(f"日汇总（{daily.trade_date}）：{'，'.join(daily_parts)}")
 
     if history:
+        historical_parts = []
         latest = history[-1]
         if latest.hold_market_cap is not None and latest.hold_market_cap > 0:
             mc = latest.hold_market_cap / 1e4 if latest.hold_market_cap > 1e4 else latest.hold_market_cap
             unit = "万亿" if latest.hold_market_cap > 1e4 else "亿"
-            parts.append(f"持股市值{mc:.2f}{unit}")
+            historical_parts.append(f"持股市值{mc:.2f}{unit}")
         if latest.leading_stock:
-            parts.append(f"领涨股{latest.leading_stock}")
+            historical_parts.append(f"领涨股{latest.leading_stock}")
 
-    return "，".join(parts) if parts else "北向资金数据暂无"
+        if historical_parts:
+            parts.append(f"历史记录（{latest.date}）：{'，'.join(historical_parts)}")
+
+    return "；".join(parts) if parts else "北向资金数据暂无"

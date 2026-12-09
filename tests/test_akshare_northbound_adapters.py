@@ -352,3 +352,64 @@ def test_northbound_optional_leader_keeps_valid_flow_history(
     )
     assert latest["net_buy_amount"] == latest["daily_inflow"] == latest["leading_stock_change"] == 0
     assert latest["hold_market_cap"] == 240
+
+
+@pytest.mark.parametrize("history_day", ["2030-01-01", "2030-01-02"])
+def test_northbound_summary_labels_daily_and_historical_observation_dates(
+    monkeypatch, akshare_fixture_http, history_day
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.infra.json_utils import to_json_safe
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def daily_row(board, raw_net):
+        # Match the SDK's positional source fields; values are synthetic.
+        return dict(zip(
+            ("TRADE_DATE", "MUTUAL_TYPE", "BOARD_TYPE", "MUTUAL_TYPE_NAME", "FUNDS_DIRECTION",
+             "INDEX_CODE", "INDEX_NAME", "BOARD_CODE", "status", "dayNetAmtIn", "dayAmtRemain",
+             "dayAmtThreshold", "f104", "f105", "f106", "INDEX_f3", "netBuyAmt"),
+            ("2030-01-02 00:00:00", "x", "模拟类型", board, "北向", "x", "合成指数", "x",
+             "已收盘", None, None, None, None, None, None, 0, raw_net),
+            strict=True,
+        ))
+
+    hist_row = {
+        "TRADE_DATE": history_day + " 00:00:00", "MUTUAL_TYPE": "005", "NET_DEAL_AMT": 300,
+        "BUY_AMT": 550, "SELL_AMT": 250, "ACCUM_DEAL_AMT": 2_000_000,
+        "FUND_INFLOW": 100, "QUOTA_BALANCE": 500, "HOLD_MARKET_CAP": 12.5,
+        "LEAD_STOCKS_NAME": "合成证券", "LEAD_STOCKS_CODE": "000001", "LS_CHANGE_RATE": 0,
+        "INDEX_CLOSE_PRICE": 3880, "INDEX_CHANGE_RATE": 0,
+    }
+
+    def source(_url, *, params):
+        if params["reportName"] == "RPT_MUTUAL_QUOTA":
+            data = [daily_row("沪股通", 100000), daily_row("深股通", -100000)]
+        else:
+            assert params["reportName"] == "RPT_MUTUAL_DEAL_HISTORY"
+            data = [hist_row]
+        return SimpleNamespace(json=lambda: {"result": {"pages": 1, "data": data}})
+
+    scripts = {fn.__module__ for fn in (akshare.stock_hsgt_hist_em, akshare.stock_hsgt_fund_flow_summary_em)}
+    for module_path in scripts:
+        module = import_module(module_path)
+        akshare_fixture_http(module, get=source)
+        if hasattr(module, "get_tqdm"):
+            monkeypatch.setattr(module, "get_tqdm", lambda: (lambda rows, **_kwargs: rows))
+    result = to_json_safe(create_server(profile_override="full").call_tool(
+        "northbound", {"include": ["daily_summary", "history"], "history_n": 1},
+    ))
+    assert result["success"], result["error"]
+    data = result["data"]
+    assert data["daily_summary"]["trade_date"] == "2030-01-02"
+    assert data["daily_summary"]["total_north_net_buy"] == 0
+    assert data["history"][0]["date"] == history_day
+    assert data["history"][0]["net_buy_amount"] == 3
+    assert data["history"][0]["hold_market_cap"] == 12.5
+    assert data["summary"] == (
+        "日汇总（2030-01-02）：北向资金成交净买额0.00亿，沪股通10.00亿，深股通-10.00亿"
+        f"；历史记录（{history_day}）：持股市值12.50亿，领涨股合成证券"
+    )
