@@ -797,15 +797,22 @@ class AKShareProvider:
                 rows.append({"mid": mid, "upper": mid + 2 * std, "lower": mid - 2 * std})
             return rows
 
+        def observed_price(value: float | None) -> float | None:
+            return float(value) if value is not None and isfinite(value) and value > 0 else None
+
         rows = []
         k_value = 50.0
         d_value = 50.0
         for index, bar in enumerate(bars):
             window = bars[max(0, index - 8) : index + 1]
-            highs = [float(item.high) for item in window if item.high is not None]
-            lows = [float(item.low) for item in window if item.low is not None]
-            close = float(bar.close) if bar.close is not None else None
-            if close is None or not highs or not lows or max(highs) == min(lows):
+            highs = [high for item in window if (high := observed_price(item.high)) is not None]
+            lows = [low for item in window if (low := observed_price(item.low)) is not None]
+            close = observed_price(bar.close)
+            # Earlier extrema cannot stand in for an unobserved current range.
+            if (
+                close is None or observed_price(bar.high) is None or observed_price(bar.low) is None
+                or not highs or not lows or max(highs) == min(lows)
+            ):
                 rsv = None
             else:
                 rsv = (close - min(lows)) / (max(highs) - min(lows)) * 100
