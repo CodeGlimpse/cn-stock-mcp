@@ -150,3 +150,45 @@ def test_zhitu_sector_member_limit_counts_unique_security_identities(monkeypatch
 
     # A repeated row must not replace the first canonical member's cached name.
     assert provider._instrument_name_cache[("stock", "300122.SZ")] == "第一条"
+
+
+def test_sector_member_exchange_conflicts_do_not_consume_limit_or_enter_cache(monkeypatch):
+    import pytest
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    provider = _Zhitu()
+    original = provider._get_json
+    conflicted = [
+        {"dm": "300122.SZ", "mc": "Conflicting suffix", "jys": "sh"},
+        {"dm": "SH600276", "mc": "Conflicting prefix", "jys": "SZ"},
+        {"dm": "bj920001", "mc": "Conflicting third exchange", "jys": "SZ"},
+    ]
+    valid = [
+        {"dm": "600001.SH", "mc": "First verified member", "jys": "sH"},
+        {"dm": "SH600001", "mc": "Repeated alias", "jys": "SH"},
+        {"dm": "600003", "mc": "Bare with exchange", "jys": "SH"},
+        {"dm": "sh600004", "mc": "Only qualified identifier"},
+        {"dm": "123456", "mc": "Bare with no exchange claim"},
+    ]
+    for sector_type, name, endpoint in (
+        ("primary", "医药", "/hs/sectors/1000医药"),
+        ("concept", "人工智能", "/hs/sectors/GN人工智能"),
+    ):
+        def lookup(rows, limit=10):
+            monkeypatch.setattr(provider, "_get_json",
+                                lambda path: {"stocks": rows} if path == endpoint else original(path))
+            return provider.get_sector_lookup(mode="children", sector_type=sector_type, sector_name=name, limit=limit)
+
+        assert [item.symbol for item in lookup([*conflicted, *valid], limit=1)] == ["600001.SH"]
+        assert [(item.symbol, item.exchange) for item in lookup([*conflicted, *valid])] == [
+            ("600001.SH", "SH"), ("600003.SH", "SH"), ("600004.SH", None), ("123456", None),
+        ]
+        assert provider._instrument_name_cache.get(("stock", "600001.SH")) == "First verified member"
+        assert all(("stock", symbol) not in provider._instrument_name_cache for symbol in (
+            "300122.SZ", "600276.SH", "920001.BJ",
+        ))
+
+        with pytest.raises(ProviderError, match="no usable rows") as exc:
+            lookup(conflicted)
+        assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable
+        assert lookup([]) == []

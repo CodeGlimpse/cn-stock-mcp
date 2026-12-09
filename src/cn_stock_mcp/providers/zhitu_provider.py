@@ -620,7 +620,14 @@ class ZhituProvider:
                 continue
             code = str(row.get("dm") or "").strip()
             bare = len(code) == 6 and code.isascii() and code.isdigit()
-            if not bare and normalize_qualified_search_symbol(code) is None:
+            qualified = normalize_qualified_search_symbol(code)
+            if not bare and qualified is None:
+                continue
+            raw_exchange = row.get("jys")
+            exchange = normalize_exchange(raw_exchange.strip()) if isinstance(raw_exchange, str) else None
+            if qualified and exchange in {"SH", "SZ", "BJ"} and not qualified.endswith(f".{exchange}"):
+                # Neither of the two explicit exchanges can safely serve as
+                # this member's identity. Discard before the sample or cache.
                 continue
             item = adapt_zhitu_sector_member_item(row)
             # Canonical aliases represent one constituent and must not
