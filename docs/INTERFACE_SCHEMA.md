@@ -231,7 +231,7 @@ Last Updated: 2026-09-05
 
 ## 5. 复盘类工具的关键输出约定（摘要）
 
-- `stock_review`：单股复盘摘要（latest_bar/stats/benchmark/windows/summary）。只有日期或前收价、没有当日价格、成交量或成交额观测的占位日线不作为复盘证据；真实零成交和部分有效行情仍保留。明确识别为指数、基金或板块的代码不按股票处理；请求这些类别的记录请使用相应工具。
+- `stock_review`：单股复盘摘要（latest_bar/stats/benchmark/windows/summary）。只有日期或前收价、没有当日价格、成交量或成交额观测的占位日线不作为复盘证据；真实零成交和部分有效行情仍保留。明确识别为指数、基金或板块的代码不按股票处理；请求这些类别的记录请使用相应工具。 区间复盘的 `stats.avg_volume` 若有观测并属于已核验的沪市主板日线口径，`stats_units.avg_volume` 标明实际来源的 `lots`（手）或 `shares`（股）；批量及观察池的对应卡片保留该标注。数值和量比不作转换；没有标注的口径不作推断。
 - `stock_review_batch`：批量排序与分组（items/rankings/groups/summary）
 - `sector_review`：板块成员聚合（breadth/stats/sentiment/rotation/structure/rankings/buckets）；支持 `sector_type=primary`（一级行业）和 `sector_type=concept`（概念题材）。 成员名单查询不带复盘日期，`meta.sector_lookup.membership_basis` 为 `undated_provider_membership_lookup`，`membership_as_of` 为 `null`；这不是历史时点成分回测。该处 `total` 保留原有查询返回数，`returned_sample_count` 为送入复盘的成员样本数，受 `requested_member_limit` 限制，不代表板块全部成员数。基准均值只统计有观测的成员（含真实 0%，数量见 `benchmark_summary.observed_benchmark_return_count`）；若筛选后的复盘样本尚未全部完成基准比较，`structure.stronger_ratio` 与 `rotation.outperform_ratio` 为 `null`，比较覆盖见 `breadth.benchmark_comparison_count`，相对强弱榜不纳入无观测成员
 - `stock_profile`：公司基本面（profile/dividends/unlocks/quarter_profits/valuation/dividend_summary/unlock_risk）

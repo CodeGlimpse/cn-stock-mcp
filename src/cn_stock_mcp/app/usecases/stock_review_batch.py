@@ -146,6 +146,9 @@ class StockReviewBatchUseCase:
             evidence = (review.get("meta") or {}).get("daily_session_evidence")
             if isinstance(evidence, dict):
                 card["daily_session_evidence"] = dict(evidence)
+            stats_units = review.get("stats_units")
+            if isinstance(stats_units, dict) and "avg_volume" in stats_units:
+                card["stats_units"] = {"avg_volume": stats_units["avg_volume"]}
         return card
 
     def _build_tags(self, stats: dict, relative_strength, return_pct, max_drawdown, volume_ratio):

@@ -665,3 +665,43 @@ def test_activity_ratio_uses_every_observation_in_fixed_lookback(values, expecte
     assert usecase._ratio_to_prev_avg(bars, "volume") == expected
     # One field's incompleteness must not obscure the independent measure.
     assert usecase._ratio_to_prev_avg(bars, "turnover") == (1.0 if len(bars) >= 6 else None)
+
+
+@pytest.mark.parametrize(("symbol", "provider", "volumes", "expected"), [
+    ("600001.SH", "akshare", [2000, 3000], "shares"),
+    ("600001.SH", "zhitu", [20, 30], "lots"),
+    ("600001.SH", "zhitu", [0, 0], "lots"),
+    ("600001.SH", "akshare", [None, None], None),
+    ("688001.SH", "zhitu", [20, 30], None),
+    ("000001.SZ", "akshare", [2000, 3000], None),
+])
+def test_range_review_reports_units_only_for_observed_volume_from_a_known_source(
+    monkeypatch, symbol, provider, volumes, expected,
+):
+    from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    dates = ("2026-05-12", "2026-05-13")
+    rows = [Bar(time=day, open=10, high=13, low=9, close=11 + index, volume=volume, turnover=40000)
+            for index, (day, volume) in enumerate(zip(dates, volumes))]
+    usecase = StockReviewUseCase()
+    monkeypatch.setattr(usecase, "_get_trading_calendar", lambda **args: {"is_trading_day": True})
+    monkeypatch.setattr(
+        usecase, "_fetch_history",
+        lambda *args, **kwargs: (rows, {"final_provider": provider, "interval": "1d"}),
+    )
+    monkeypatch.setattr(
+        usecase, "_compare_benchmark",
+        lambda *args, **kwargs: {"comparison": {"stock_close_return_pct": None}},
+    )
+    result = usecase.execute(StockReviewRequest(symbol=symbol, start_date=dates[0], end_date=dates[1]))
+    card = StockReviewBatchUseCase()._to_card(result)
+    expected_mean = None if volumes[0] is None else sum(volumes) / len(volumes)
+    for output in (result, card):
+        assert output["stats"]["avg_volume"] == expected_mean
+        assert output["stats"]["avg_turnover"] == 40000
+        assert "avg_volume_unit" not in output["stats"]
+        if expected is None:
+            assert "stats_units" not in output
+        else:
+            assert output["stats_units"] == {"avg_volume": expected}

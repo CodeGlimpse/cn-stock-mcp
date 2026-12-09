@@ -7,6 +7,7 @@ from statistics import pstdev
 from cn_stock_mcp.app.models.bar import Bar, has_observed_daily_bar, observed_trade_total
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_data_units import sh_mainboard_daily_volume_unit
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA, REVIEW_WINDOWS
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
@@ -213,6 +214,10 @@ class StockReviewUseCase:
             "turnover_ratio": self._ratio_to_prev_avg(daily, "turnover", 5),
         }
 
+        avg_volume_unit = None
+        if stats["avg_volume"] is not None and isfinite(stats["avg_volume"]):
+            avg_volume_unit = sh_mainboard_daily_volume_unit(resolved.symbol, daily_meta["final_provider"])
+
         benchmark = self._compare_benchmark(resolved, daily, range_mode=True)
         stats["relative_strength_pct"] = self._relative_strength(
             benchmark["comparison"]["stock_close_return_pct"], benchmark.get("return_pct"),
@@ -240,6 +245,7 @@ class StockReviewUseCase:
             "requested_end_date": request.end_date,
             "latest_bar": latest,
             "stats": stats,
+            **({"stats_units": {"avg_volume": avg_volume_unit}} if avg_volume_unit else {}),
             "benchmark": benchmark,
             "windows": {
                 "daily": daily,

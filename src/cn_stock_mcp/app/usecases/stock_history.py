@@ -5,6 +5,7 @@ import re
 
 from cn_stock_mcp.app.models.bar import has_observed_daily_bar
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_data_units import sh_mainboard_daily_volume_unit
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.services.provider_types import ProviderSelection
@@ -42,13 +43,6 @@ def _observed_bar_time(item, *, allow_date_only: bool = True) -> datetime | None
             return as_shanghai_time(datetime.fromisoformat(value))
     except (ValueError, OverflowError):
         return None
-    return None
-
-
-def _sh_mainboard_daily_volume_unit(symbol: str, final_provider: str | None) -> str | None:
-    canonical = normalize_qualified_search_symbol(symbol)
-    if canonical and canonical.endswith(".SH") and canonical.startswith(("600", "601", "603", "605")):
-        return {"zhitu": "lots", "akshare": "shares"}.get(final_provider)
     return None
 
 
@@ -221,7 +215,7 @@ class StockHistoryUseCase:
         if daily and resolved.sec_type == "stock":
             # Label only the known source convention; preserve native values
             # and avoid assuming a unit from the requested provider.
-            volume_unit = _sh_mainboard_daily_volume_unit(resolved.symbol, fallback_meta.final_provider)
+            volume_unit = sh_mainboard_daily_volume_unit(resolved.symbol, fallback_meta.final_provider)
             if volume_unit is not None:
                 meta["volume_unit"] = volume_unit
 
