@@ -15,26 +15,30 @@ from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
 from cn_stock_mcp.providers.errors import ProviderError
 
 
-def _has_observation_date(value: object) -> bool:
+def _observation_day(value: object) -> date | None:
     text = str(value).strip()
     try:
         if len(text) == 8 and text.isascii() and text.isdigit():
-            date.fromisoformat(text)
-        elif len(text) == 10 and text[4:5] == text[7:8] == "-":
-            date.fromisoformat(text)
-        elif len(text) > 10 and text[4:5] == text[7:8] == "-" and text[10] in {" ", "T"}:
-            datetime.fromisoformat(text)
-        else:
-            return False
+            return date.fromisoformat(text)
+        if len(text) == 10 and text[4:5] == text[7:8] == "-":
+            return date.fromisoformat(text)
+        if len(text) > 10 and text[4:5] == text[7:8] == "-" and text[10] in {" ", "T"}:
+            return datetime.fromisoformat(text).date()
     except ValueError:
-        return False
-    return True
+        pass
+    return None
 
 
-def _dated_rows(rows: list[dict], date_key: str) -> list[dict]:
-    # The SDK can retain NaT after sorting it last. An undated observation
-    # must not use a recent-day slot or supply the latest headline rate.
-    return [row for row in rows if _has_observation_date(row.get(date_key))]
+def _dated_rows(
+    rows: list[dict], date_key: str, *, window: tuple[date, date] | None = None,
+) -> list[dict]:
+    # The SDK can retain NaT after sorting it last. Historical endpoints can
+    # also pass through observations outside the requested calendar days.
+    return [
+        row for row in rows
+        if (day := _observation_day(row.get(date_key))) is not None
+        and (window is None or window[0] <= day <= window[1])
+    ]
 
 
 class MoneyRateUseCase:
@@ -50,14 +54,17 @@ class MoneyRateUseCase:
         start_date = getattr(request, "start_date", None)
         end_date = getattr(request, "end_date", None)
 
-        if "repo" in include and repo_mode == "hist" and end_date is None:
+        repo_window = None
+        if "repo" in include and repo_mode == "hist":
             start = date.fromisoformat(start_date)
-            remaining = (as_shanghai_time().date() - start).days
-            if remaining < 0:
-                raise ProviderError("INVALID_ARGUMENT", "Historical repo start_date is after today's Shanghai date", retryable=False)
-            # ChinaMoney accepts dates within one month. A 28-day inclusive
-            # default fits even February and never extends past today.
-            end_date = (start + timedelta(days=min(27, remaining))).isoformat().replace("-", "")
+            if end_date is None:
+                remaining = (as_shanghai_time().date() - start).days
+                if remaining < 0:
+                    raise ProviderError("INVALID_ARGUMENT", "Historical repo start_date is after today's Shanghai date", retryable=False)
+                # ChinaMoney accepts dates within one month. A 28-day
+                # inclusive default fits February and never exceeds today.
+                end_date = (start + timedelta(days=min(27, remaining))).isoformat().replace("-", "")
+            repo_window = (start, date.fromisoformat(end_date))
 
         provider = self.router.get_provider("akshare")
 
@@ -83,7 +90,7 @@ class MoneyRateUseCase:
                 rows = provider.get_repo_rate_latest()
             else:
                 rows = provider.get_repo_rate_hist(start_date=start_date, end_date=end_date)
-            repo = [adapt_repo_row(r) for r in _dated_rows(rows, "date")]
+            repo = [adapt_repo_row(r) for r in _dated_rows(rows, "date", window=repo_window)]
 
         summary = build_money_rate_summary_text(shibor, interbank, repo)
 

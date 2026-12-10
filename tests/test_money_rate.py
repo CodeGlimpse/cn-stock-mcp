@@ -297,3 +297,68 @@ def test_money_rate_limits_and_headlines_require_dated_observations(
     assert data["summary"] == (
         f"SHIBOR O/N 0.0%；SHIBOR曲线 1 日；拆借利率 -0.25%；FR007 {expected_repo}%；回购利率 2 日"
     )
+
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date", "sdk_range", "raw_rates", "expected_rates", "expected_summary"),
+    [
+        (
+            "20260506", "2026-05-08", ("2026-05-06", "2026-05-08"),
+            [("2026-05-09", 9.25), ("2026-05-05", 8.5), ("2026-05-08", 0),
+             ("2026-05-07", None), ("2026-05-06", 1.35), ("not-a-date", 7)],
+            [("2026-05-06", 1.35), ("2026-05-07", None), ("2026-05-08", 0)],
+            "FR007 0.0%；回购利率 3 日",
+        ),
+        (
+            "2026-05-10", "20260510", ("2026-05-10", "2026-05-10"),
+            [("2026-05-09", 9.25), ("2026-05-11", 8.5)], [],
+            "无货币市场利率数据",
+        ),
+        (
+            "20260501", None, ("2026-05-01", "2026-05-28"),
+            [("2026-05-29", 9.25), ("2026-05-28", 0)], [("2026-05-28", 0)],
+            "FR007 0.0%；回购利率 1 日",
+        ),
+    ],
+    ids=["inclusive-explicit", "all-outside", "implicit-bounded-end"],
+)
+def test_money_rate_historical_repo_scope_is_checked_on_sdk_rows(
+    monkeypatch, akshare_fixture_http, start_date, end_date, sdk_range,
+    raw_rates, expected_rates, expected_summary,
+):
+    from datetime import datetime
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.app.usecases import money_rate
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    monkeypatch.setattr(money_rate, "as_shanghai_time", lambda: datetime(2026, 5, 30, 12))
+    endpoint = getattr(akshare, "interest_rate_repo_hist_cm", None) or akshare.repo_rate_hist
+    module = import_module(endpoint.__module__)
+    calls = []
+
+    def post(_url, *, params, headers):
+        calls.append((params["startDate"], params["endDate"]))
+        return SimpleNamespace(json=lambda: {
+            "records": [
+                {"frValueMap": {"date": day, "FR001": 1.3, "FR007": rate, "FR014": 1.4,
+                                "FDR001": 1.1, "FDR007": 0, "FDR014": 1.3}}
+                for day, rate in raw_rates
+            ]
+        })
+
+    akshare_fixture_http(module, post=post)
+    response = create_server(profile_override="full").call_tool(
+        "money_rate",
+        {"include": ["repo"], "repo_mode": "hist", "start_date": start_date, "end_date": end_date},
+    )
+    assert calls == [sdk_range]
+    assert response["success"], response["error"]
+    data = response["data"]
+    assert [(row["date"], row["FR007"]) for row in data["repo"]] == expected_rates
+    assert all(row["FDR007"] == 0 for row in data["repo"])
+    assert data["repo_count"] == len(expected_rates)
+    assert data["summary"] == expected_summary
