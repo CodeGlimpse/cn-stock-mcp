@@ -184,6 +184,18 @@ class MarketBriefUseCase:
         pools_meta: dict[str, dict] = {}
         pool_errors: list[dict] = []
         if request.include_pools:
+            def load_pool(provider, pool_type):
+                items = provider.get_market_pool(pool_type=pool_type, trade_date=effective_trade_date)
+                # Match standalone market_pool: only Zhitu preserves the
+                # distinction between an explicit empty list and no listing.
+                if not items and not (provider.name == "zhitu" and items == []):
+                    raise ProviderError(
+                        "PROVIDER_EMPTY",
+                        f"No {pool_type} pool rows returned for {effective_trade_date}",
+                        retryable=True,
+                    )
+                return items
+
             for pool_type in ("limit_up", "limit_down", "strong"):
                 pool_selection = None
                 try:
@@ -195,10 +207,7 @@ class MarketBriefUseCase:
                     items, pool_meta = run_with_fallback_meta(
                         self.router,
                         pool_selection,
-                        lambda provider, _pool_type=pool_type: provider.get_market_pool(
-                            pool_type=_pool_type,
-                            trade_date=effective_trade_date,
-                        ),
+                        lambda provider, _pool_type=pool_type: load_pool(provider, _pool_type),
                     )
                 except Exception as exc:
                     items = []

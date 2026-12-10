@@ -336,6 +336,9 @@ def test_market_brief_preserves_unknown_and_zero_in_breadth_comparisons(monkeypa
         return [{"symbol": f"60000{i}.SH"} for i in range(count)]
 
     monkeypatch.setattr(provider, "get_market_pool", get_pool)
+    # Measured zeros in this fixture come from the primary source, not an
+    # AKShare frame that cannot distinguish absence from a zero-member pool.
+    monkeypatch.setattr(uc.router.get_provider("zhitu"), "get_market_pool", get_pool)
     request = MarketBriefRequest(include_pools=True)
 
     for up_count, down_count, ratio, leads in (
@@ -628,6 +631,16 @@ def test_brief_deduplicates_only_identical_pool_observations_before_count_and_li
     monkeypatch.setattr(
         usecase.router.providers["akshare"], "get_market_pool", lambda pool_type, trade_date: pools[pool_type],
     )
+
+    # The observed zero comes from a source that distinguishes a confirmed
+    # empty list from an absent pool. Keep other pools on the fallback lane.
+    primary = usecase.router.providers["zhitu"]
+    original_pool = primary.get_market_pool
+
+    def get_primary_pool(pool_type, trade_date):
+        return [] if pool_type == "limit_down" else original_pool(pool_type, trade_date)
+
+    monkeypatch.setattr(primary, "get_market_pool", get_primary_pool)
 
     brief = usecase.execute(MarketBriefRequest(trade_date="2026-05-02", include_pools=True, top_n=2))
 

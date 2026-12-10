@@ -40,6 +40,12 @@ def retail_brief(monkeypatch):
                     {"dm": symbol.split(".")[0], "jys": symbol.split(".")[1].lower()}
                     for symbol in _SYMBOLS if symbol != missing
                 ]
+            if path in {"/hs/pool/ztgc/2026-12-10", "/hs/pool/qsgc/2026-12-10"}:
+                assert scenario in {"empty_pool_unverified", "empty_pool_confirmed"}
+                return {"data": None if scenario == "empty_pool_unverified" else []}
+            if path == "/hs/pool/dtgc/2026-12-10":
+                assert scenario in {"empty_pool_unverified", "empty_pool_confirmed"}
+                return {"data": [{"dm": "sh600000", "mc": "示例跌停", "p": 12.5, "zf": -10}]}
             if path.startswith("/hz/history/fsjy/"):
                 assert scenario == "historical" and params["et"] == "20261209"
                 return {"data": [{"t": "2026-12-08", "c": 100}, {"t": "2026-12-09", "c": 101}]}
@@ -111,3 +117,43 @@ def test_explicit_historical_brief_keeps_dated_evidence_without_realtime_policy(
     assert "quote_freshness" not in data["meta"] and "coverage_scope" not in meta["freshness"]
     assert "stale_quotes" not in meta["data_quality"]["flags"]
     assert "已超过 60 秒" not in data["summary"]
+
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_brief_never_counts_ambiguous_sdk_pool_as_a_measured_zero(
+    monkeypatch, akshare_fixture_http, retail_brief, confirmed,
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    sdk = import_module(akshare.stock_zt_pool_em.__module__)
+    monkeypatch.setattr(sdk, "datetime", market_brief.datetime)
+    fallback_urls = []
+
+    def get(url, *, params):
+        assert params["date"] == "20261210"
+        fallback_urls.append(url)
+        return SimpleNamespace(json=lambda: {"data": None})
+
+    akshare_fixture_http(sdk, get=get)
+    payload, _ = retail_brief(
+        "empty_pool_confirmed" if confirmed else "empty_pool_unverified", include_pools=True, provider="mixed",
+    )
+    data = payload["data"]
+    assert data["pools"]["limit_down"]["count"] == 1
+    assert data["pools"]["limit_down"]["available"]
+    assert data["pools"]["limit_up"]["count"] == data["pools"]["strong"]["count"] == (0 if confirmed else None)
+    assert data["pools"]["limit_up"]["available"] == data["pools"]["strong"]["available"] == confirmed
+    assert data["breadth"]["limit_up_down_spread"] == (-1 if confirmed else None)
+    assert data["breadth"]["limit_up_down_ratio"] == (0 if confirmed else None)
+    assert data["breadth"]["limit_up_down_ratio_defined"] == confirmed
+    assert data["partial_failure"] is not confirmed
+    assert len(fallback_urls) == (0 if confirmed else 2)
+    assert data["summary"].count("未知 家") == (0 if confirmed else 2)
+    if not confirmed:
+        assert {err["pool_type"]: err["error_code"] for err in data["errors"]} == {
+            "limit_up": "PROVIDER_EMPTY", "strong": "PROVIDER_EMPTY",
+        }
