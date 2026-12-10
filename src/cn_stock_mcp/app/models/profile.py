@@ -40,7 +40,9 @@ class DividendRecord(BaseModel):
 class UnlockRecord(BaseModel):
     unlock_date: str | None = None
     unlock_amount: float | None = None
+    unlock_amount_unit: Literal["shares_10K"] | None = None
     unlock_value: float | None = None
+    unlock_value_unit: Literal["CNY_100M"] | None = None
     batch: int | None = None
     announce_date: str | None = None
 

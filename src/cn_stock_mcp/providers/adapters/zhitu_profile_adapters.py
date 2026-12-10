@@ -70,7 +70,10 @@ def adapt_zhitu_unlock(raw: dict) -> UnlockRecord:
     return UnlockRecord(
         unlock_date=raw.get("rdate"),
         unlock_amount=amount if amount is not None and isfinite(amount) else None,
+        unlock_amount_unit="shares_10K",
+        # The source reports unlocked float market value, not a stock price.
         unlock_value=value if value is not None and isfinite(value) else None,
+        unlock_value_unit="CNY_100M",
         batch=raw.get("batch"),
         announce_date=raw.get("pdate"),
     )
@@ -131,10 +134,13 @@ def build_unlock_risk(unlocks: list[UnlockRecord]) -> dict:
     if values and all(value is not None and isfinite(value) and value >= 0 for value in values):
         summed = sum(values)
         total_value = summed if isfinite(summed) else None
+    reported_units = {item.unlock_value_unit for item in upcoming}
+    total_unit = next(iter(reported_units)) if total_value is not None and len(reported_units) == 1 else None
 
     return {
         "has_future_unlock": True if upcoming else (None if unknown_date_count else False),
         "total_unlock_value": total_value,
+        "total_unlock_value_unit": total_unit,
         "total_unlock_value_scope": "dated_upcoming_records",
         "upcoming_count": len(upcoming),
         "upcoming_unlocks": [u.model_dump() for u in upcoming[:5]],

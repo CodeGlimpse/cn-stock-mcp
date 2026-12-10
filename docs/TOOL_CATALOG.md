@@ -1232,6 +1232,7 @@ Provider route: `zhitu`; fallback: `none`
 `next_event_only` 返回的只是可用来源中已知的最近事件。
 `data.meta.as_of_date` 是服务端按上海时区计算的日期，用于筛选当天及之后的已知安排，不是数据源的更新时间。
 没有来源时效证据时，响应外层 `meta.freshness.as_of` 为 `null`；报告期、公告日或安排日不代替来源时效。
+解禁数量与解禁股流通市值保留 [`stock_profile` 的来源单位](#stock_profile)，安排日不表示已成交。
 完整分红时间线上，日期依次取可解析的除权除息日、股权登记日或公告日，并注明选用的日期类型。日期先确定再按查询区间筛选；有效的高优先级日期落在区间外时，不改用低优先级日期。原始分红字段仍保留。
 
 最小示例：
@@ -5082,6 +5083,8 @@ Provider route: `zhitu`; fallback: `none`
 
 基本资料栏目必须有至少一项可用的供应商资料才标为 `ok`。仅有请求证券代码的空资料不算成功，与上游错误一样按该栏目失败处理。
 
+[智兔解禁限售字段](https://zhituapi.com/hsstockapi.html) 保留源数值，不自动换算：`unlock_amount_unit` 为 `shares_10K`（万股），`unlock_value_unit` 为 `CNY_100M`（亿元）。`unlock_value` 是解禁股流通市值，不是单股价格或实际成交金额。`total_unlock_value` 仍仅合计日期已知且尚未过去的返回记录；有可用合计且其来源单位一致时，`total_unlock_value_unit` 标注该单位。已知单位不表示数值或日期已知。
+
 最小示例：
 
 ```json
@@ -5914,6 +5917,7 @@ Provider mode: `composite`; providers: `zhitu, akshare`
 `partial_failure` 和 `errors[].profile_section` 会标明缺项；此时空的事件列表不表示已经确认没有相关事件。
 若行情只有涨跌幅或成交量等字段，而价格、市盈率、市净率和市值字段均不可用，行情仍可返回，
 但估值分区会标为缺失，不会把空的估值对象计为有效数据。
+解禁记录和风险汇总保留 [`stock_profile` 的来源单位](#stock_profile)，不把解禁股流通市值当作实际成交金额。
 
 最小示例：
 

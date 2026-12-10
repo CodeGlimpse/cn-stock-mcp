@@ -92,6 +92,8 @@ def test_adapt_zhitu_unlock():
     assert unlock.unlock_date == "2018-05-21"
     assert unlock.unlock_amount == 25224.8
     assert unlock.unlock_value == 27.2932
+    assert unlock.unlock_amount_unit == "shares_10K"
+    assert unlock.unlock_value_unit == "CNY_100M"
     assert unlock.batch == 15
     assert unlock.announce_date == "2015-05-20"
 
@@ -290,3 +292,33 @@ def test_reported_unlock_row_without_schedule_is_not_evidence_of_no_future_unloc
     assert risk["unknown_unlock_date_count"] == 3
     assert risk["upcoming_count"] == 0
     assert risk["total_unlock_value"] is None
+
+
+
+def test_unlock_market_value_unit_requires_a_measured_total_from_known_units(monkeypatch):
+    from datetime import datetime
+
+    from cn_stock_mcp.app.models.profile import UnlockRecord
+    from cn_stock_mcp.providers.adapters import zhitu_profile_adapters as adapters
+
+    monkeypatch.setattr(adapters, "as_shanghai_time", lambda: datetime(2026, 12, 10, 15))
+    source_zero = adapt_zhitu_unlock({"rdate": "2026-12-10", "ramount": 0, "rprice": 0})
+    past = adapt_zhitu_unlock({"rdate": "2026-12-09", "ramount": 2.75, "rprice": 9.25})
+    undated = adapt_zhitu_unlock({"pdate": "2026-12-09", "ramount": None, "rprice": None})
+    assert (source_zero.unlock_amount, source_zero.unlock_value) == (0, 0)
+    assert (undated.unlock_amount, undated.unlock_value) == (None, None)
+    assert (undated.unlock_amount_unit, undated.unlock_value_unit) == ("shares_10K", "CNY_100M")
+    summary = build_unlock_risk([past, undated, source_zero])
+    assert summary["total_unlock_value"] == 0
+    assert summary["total_unlock_value_unit"] == "CNY_100M"
+    assert summary["unknown_unlock_date_count"] == summary["upcoming_count"] == 1
+    assert summary["total_unlock_value_scope"] == "dated_upcoming_records"
+    assert summary["upcoming_unlocks"][0]["unlock_value_unit"] == "CNY_100M"
+
+    missing = adapt_zhitu_unlock({"rdate": "2026-12-11", "rprice": None})
+    incomplete = build_unlock_risk([source_zero, missing])
+    assert incomplete["total_unlock_value"] is incomplete["total_unlock_value_unit"] is None
+    unverified = UnlockRecord(unlock_date="2026-12-11", unlock_value=4)
+    native_compatibility = build_unlock_risk([source_zero, unverified])
+    assert native_compatibility["total_unlock_value"] == 4
+    assert native_compatibility["total_unlock_value_unit"] is None
