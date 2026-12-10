@@ -27,7 +27,9 @@ class SecRevealUseCase:
     def execute(self, request) -> dict:
         include = request.include
         trade_date = request.trade_date or date.today().strftime("%Y%m%d")
-        start_date = request.start_date or trade_date
+        # An end-only active-broker request names one session, just like
+        # start-only. A supplied trade_date still supplies the range start.
+        start_date = request.start_date or request.trade_date or request.end_date or trade_date
         end_date = request.end_date or start_date
         period = request.period
         top_n = request.top_n
