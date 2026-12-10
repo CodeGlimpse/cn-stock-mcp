@@ -25,6 +25,17 @@ def _close_return(first: float | None, last: float | None) -> float | None:
     return result if isfinite(result) else None
 
 
+def _observed_close_mean(closes: list[float | None]) -> float | None:
+    """Return an average only when every slot in the chosen window is observed."""
+    observed: list[float] = []
+    for value in closes:
+        if value is None or not isfinite(value):
+            return None
+        observed.append(value)
+    total = sum(observed)
+    return total / len(observed) if observed and isfinite(total) else None
+
+
 class MultiTimeframeReviewUseCase:
     def __init__(self) -> None:
         self.stock_history = StockHistoryUseCase()
@@ -236,11 +247,14 @@ class MultiTimeframeReviewUseCase:
         tags: list[str] = []
         conflicts: list[str] = []
 
-        closes = [bar.close for bar in bars if getattr(bar, "close", None) is not None]
-        latest = closes[-1]
-        prev = closes[-2] if len(closes) >= 2 else None
-        ma5 = sum(closes[-5:]) / min(5, len(closes)) if closes else None
-        ma10 = sum(closes[-10:]) / min(10, len(closes)) if closes else None
+        # Preserve the actual bar slots: an unavailable observation cannot
+        # become a bearish comparison or shift a moving-average window.
+        closes = [getattr(bar, "close", None) for bar in bars]
+        current = closes[-1]
+        latest = current if current is not None and isfinite(current) else None
+        prev = closes[-2]
+        ma5 = _observed_close_mean(closes[-5:])
+        ma10 = _observed_close_mean(closes[-10:])
 
         if latest is not None and ma5 is not None:
             if latest > ma5:
@@ -258,8 +272,8 @@ class MultiTimeframeReviewUseCase:
                 score -= 1.0
                 tags.append("ma_short_under_mid")
 
-        if latest is not None and prev not in (None, 0):
-            delta = ((latest - prev) / prev) * 100
+        delta = _close_return(prev, latest)
+        if delta is not None:
             if delta >= 2:
                 score += 1.0
                 tags.append("positive_latest_slope")
