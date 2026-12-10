@@ -158,7 +158,9 @@ def build_index_compose_summary(index_code: str, items: list[IndexConstituentIte
     )
 
 
-def build_index_compose_summary_text(summary: IndexComposeSummary) -> str:
+def build_index_compose_summary_text(
+    summary: IndexComposeSummary, *, admitted_count: int | None = None,
+) -> str:
     parts = [f"{summary.index_code}"]
     if summary.index_name:
         parts.append(summary.index_name)
@@ -167,8 +169,12 @@ def build_index_compose_summary_text(summary: IndexComposeSummary) -> str:
         parts.append(summary.as_of_date)
     elif has_unknown_sample_date:
         parts.append("返回样本日期不一致或缺失，无法确认同一日期")
-    parts.append(f"成分股{summary.constituent_count}只")
-    weight_scope = "样本" if has_unknown_sample_date else ""
+    truncated = admitted_count is not None and admitted_count > summary.constituent_count
+    if truncated:
+        parts.append(f"按 top_n 返回成分样本 {summary.constituent_count}/{admitted_count} 条")
+    else:
+        parts.append(f"成分股{summary.constituent_count}只")
+    weight_scope = "样本" if truncated or has_unknown_sample_date else ""
     if summary.total_weight is not None:
         parts.append(f"{weight_scope}总权重{summary.total_weight:.2f}%")
     if summary.top10_weight is not None:

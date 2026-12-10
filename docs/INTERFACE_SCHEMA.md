@@ -245,7 +245,7 @@ Last Updated: 2026-09-05
 - `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。数据源未报告可用连板数时，`limit_count` 为 `null`，不会用 N/M 代替。
 - `northbound`：北向资金（当日流向/历史；持股排行因 AKShare/东方财富上游接口不可用已下线）
 - `valuation_rank`：估值排名（市场估值温度 + 个股 PE/PB 排名）
-- `index_compose`：指数成分与权重（支持集中度统计；返回 `used_fallback_endpoint` + `endpoint_note` 标记权重接口降级）
+- `index_compose`：指数成分与权重（支持集中度统计；返回 `used_fallback_endpoint` + `endpoint_note` 标记权重接口降级）。当 `top_n` 截取已匹配的成分记录时，摘要标明返回样本行数与截取前的匹配行数；权重统计仍只针对返回样本，匹配行数不代表完整指数。
 - `industry_valuation_rank`：一级行业估值分位（成员股 PE/PB 聚合后横向排序）
 - `earnings_quality`：盈利质量评估（扣非占比/增速一致性/现金转化/ROE/杠杆综合评分）
 - `macro_indicator`：宏观经济指标（CPI/PPI/PMI/GDP/LPR/M2等，支持cn/usa/euro/global，latest/history/calendar/overview四种模式）

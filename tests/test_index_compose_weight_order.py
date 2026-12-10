@@ -113,3 +113,41 @@ def test_index_compose_preserves_valid_weight_rows_in_mixed_workbook(monkeypatch
     assert [row["symbol"] for row in result["items"]] == ["000002.SZ"]
     assert result["items"][0]["weight"] == 0.0 and not result["used_fallback_endpoint"]
     assert result["endpoint_evidence"][0]["discarded_rows"] == 2
+
+
+@pytest.mark.parametrize(("top_n", "include_weight", "subset", "weight"), [
+    (2, True, True, 90.0),
+    (2, False, True, None),
+    (4, True, False, 95.0),
+])
+def test_index_compose_summary_labels_actual_truncation_of_verified_rows(monkeypatch, top_n, include_weight, subset, weight):
+    class SameDateWorkbook(Fixture):
+        def to_dict(self, orient):
+            day = "2026-07-01"
+            return [
+                {"日期": day, "指数代码": "000300", "成分券代码": "600001", "权重": 65},
+                {"日期": day, "指数代码": "000905", "成分券代码": "600999", "权重": 1000},
+                {"日期": day, "指数代码": "000300", "成分券代码": "600002", "权重": 25},
+                {"日期": day, "指数代码": "000300", "成分券代码": "000001", "权重": 5},
+                {"日期": day, "指数代码": "000300", "成分券代码": "920300", "权重": 0},
+            ]
+
+    use_case = IndexComposeUseCase()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: SameDateWorkbook())
+    result = use_case.execute(IndexComposeRequest(index_code="000300", top_n=top_n, include_weight=include_weight))
+    assert result["endpoint_evidence"][0]["matched_rows"] == 4
+    assert result["endpoint_evidence"][0]["discarded_rows"] == 1
+    assert not result["used_fallback_endpoint"]
+    assert [row["symbol"] for row in result["items"]] == ["600001.SH", "600002.SH", "000001.SZ", "920300.BJ"][:top_n]
+    assert result["summary"]["constituent_count"] == top_n
+    assert result["summary"]["as_of_date"] == "2026-07-01"
+    assert result["summary"]["total_weight"] == weight
+    if subset:
+        assert "按 top_n 返回成分样本 2/4 条" in result["summary_text"]
+        if include_weight:
+            assert "样本总权重90.00%" in result["summary_text"]
+        else:
+            assert "权重" not in result["summary_text"]
+    else:
+        assert "成分股4只" in result["summary_text"]
+        assert "按 top_n" not in result["summary_text"]

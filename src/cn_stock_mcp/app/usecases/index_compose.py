@@ -75,6 +75,7 @@ class IndexComposeUseCase:
         elif sort_by == "symbol":
             items = sorted(items, key=lambda x: x.symbol, reverse=descending)
 
+        admitted_count = len(items)
         if top_n:
             items = items[:top_n]
 
@@ -82,7 +83,7 @@ class IndexComposeUseCase:
             items = [item.model_copy(update={"weight": None}) for item in items]
 
         summary = build_index_compose_summary(index_code, items)
-        summary_text = build_index_compose_summary_text(summary)
+        summary_text = build_index_compose_summary_text(summary, admitted_count=admitted_count)
 
         result = IndexComposeResult(summary=summary, items=items, source="akshare")
         payload = result.model_dump()
