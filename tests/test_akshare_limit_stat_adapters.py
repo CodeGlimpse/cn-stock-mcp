@@ -337,3 +337,71 @@ def test_limit_stat_future_request_avoids_calendar_and_pools(monkeypatch):
     with pytest.raises(ProviderError, match="future date"):
         use_case.execute(LimitStatRequest(trade_date="2026-05-09"))
     source.assert_not_called()
+
+
+@pytest.mark.parametrize(("date", "status", "previous", "next_day"), [
+    ("2026-05-11", None, "2026-05-08", None),
+    ("2026-05-01", None, None, "2026-05-04"),
+    ("2026-05-07", None, None, None),
+    ("2026-05-11", 0, "2026-05-08", None),
+    ("2026-05-11", "true", "2026-05-08", None),
+    (None, None, "2026-05-08", None),
+])
+def test_limit_stat_requires_evidence_before_fetching_any_pool(monkeypatch, date, status, previous, next_day):
+    from datetime import datetime
+    from unittest.mock import Mock
+
+    from cn_stock_mcp.app.usecases import limit_stat
+    from cn_stock_mcp.providers.errors import ProviderError
+    from cn_stock_mcp.server.schemas import LimitStatRequest
+
+    monkeypatch.setattr(limit_stat, "as_shanghai_time", lambda: datetime.fromisoformat("2026-05-12T15:00:00+08:00"))
+    use_case = limit_stat.LimitStatUseCase()
+    akshare = Mock()
+    akshare.get_trading_calendar.return_value = {
+        "is_trading_day": status,
+        "previous_trading_day": previous,
+        "next_trading_day": next_day,
+    }
+    get_provider = Mock(return_value=akshare)
+    monkeypatch.setattr(use_case.router, "get_provider", get_provider)
+    with pytest.raises(ProviderError, match="Trading calendar does not cover") as exc:
+        use_case.execute(LimitStatRequest(trade_date=date, include=["summary", "previous_day", "limit_down"]))
+    assert exc.value.code == "PROVIDER_UNAVAILABLE" and exc.value.retryable is True
+    get_provider.assert_called_once_with("akshare")
+    akshare.get_trading_calendar.assert_called_once_with(market="CN", date=date or "2026-05-12", recent_limit=5)
+    akshare.get_limit_up_pool.assert_not_called()
+    akshare.get_broken_limit_pool.assert_not_called()
+    akshare.get_previous_day_limit_pool.assert_not_called()
+    akshare.get_market_pool.assert_not_called()
+
+
+@pytest.mark.parametrize(("requested", "status", "effective"), [
+    ("2026-05-08", True, "2026-05-08"),
+    ("20260509", False, "2026-05-08"),
+])
+def test_limit_stat_keeps_confirmed_session_and_closed_day_rollback(monkeypatch, requested, status, effective):
+    from unittest.mock import Mock
+
+    from cn_stock_mcp.app.usecases.limit_stat import LimitStatUseCase
+    from cn_stock_mcp.server.schemas import LimitStatRequest
+
+    use_case = LimitStatUseCase()
+    akshare = Mock()
+    akshare.get_trading_calendar.return_value = {
+        "is_trading_day": status,
+        "previous_trading_day": "2026-05-07" if status else "2026-05-08",
+        "next_trading_day": "2026-05-11",
+        "source": "akshare",
+    }
+    akshare.get_limit_up_pool.return_value = [LimitUpItem(symbol="600001.SH", name="Sample")]
+    monkeypatch.setattr(use_case.router, "get_provider", {"akshare": akshare}.__getitem__)
+
+    data = use_case.execute(LimitStatRequest(trade_date=requested, include=["limit_up"]))
+    assert data["trade_date"] == effective
+    assert data["requested_trade_date"] == ("2026-05-08" if status else "2026-05-09")
+    assert data["calendar"]["requested_is_trading_day"] is status
+    assert data["calendar"]["adjusted_to_previous_trading_day"] is (not status)
+    assert data["limit_up_count"] == 1 and data["limit_up_items"][0].symbol == "600001.SH"
+    assert data["partial_failure"] is False
+    akshare.get_limit_up_pool.assert_called_once_with(effective)

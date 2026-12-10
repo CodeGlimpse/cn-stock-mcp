@@ -239,7 +239,7 @@ Last Updated: 2026-09-05
 - `capital_flow`：资金流向（`flow_type=market/individual/industry/concept`）；其中 `flow_type=market` 返回 `records`（历史序列）和 `market_summary`（指定 trade_date 的当日摘要）。注意 `market_summary.avg_main_net_inflow_pct` 虽字段名带 `avg`，当前实际语义是 **当日主力资金净流入占比**，不是区间平均值。`flow_type=industry/concept` 返回榜单型 `items`，其中 `rank` 表示**上游原始涨跌幅排名**，不是当前按 `net_amount` 重排后的序号。资金流结果带有进程内缓存：新鲜缓存直接返回；上游失败时默认 `allow_stale=false`，不返回旧缓存，只有显式传 `allow_stale=true` 且缓存未超过允许年龄时才返回，并在 `data.meta` 标记 `stale=true` 与 `stale_age_seconds`。板块资金流会在主 endpoint 返回空结果或失败时尝试备用 `stock_sector_fund_flow_rank`，并在 `data.meta` 记录 `endpoint_used` 与 `used_fallback_endpoint`。
 - `northbound`：日摘要采用源数据中有沪股通或深股通记录的最新北向交易日。仅在该日两路成交净买额均已知时返回两路合计；缺一路为 `null`，抵销为 `0`。摘要中的成交净买卖额不等同于资金净流入。
 - `stock_financial`：财务数据三层视图（snapshot/history/details）。财务摘要及个股快照复用的同花顺报表数据按报告日和指标核对：重复行的缺失值不覆盖已观测的有效数值（含 0）；同一指标若出现不同的有效数值且不能确认版本，则该值为 `null`，并列入相应 `snapshot` 或 `history` 记录的 `conflicting_fields`。行顺序不作为修订依据。
-- `limit_stat`：短线情绪统计（封板率/连板分布/炸板/昨涨停今继续率；返回 `partial_failure` + `errors` 标记跌停数据获取失败）
+- `limit_stat`：短线情绪统计（封板率/连板分布/炸板/昨涨停今继续率；返回 `partial_failure` + `errors` 标记跌停数据获取失败）。仅在交易日历明确确认休市时回退到上一交易日；请求日期不在日历覆盖范围内时返回可重试的 `PROVIDER_UNAVAILABLE`，不查询或返回其他交易日的股池。
 - `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。数据源未报告可用连板数时，`limit_count` 为 `null`，不会用 N/M 代替。
 - `northbound`：北向资金（当日流向/历史；持股排行因 AKShare/东方财富上游接口不可用已下线）
 - `valuation_rank`：估值排名（市场估值温度 + 个股 PE/PB 排名）

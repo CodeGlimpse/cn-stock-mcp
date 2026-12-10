@@ -28,7 +28,15 @@ class LimitStatUseCase:
             date=resolved_requested_trade_date,
             recent_limit=5,
         )
-        is_trading_day = bool(calendar.get("is_trading_day"))
+        is_trading_day = calendar.get("is_trading_day")
+        # Neighboring sessions may be present even when the requested date is
+        # outside the calendar's coverage. Only a verified closure can roll back.
+        if is_trading_day is not True and is_trading_day is not False:
+            raise ProviderError(
+                "PROVIDER_UNAVAILABLE",
+                f"Trading calendar does not cover {resolved_requested_trade_date}; no limit statistics date selected",
+                retryable=True,
+            )
         effective_trade_date = resolved_requested_trade_date if is_trading_day else calendar.get("previous_trading_day")
         if not effective_trade_date:
             raise ProviderError(
