@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -107,7 +108,7 @@ class SectorRotationReviewUseCase:
             )
             structure = self._build_structure(sorted_items, len(request.sector_names), breadth, stats, sentiment, rotation)
             buckets = self._build_buckets(sorted_items, request.top_n)
-            summary = self._build_summary(sorted_items, request.sector_type, stats, sentiment, rotation, structure, request.top_n)
+            summary = self._build_summary(sorted_items, request.sector_type, stats, sentiment, rotation, structure, buckets)
             effective_mode = sorted_items[0].get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
 
         partial_failure = bool(errors) or any(item.get("partial_failure") for item in sorted_items)
@@ -671,14 +672,36 @@ class SectorRotationReviewUseCase:
     def _fmt_pct(self, value):
         return "未知" if value is None else f"{value:.2f}%"
 
-    def _build_summary(self, items: list[dict], sector_type: str, stats: dict, sentiment: dict, rotation: dict, structure: dict, top_n: int) -> str:
-        leader = items[0].get("sector_name") if items else "未知"
-        laggard = min(items, key=lambda item: item.get("avg_return") if item.get("avg_return") is not None else float("inf")).get("sector_name") if items else "未知"
-        mainline_names = [item.get("sector_name") for item in self._rank_by(items, lambda item: item.get("avg_relative_strength"), True, top_n) if item.get("sector_name")]
+    def _return_comparison_summary(self, items: list[dict]) -> str:
+        # The caller controls the display sort, not what counts as the highest
+        # or lowest return. Only compare finite observations across the full sample.
+        observed = [(name, value) for item in items
+                    if type(value := item.get("avg_return")) in (int, float) and isfinite(value)
+                    and (name := item.get("sector_name"))]
+        if not observed:
+            return "无可用于比较的板块平均收益"
+        if len(observed) == 1:
+            return f"仅 {observed[0][0]} 有可用的平均收益，不作板块间收益比较"
+
+        highest = max(value for _, value in observed)
+        lowest = min(value for _, value in observed)
+        if highest == lowest:
+            comparison = f"已观测板块的平均收益并列（均为 {self._fmt_pct(highest)}），不区分高低"
+        else:
+            high_names = "、".join(sorted(name for name, value in observed if value == highest))
+            low_names = "、".join(sorted(name for name, value in observed if value == lowest))
+            comparison = f"平均收益最高板块 {high_names}，最低板块 {low_names}"
+        if len(observed) < len(items):
+            comparison += f"（仅 {len(observed)}/{len(items)} 个板块有可用的平均收益）"
+        return comparison
+
+    def _build_summary(self, items: list[dict], sector_type: str, stats: dict, sentiment: dict, rotation: dict, structure: dict, buckets: dict) -> str:
+        return_comparison = self._return_comparison_summary(items)
+        mainline_names = [item["sector_name"] for item in buckets["mainline_sectors"] if item.get("sector_name")]
         mode_label = "区间复盘" if items and items[0].get("mode") == "range_review" else "单日复盘"
         return (
             f"板块轮动复盘完成：{sector_type}，{mode_label}；比较 {len(items)} 个有效板块；"
             f"平均板块收益 {self._fmt_pct(stats.get('avg_sector_return'))}，平均相对强弱 {self._fmt_pct(stats.get('avg_sector_relative_strength'))}，整体情绪 {sentiment.get('label_zh')}；"
-            f"轮动结构 {rotation.get('label_zh')}；领涨板块 {leader}，落后板块 {laggard}；"
-            f"主线候选 {', '.join(mainline_names[:top_n]) if mainline_names else '暂无'}；结构标签 {', '.join(structure.get('tags', []))}。"
+            f"轮动结构 {rotation.get('label_zh')}；{return_comparison}；"
+            f"主线候选 {', '.join(mainline_names) if mainline_names else '暂无'}；结构标签 {', '.join(structure.get('tags', []))}。"
         )
