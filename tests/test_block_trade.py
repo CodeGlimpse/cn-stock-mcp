@@ -262,3 +262,37 @@ def test_block_trade_reports_returned_daily_statistics_without_requiring_a_disco
     assert result["summary"] == summary
     assert result["daily_stat_count"] == len(discounts)
     assert [r["discount_rate"] for r in result["daily_stat"]] == discounts
+
+
+@pytest.mark.parametrize(("rows", "expected", "expected_codes"), [
+    (
+        [("600001", -8), ("sh600001", -9), ("600002", 0), ("600003", None)],
+        "大宗交易日统计 4 条；折价>5%个股 1 只",
+        ["600001.SH", "600001.SH", "600002.SH", "600003.SH"],
+    ),
+    (
+        [("600001", -8), ("600001.SH", -9), ("600004", -8)],
+        "大宗交易日统计 3 条；折价>5%个股 2 只",
+        ["600001.SH", "600001.SH", "600004.SH"],
+    ),
+    (
+        [(None, -8), ("", -9), ("UNKNOWN", -8)],
+        "大宗交易日统计 3 条",
+        ["NONE", "", "UNKNOWN"],
+    ),
+])
+def test_block_trade_discount_summary_counts_distinct_identified_securities(rows, expected, expected_codes):
+    use_case = BlockTradeUseCase()
+    provider = MagicMock()
+    provider.get_block_trade_daily_stat.return_value = [
+        {"交易日期": f"2025-12-{25 + i}", "证券代码": raw_code, "折溢率": discount}
+        for i, (raw_code, discount) in enumerate(rows)
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        request = BlockTradeRequest(include=["daily_stat"], start_date="2025-12-25", end_date="2025-12-31")
+        result = use_case.execute(request)
+
+    assert result["summary"] == expected
+    assert result["daily_stat_count"] == len(rows)
+    assert [row["symbol"] for row in result["daily_stat"]] == expected_codes
+    assert [row["discount_rate"] for row in result["daily_stat"]] == [discount for _, discount in rows]

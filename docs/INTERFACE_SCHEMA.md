@@ -241,6 +241,7 @@ Last Updated: 2026-09-05
 - `disclosure_calendar`：省略 `period` 或传 `auto` 时，以北京时间的年月按现有规则选择报告期；显式报告期不受时区影响。
 - `stock_financial`：财务数据三层视图（snapshot/history/details）。财务摘要及个股快照复用的同花顺报表数据按报告日和指标核对：重复行的缺失值不覆盖已观测的有效数值（含 0）；同一指标若出现不同的有效数值且不能确认版本，则该值为 `null`，并列入相应 `snapshot` 或 `history` 记录的 `conflicting_fields`。行顺序不作为修订依据。
 - `limit_stat`：短线情绪统计（封板率/连板分布/炸板/昨涨停今继续率；返回 `partial_failure` + `errors` 标记跌停数据获取失败）。仅在交易日历明确确认休市时回退到上一交易日；请求日期不在日历覆盖范围内时返回可重试的 `PROVIDER_UNAVAILABLE`，不查询或返回其他交易日的股池。
+- `block_trade`：摘要中的大宗交易日统计按返回记录计数；折价个股数按返回记录中可识别的证券代码去重。同一股票跨多个交易日只计为一只，缺失或无法识别的代码不计入个股数。日统计记录仍原样返回。
 - `market_pool(limit_up)`：轻量涨停池快照；`extra.limit_count` 为当前连续涨停板数/连板高度（1=首板，2=二连板）；`extra.stat` 为涨停统计，格式通常为 `N/M`，表示 **N 天 M 板**（最近 N 个交易日内出现 M 次涨停）。数据源未报告可用连板数时，`limit_count` 为 `null`，不会用 N/M 代替。
 - `northbound`：北向资金（当日流向/历史；持股排行因 AKShare/东方财富上游接口不可用已下线）
 - `valuation_rank`：估值排名（市场估值温度 + 个股 PE/PB 排名）

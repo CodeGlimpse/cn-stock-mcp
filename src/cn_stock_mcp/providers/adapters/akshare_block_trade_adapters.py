@@ -9,7 +9,7 @@ from cn_stock_mcp.app.models.block_trade import (
     BlockTradeDailyStatItem,
     BlockTradeIndustryItem,
 )
-from cn_stock_mcp.infra.time_utils import normalize_symbol
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol, normalize_symbol
 
 
 def _to_float(value):
@@ -136,7 +136,13 @@ def build_block_trade_summary_text(
         parts.append(f"大宗交易明细 {len(daily_detail)} 笔")
     if daily_stat:
         parts.append(f"大宗交易日统计 {len(daily_stat)} 条")
-        top_discount = [s for s in daily_stat if s.discount_rate is not None and s.discount_rate < -0.05]
+        # Daily statistics can contain the same security on several dates.
+        # Count identified securities in the headline, not daily rows.
+        top_discount = {
+            item.symbol for item in daily_stat
+            if item.discount_rate is not None and item.discount_rate < -0.05
+            and normalize_qualified_search_symbol(item.symbol) == item.symbol
+        }
         if top_discount:
             parts.append(f"折价>5%个股 {len(top_discount)} 只")
     if industry_stat:
