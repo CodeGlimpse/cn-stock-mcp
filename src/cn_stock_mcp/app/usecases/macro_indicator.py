@@ -4,6 +4,7 @@ from cn_stock_mcp.app.models.macro import (
     DISCONTINUED_MACRO_FUNCTIONS,
     INDICATOR_REGISTRY,
     OVERVIEW_PRESETS,
+    MacroDataFormat,
     MacroDataPoint,
     MacroEntry,
     MacroIndicatorResult,
@@ -17,6 +18,7 @@ from cn_stock_mcp.providers.adapters.akshare_macro_adapters import (
     build_calendar_items,
     build_macro_summary_text,
     build_overview_item,
+    format_b_period_key,
     normalize_macro_df,
 )
 
@@ -76,7 +78,7 @@ class MacroIndicatorUseCase:
 
         # latest
         if "latest" in include and all_points:
-            latest = self._find_latest(all_points)
+            latest = self._find_latest(all_points, entry)
             result.latest = latest
 
         # history
@@ -89,9 +91,15 @@ class MacroIndicatorUseCase:
         if "calendar" in include:
             result.calendar = build_calendar_items(all_points, indicator, entry.name, region)
 
-        result.summary = build_macro_summary_text(
-            entry.name, entry.unit, result.latest, result.history
-        )
+        summary_history = result.history
+        if entry.format == MacroDataFormat.B:
+            summary_history = [
+                point for point in summary_history if format_b_period_key(point.date, entry) is not None
+            ]
+            if all_points and all(format_b_period_key(point.date, entry) is None for point in all_points):
+                result.summary = f"{entry.name}：有返回记录，但无法确认日期或最新值"
+                return result.model_dump()
+        result.summary = build_macro_summary_text(entry.name, entry.unit, result.latest, summary_history)
         return result.model_dump()
 
     @staticmethod
@@ -159,7 +167,7 @@ class MacroIndicatorUseCase:
                     provider = self.router.get_provider("akshare")
                 df = provider.get_macro_raw(entry.func)
                 points = normalize_macro_df(df, entry)
-                latest = self._find_latest(points) if points else None
+                latest = self._find_latest(points, entry) if points else None
                 overview_items[ind] = build_overview_item(latest, ind, entry, rgn) if latest else MacroOverviewItem(
                     indicator=ind, indicator_name=entry.name, unit=entry.unit, freq=entry.freq,
                 )
@@ -205,10 +213,13 @@ class MacroIndicatorUseCase:
             )
 
     @staticmethod
-    def _find_latest(points: list[MacroDataPoint]) -> MacroDataPoint | None:
+    def _find_latest(points: list[MacroDataPoint], entry: MacroEntry) -> MacroDataPoint | None:
         for p in reversed(points):
-            if p.actual is not None:
-                return p
+            if p.actual is None:
+                continue
+            if entry.format == MacroDataFormat.B and format_b_period_key(p.date, entry) is None:
+                continue
+            return p
         # An unpublished observation may be visible in history/calendar,
         # but it is not the latest released reading.
         return None

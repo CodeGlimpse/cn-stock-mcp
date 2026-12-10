@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -79,7 +80,36 @@ def normalize_format_a2(df, entry: MacroEntry) -> list[MacroDataPoint]:
     return sorted(points, key=lambda point: point.date)
 
 
-# ── Format B: NBS wide-table ──────────────────────────────────────
+# ── Format B: Wide monthly or announcement tables ──────────────────
+
+_FORMAT_B_MONTH = re.compile(r"([0-9]{4})(?:-([0-9]{2})|年([0-9]{1,2})月份?)")
+
+
+def _format_b_day(value: str) -> date | None:
+    try:
+        if len(value) == 10:
+            day = date.fromisoformat(value)
+        elif value[10:11] in {" ", "T"}:
+            day = datetime.fromisoformat(value).date()
+        else:
+            return None
+    except ValueError:
+        return None
+    return day if day.isoformat() == value[:10] else None
+
+
+def format_b_period_key(value: str, entry: MacroEntry) -> tuple[int, int, int] | None:
+    if entry.b_date_col == "月份":
+        match = _FORMAT_B_MONTH.fullmatch(value)
+        if match:
+            year, month = int(match[1]), int(match[2] or match[3])
+            if 1 <= year <= 9999 and 1 <= month <= 12:
+                return year, month, 0  # Month precision, no inferred day.
+        return None
+
+    day = _format_b_day(value)
+    return (day.year, day.month, day.day) if day is not None else None
+
 
 def normalize_format_b(df, entry: MacroEntry) -> list[MacroDataPoint]:
     date_col = entry.b_date_col
@@ -90,7 +120,10 @@ def normalize_format_b(df, entry: MacroEntry) -> list[MacroDataPoint]:
     rows = df.to_dict("records")
     points: list[MacroDataPoint] = []
     for row in rows:
-        date_val = str(row.get(date_col, ""))[:10]
+        date_val = str(row.get(date_col, ""))
+        if date_col != "月份" and (day := _format_b_day(date_val)) is not None:
+            # Verify the complete source label before exposing date precision.
+            date_val = day.isoformat()
         actual = _to_float(row.get(value_col))
         points.append(MacroDataPoint(
             date=date_val,
@@ -99,7 +132,10 @@ def normalize_format_b(df, entry: MacroEntry) -> list[MacroDataPoint]:
             previous=None,
             surprise=None,
         ))
-    return points
+    # EastMoney sends both wide tables in descending order. Keep original
+    # labels and same-period ordering; undated rows must not displace the
+    # most recent dated rows when the caller limits the history.
+    return sorted(points, key=lambda point: format_b_period_key(point.date, entry) or (0, 0, 0))
 
 
 # ── Format C: Special (LPR etc.) ─────────────────────────────────

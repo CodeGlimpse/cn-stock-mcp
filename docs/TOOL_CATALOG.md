@@ -2525,6 +2525,8 @@ Get macro economic indicators (CPI/PPI/PMI/GDP/LPR/M2/etc.) for CN/USA/Euro/Glob
 
 Provider route: `akshare` or `nbs` for official China headline CPI; no fallback between them.
 
+新增信贷按[数据源的统计月份](https://data.eastmoney.com/cjsj/xzxd.html)排序，保留原月份标签；存准率按[公布日](https://data.eastmoney.com/cjsj/ckzbj.html)，不是生效日。日期无法识别的行可留在历史中，但不替代可确认的最新值，也不用于两期方向。
+
 **中国 CPI：** 省略 `provider` 或使用 `nbs`，`cn:cpi`（同比）和 `cn:cpi_m`（环比）读取[国家统计局数据发布归档](https://www.stats.gov.cn/sj/zxfb/)中近期已公布的全国居民消费价格。日期筛选以北京时间实际发布日期为准，观测包含统计月份 `period`、发布时间 `published_at` 和 `source_url`。归档扫描限前三页及最多三期，`coverage` 的两端是已核实的实际发布日期，不保证中间连续。`unverified_periods` 是已索引但未核实的统计月份；`unindexed_period_ranges` 列出本次选中的统计月份之间未索引的月份区间（含首尾，跨年有效），只描述此次有界归档，不代表这些月份未发布，也不会推断最早或最近月份边界之外的缺口。两者是归档观察结果，不随请求的发布日期筛选改变。该数据源不提供预测、预期差或未来日程。中国概览默认逐项标记 CPI 的国家统计局来源；明确指定 `akshare` 不会自动换源。默认配置下才会自动选择固定的国家统计局 HTTPS 归档；`AKSHARE_ENABLED=false` 阻止自动使用该路径，仍可显式选择 `nbs`。设置 `NBS_CPI_ENABLED=false` 可完全禁用国家统计局 CPI 请求。
 
 **数据可用性：** AKShare [1.20.42 变更记录](https://github.com/akfamily/akshare/blob/main/docs/changelog.md#12042-fix-remove-84-discontinued-jin10-macro-interfaces-and-rename-66-macro-interfaces)确认下列指标使用的旧金十数据源已停更：
