@@ -185,3 +185,26 @@ def test_market_pool_schema_rejects_invalid_date_or_other_iso_forms(value):
     with pytest.raises(ValidationError) as failure:
         MarketPoolRequest(pool_type="limit_up", trade_date=value)
     assert failure.value.errors()[0]["loc"] == ("trade_date",)
+
+
+@pytest.mark.parametrize("value", ["2026-05-08", "20260508", " 20260508 "])
+def test_market_brief_schema_canonicalizes_historical_trade_date(value):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    assert MarketBriefRequest(trade_date=value).trade_date == "2026-05-08"
+
+
+@pytest.mark.parametrize("value", ["", "   ", "2026-02-30", "20260230", "tomorrow", "2026-05-08T12:00:00", "2026-W19-5"])
+def test_market_brief_schema_rejects_invalid_explicit_trade_dates(value):
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    with pytest.raises(ValidationError) as failure:
+        MarketBriefRequest(trade_date=value)
+    assert failure.value.errors()[0]["loc"] == ("trade_date",)
+
+
+def test_market_brief_schema_keeps_omitted_and_null_trade_date_for_realtime():
+    from cn_stock_mcp.server.schemas import MarketBriefRequest
+
+    assert MarketBriefRequest().trade_date is None
+    assert MarketBriefRequest(trade_date=None).trade_date is None

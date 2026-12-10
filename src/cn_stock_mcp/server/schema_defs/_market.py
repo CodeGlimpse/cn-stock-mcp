@@ -44,6 +44,11 @@ class MarketBriefRequest(BaseModel):
     top_n: int = Field(default=5, ge=1, le=50)
     provider: ProviderName | None = "mixed"
 
+    @field_validator("trade_date")
+    @classmethod
+    def normalize_trade_date(cls, value: str | None) -> str | None:
+        return normalize_calendar_date(value) if value is not None else None
+
 
 class TechnicalIndicatorRequest(BaseModel):
     symbol: str
