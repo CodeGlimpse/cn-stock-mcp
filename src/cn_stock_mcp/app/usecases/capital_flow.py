@@ -9,7 +9,7 @@ from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.models.capital_flow import CapitalFlowRecord, MarketFundFlowSummary, SectorFundFlowItem
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import (
-    build_market_fund_flow_summary, classify_main_net_flow, observed_flow_amount,
+    classify_main_net_flow, observed_flow_amount, summarize_market_fund_flow_day,
 )
 from cn_stock_mcp.providers.errors import ProviderError
 
@@ -160,13 +160,13 @@ class CapitalFlowUseCase:
         *,
         sector_amount_unit_verified: bool = True,
         undated_history_rows: int = 0,
+        market_conflicts: tuple[str, ...] = (),
     ) -> str:
         def amount_text(value: float | None) -> str:
             amount = observed_flow_amount(value)
             return f"{amount / 1e8:.2f}亿" if amount is not None else "N/A"
 
-        def main_flow_text(record: CapitalFlowRecord) -> str:
-            value = record.main_net_inflow
+        def main_flow_text(value: float | None) -> str:
             direction = classify_main_net_flow(value)
             if direction == "inflow":
                 return f"净流入{amount_text(value)}"
@@ -183,11 +183,23 @@ class CapitalFlowUseCase:
                 if undated_history_rows:
                     return "未找到符合查询条件且日期可确认的大盘资金流记录，无法判断流向"
                 return "大盘资金流向数据暂无"
-            latest = records[-1]
-            return (
-                f"大盘 {latest.date} 主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
-                f"超大单{amount_text(latest.super_large_net_inflow)}，大单{amount_text(latest.large_net_inflow)}"
+            text = (
+                f"大盘 {records[-1].date} 主力资金{main_flow_text(summary.total_main_net_inflow)}"
+                f"（占比{ratio_text(summary.avg_main_net_inflow_pct)}），"
+                f"超大单{amount_text(summary.total_super_large_net_inflow)}，"
+                f"大单{amount_text(summary.total_large_net_inflow)}"
             )
+            if market_conflicts:
+                labels = {
+                    "main_net_inflow": "主力净额",
+                    "main_net_inflow_pct": "主力净额占比",
+                    "super_large_net_inflow": "超大单净额",
+                    "large_net_inflow": "大单净额",
+                    "medium_net_inflow": "中单净额",
+                    "small_net_inflow": "小单净额",
+                }
+                text += "；同日记录冲突，未采用：" + "、".join(labels[field] for field in market_conflicts)
+            return text
 
         if flow_type in ("industry", "concept"):
             if not sector_items:
@@ -201,7 +213,7 @@ class CapitalFlowUseCase:
                 return f"{symbol or '个股'}资金流向数据暂无"
             latest = records[-1]
             return (
-                f"{symbol or '个股'} {latest.date} 主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
+                f"{symbol or '个股'} {latest.date} 主力资金{main_flow_text(latest.main_net_inflow)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
                 f"超大单{amount_text(latest.super_large_net_inflow)}"
             )
 
@@ -233,6 +245,7 @@ class CapitalFlowUseCase:
         records: list[CapitalFlowRecord] | None = None
         undated_history_rows = 0
         summary: MarketFundFlowSummary | None = None
+        market_conflicts: tuple[str, ...] = ()
         sector_items: list[SectorFundFlowItem] | None = None
 
         started_at = time.perf_counter()
@@ -242,7 +255,10 @@ class CapitalFlowUseCase:
                 # the provider's arrival order to pick the latest records.
                 history, _ = provider.get_market_capital_flow(limit=None)
                 records, undated_history_rows = self._select_dated_records(history, start_date, end_date, limit)
-                summary = build_market_fund_flow_summary(records)
+                if records:
+                    summary, market_conflicts = summarize_market_fund_flow_day(history, records[-1].date)
+                else:
+                    summary = MarketFundFlowSummary()
 
             elif flow_type == "individual":
                 if not symbol:
@@ -273,6 +289,7 @@ class CapitalFlowUseCase:
             flow_type, symbol, records, summary, sector_items,
             sector_amount_unit_verified=not sector_rank_fallback,
             undated_history_rows=undated_history_rows,
+            market_conflicts=market_conflicts,
         )
         if undated_history_rows:
             summary_text += f"；{undated_history_rows} 条日期不可用记录未纳入判断"

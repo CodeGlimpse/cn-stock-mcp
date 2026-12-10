@@ -123,18 +123,38 @@ def adapt_akshare_sector_fund_flow_rank(row: dict) -> SectorFundFlowItem:
     )
 
 
+def summarize_market_fund_flow_day(
+    records: list[CapitalFlowRecord], day: str,
+) -> tuple[MarketFundFlowSummary, tuple[str, ...]]:
+    """Resolve each same-day field independently, without assuming revision order."""
+    observations = [record for record in records if record.date == day]
+    conflicts: list[str] = []
+
+    def reconcile(field: str) -> float | None:
+        values = {
+            amount for record in observations
+            if (amount := observed_flow_amount(getattr(record, field))) is not None
+        }
+        if len(values) > 1:
+            conflicts.append(field)
+            return None
+        return next(iter(values), None)
+
+    main = reconcile("main_net_inflow")
+    summary = MarketFundFlowSummary(
+        total_main_net_inflow=main,
+        avg_main_net_inflow_pct=reconcile("main_net_inflow_pct"),
+        total_super_large_net_inflow=reconcile("super_large_net_inflow"),
+        total_large_net_inflow=reconcile("large_net_inflow"),
+        total_medium_net_inflow=reconcile("medium_net_inflow"),
+        total_small_net_inflow=reconcile("small_net_inflow"),
+        main_inflow_direction=classify_main_net_flow(main),
+    )
+    return summary, tuple(conflicts)
+
+
 def build_market_fund_flow_summary(records: list[CapitalFlowRecord]) -> MarketFundFlowSummary:
-    """Build a summary from the most recent market fund flow record."""
+    """Build a summary for the date of the latest selected market record."""
     if not records:
         return MarketFundFlowSummary()
-
-    latest = records[-1]
-    return MarketFundFlowSummary(
-        total_main_net_inflow=observed_flow_amount(latest.main_net_inflow),
-        avg_main_net_inflow_pct=latest.main_net_inflow_pct,
-        total_super_large_net_inflow=latest.super_large_net_inflow,
-        total_large_net_inflow=latest.large_net_inflow,
-        total_medium_net_inflow=latest.medium_net_inflow,
-        total_small_net_inflow=latest.small_net_inflow,
-        main_inflow_direction=classify_main_net_flow(latest.main_net_inflow),
-    )
+    return summarize_market_fund_flow_day(records, records[-1].date)[0]

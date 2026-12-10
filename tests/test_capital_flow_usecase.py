@@ -250,3 +250,38 @@ def test_concurrent_capital_flow_calls_and_cache_keep_their_own_source(monkeypat
         assert result["meta"]["used_fallback_endpoint"] is False
         assert "sector_net_amount_unit" not in result["meta"]
         assert "2.4亿" in result["summary"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_capital_flow_market_reconciles_each_field_before_limit(monkeypatch, reverse):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.models.capital_flow import MarketFundFlowSummary
+
+    day = "2026-05-07"
+    older = CapitalFlowRecord(date="2026-05-06", main_net_inflow=7e8, super_large_net_inflow=9e8)
+    peers = [
+        CapitalFlowRecord(date=day, main_net_inflow=-3e8, main_net_inflow_pct=-3,
+                          super_large_net_inflow=0, large_net_inflow=5e8, medium_net_inflow=8e7, small_net_inflow=0),
+        CapitalFlowRecord(date=day, main_net_inflow=2e8, main_net_inflow_pct=2,
+                          large_net_inflow=5e8, medium_net_inflow=-1e8, small_net_inflow=0),
+    ]
+    if reverse:
+        peers.reverse()
+    undated = CapitalFlowRecord(date="NaT", main_net_inflow=99e8)
+    provider = MagicMock()
+    provider.get_market_capital_flow.return_value = ([older, *peers, undated], MarketFundFlowSummary())
+    use_case = CapitalFlowUseCase()
+    use_case.cache = CacheService()
+    monkeypatch.setattr(use_case.router, "get_provider", lambda _: provider)
+    full = use_case.execute(CapitalFlowRequest(start_date="20260507", end_date=day))
+    capped = use_case.execute(CapitalFlowRequest(start_date="20260507", end_date=day, limit=1))
+
+    assert full["records"] == peers and capped["records"] == peers[-1:]
+    assert full["market_summary"] == capped["market_summary"] == MarketFundFlowSummary(
+        total_super_large_net_inflow=0, total_large_net_inflow=5e8, total_small_net_inflow=0,
+    )
+    assert full["summary"] == capped["summary"]
+    assert "方向未知" in capped["summary"] and "超大单0.00亿" in capped["summary"]
+    assert "同日记录冲突，未采用：主力净额、主力净额占比、中单净额" in capped["summary"]
+    assert "1 条日期不可用记录未纳入判断" in capped["summary"]
+    assert capped["meta"]["history_date_evidence"] == {"latest_date": day, "undated_rows_excluded": 1}
