@@ -103,6 +103,7 @@ class SectorReviewUseCase:
             sector_name=request.sector_name,
             member_count=len(symbols),
             reviewed_count=len(items),
+            observed_return_count=sum(self._observed_number(item.get("return")) for item in items),
             stats=stats,
             breadth=breadth,
             sentiment=sentiment,
@@ -340,23 +341,17 @@ class SectorReviewUseCase:
         }
 
     def _rank_by_metric(self, items: list[dict], metric: str, descending: bool, top_n: int) -> list[dict]:
-        def key_func(item):
-            value = item.get(metric)
-            if value is None:
-                return float("-inf") if descending else float("inf")
-            return value
-
-        ranked = sorted(items, key=key_func, reverse=descending)
+        # A reviewed member can supply a closing price without the evidence
+        # for this specific metric. Do not use those cards to fill Top N.
+        observed = (item for item in items if self._observed_number(item.get(metric)))
+        ranked = sorted(observed, key=lambda item: item[metric], reverse=descending)
         return ranked[:top_n]
 
     def _build_rankings(self, items: list[dict], top_n: int) -> dict:
         return {
             "leaders_by_return": self._rank_by_metric(items, "return", True, top_n),
             "laggards_by_return": self._rank_by_metric(items, "return", False, top_n),
-            "leaders_by_relative_strength": self._rank_by_metric(
-                [item for item in items if self._observed_number(item.get("relative_strength"))],
-                "relative_strength", True, top_n,
-            ),
+            "leaders_by_relative_strength": self._rank_by_metric(items, "relative_strength", True, top_n),
             "leaders_by_volume_ratio": self._rank_by_metric(items, "volume_ratio", True, top_n),
             "drawdown_risk": self._rank_by_metric(items, "max_drawdown", True, top_n),
         }
@@ -515,10 +510,19 @@ class SectorReviewUseCase:
     def _fmt_pct(self, value):
         return "未知" if value is None else f"{value:.2f}%"
 
-    def _build_summary(self, sector_name: str, member_count: int, reviewed_count: int, stats: dict, breadth: dict, sentiment: dict, benchmark_summary: dict, rankings: dict, structure: dict, continuity: dict, mode: str | None, rotation: dict | None = None) -> str:
-        leader = rankings["leaders_by_return"][0].get("symbol") if rankings.get("leaders_by_return") else "未知"
-        laggard = rankings["laggards_by_return"][0].get("symbol") if rankings.get("laggards_by_return") else "未知"
+    def _build_summary(self, sector_name: str, member_count: int, reviewed_count: int, observed_return_count: int, stats: dict, breadth: dict, sentiment: dict, benchmark_summary: dict, rankings: dict, structure: dict, continuity: dict, mode: str | None, rotation: dict | None = None) -> str:
         strong = rankings["leaders_by_relative_strength"][0].get("symbol") if rankings.get("leaders_by_relative_strength") else "未知"
+        if observed_return_count == 0:
+            return_part = f"无可用于排序的收益，相对强势 {strong}"
+        else:
+            leader = rankings["leaders_by_return"][0].get("symbol")
+            if observed_return_count == 1:
+                return_part = f"仅 {leader} 有可用收益，不作成员间收益比较，相对强势 {strong}"
+            else:
+                laggard = rankings["laggards_by_return"][0].get("symbol")
+                return_part = f"收益领涨 {leader}，相对强势 {strong}，落后 {laggard}"
+                if observed_return_count < reviewed_count:
+                    return_part += f"（仅 {observed_return_count}/{reviewed_count} 只已复盘成员有可用收益）"
         benchmark_name = benchmark_summary.get("dominant_benchmark_name") or benchmark_summary.get("dominant_benchmark_symbol") or "基准"
         mode_label = "区间复盘" if mode == "range_review" else "单日复盘"
         rotation_part = ""
@@ -528,5 +532,5 @@ class SectorReviewUseCase:
             f"板块复盘完成：{sector_name}，{mode_label}；成员样本 {member_count} 只，成功复盘 {reviewed_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对{benchmark_name}强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，情绪 {sentiment.get('label_zh')}；"
             f"{rotation_part}上涨 {breadth.get('positive_count', 0)} 只，下跌 {breadth.get('negative_count', 0)} 只，持续强势 {continuity.get('sustained_strength_count', 0)} 只；"
-            f"收益领涨 {leader}，相对强势 {strong}，落后 {laggard}；结构标签 {', '.join(structure.get('tags', []))}。"
+            f"{return_part}；结构标签 {', '.join(structure.get('tags', []))}。"
         )
