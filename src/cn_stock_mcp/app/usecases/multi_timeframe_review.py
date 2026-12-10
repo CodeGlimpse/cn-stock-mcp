@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -15,6 +16,13 @@ from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
 from cn_stock_mcp.app.usecases.technical_indicator import TechnicalIndicatorUseCase
 from cn_stock_mcp.infra.security import redact_sensitive_text
 from cn_stock_mcp.providers.errors import ProviderError
+
+
+def _close_return(first: float | None, last: float | None) -> float | None:
+    if first is None or first == 0 or not isfinite(first) or last is None or not isfinite(last):
+        return None
+    result = ((last - first) / first) * 100
+    return result if isfinite(result) else None
 
 
 class MultiTimeframeReviewUseCase:
@@ -134,10 +142,13 @@ class MultiTimeframeReviewUseCase:
 
         closes = [bar.close for bar in items if getattr(bar, "close", None) is not None]
         latest = closes[-1] if closes else None
-        prev = closes[-2] if len(closes) >= 2 else None
-        first = closes[0] if closes else None
-        timeframe_return = (((latest - first) / first) * 100) if latest not in (None,) and first not in (None, 0) else None
-        slope = (((latest - prev) / prev) * 100) if latest not in (None,) and prev not in (None, 0) else None
+        # A placeholder cannot shorten the sample or enter the aggregate as
+        # NaN. Compare the actual boundary and adjacent close positions.
+        first = getattr(items[0], "close", None)
+        previous = getattr(items[-2], "close", None)
+        last = getattr(items[-1], "close", None)
+        timeframe_return = _close_return(first, last)
+        slope = _close_return(previous, last)
 
         indicator_payloads = {}
         indicator_errors = []
@@ -321,6 +332,7 @@ class MultiTimeframeReviewUseCase:
             "best_trend_score": max(trend_scores) if trend_scores else None,
             "worst_trend_score": min(trend_scores) if trend_scores else None,
             "trend_score_stddev": pstdev(trend_scores) if len(trend_scores) >= 2 else None,
+            "observed_return_count": len(returns),
             "avg_timeframe_return": self._avg_or_none(returns),
             "median_timeframe_return": median(returns) if returns else None,
         }
