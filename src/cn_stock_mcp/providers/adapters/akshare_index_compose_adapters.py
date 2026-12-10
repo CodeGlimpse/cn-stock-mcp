@@ -5,15 +5,53 @@ from math import isfinite
 import re
 
 from cn_stock_mcp.app.models.index_compose import IndexComposeSummary, IndexConstituentItem
+from cn_stock_mcp.infra.time_utils import normalize_symbol
 
 
-def _normalize_symbol(code: str) -> str:
-    code = str(code or "").strip()
-    if len(code) == 6 and code.isascii() and code.isdigit():
-        if code.startswith("6"):
-            return f"{code}.SH"
-        return f"{code}.SZ"
-    return code
+_SOURCE_VENUES = {
+    "sh": "SH", "sse": "SH", "上海": "SH", "上交所": "SH", "上海证券交易所": "SH",
+    "shanghai stock exchange": "SH",
+    "sz": "SZ", "szse": "SZ", "深圳": "SZ", "深交所": "SZ", "深圳证券交易所": "SZ",
+    "shenzhen stock exchange": "SZ",
+    "bj": "BJ", "北京": "BJ", "北交所": "BJ", "北京证券交易所": "BJ",
+    "beijing stock exchange": "BJ",
+    # Hong Kong is venue evidence, not a mainland routing suffix.
+    "hk": "HK", "hkex": "HK", "香港交易所": "HK", "香港联合交易所": "HK",
+    "hong kong stock exchange": "HK", "stock exchange of hong kong": "HK",
+}
+_MAINLAND_VENUES = {"SH", "SZ", "BJ"}
+_MISSING_EXCHANGE_LABELS = {"", "nan", "nat", "<na>", "none", "null", "n/a", "-", "--", "未知"}
+
+
+def _exchange_label(value: object) -> str | None:
+    if value is None:
+        return None
+    label = str(value)
+    return label if label.strip().casefold() not in _MISSING_EXCHANGE_LABELS else None
+
+
+def _normalize_constituent_symbol(code: str, exchange: str | None, english_exchange: str | None) -> str:
+    if len(code) != 6 or not (code.isascii() and code.isdigit()):
+        return code
+
+    venue = _SOURCE_VENUES.get(" ".join(exchange.casefold().split())) if exchange else None
+    english_venue = _SOURCE_VENUES.get(" ".join(english_exchange.casefold().split())) if english_exchange else None
+    if exchange is not None:
+        # A workbook can explicitly name a non-mainland venue. A ticker
+        # prefix cannot override unsupported or contradictory source labels.
+        if venue not in _MAINLAND_VENUES or (english_venue is not None and english_venue != venue):
+            return code
+        return normalize_symbol(code, venue)
+    if english_exchange is not None:
+        return normalize_symbol(code, english_venue) if english_venue in _MAINLAND_VENUES else code
+
+    # Only use established mainland ticker families when both labels
+    # are unreported, including the B-share families used elsewhere.
+    if code.startswith("900"):
+        return normalize_symbol(code, "SH")
+    if code.startswith("200"):
+        return normalize_symbol(code, "SZ")
+    return normalize_symbol(code)
 
 
 def _to_float(v):
@@ -60,9 +98,10 @@ def adapt_index_compose_rows(rows: list[dict], include_weight: bool = True) -> l
     items: list[IndexConstituentItem] = []
     for row in rows:
         code = str(row.get("成分券代码") or "").strip()
-        symbol = _normalize_symbol(code)
+        exchange = _exchange_label(row.get("交易所"))
+        english_exchange = _exchange_label(row.get("交易所英文名称"))
+        symbol = _normalize_constituent_symbol(code, exchange, english_exchange)
         name = str(row.get("成分券名称") or "")
-        exchange = str(row.get("交易所") or "") or None
         weight = _to_float(row.get("权重")) if include_weight else None
         date = str(row.get("日期") or "")[:10] or None
         idx_code = str(row.get("指数代码") or "") or None
@@ -71,7 +110,7 @@ def adapt_index_compose_rows(rows: list[dict], include_weight: bool = True) -> l
             IndexConstituentItem(
                 symbol=symbol,
                 name=name,
-                exchange=exchange,
+                exchange=exchange if exchange is not None else english_exchange,
                 weight=weight,
                 date=date,
                 index_code=idx_code,
