@@ -29,6 +29,8 @@ PYTHONPATH=src python -m cn_stock_mcp.main --stdio
 .venv/bin/python -m pytest -q -m "not live"
 ```
 
+在提供 `make` 的环境，也可以运行 `make PYTHON=.venv/bin/python test`。不必激活虚拟环境；默认安装和测试都使用 `PYTHON` 指定的解释器。`test` 和 `ci` 排除 live 用例，`test-all` 不排除。
+
 ### live smoke（推荐）
 ```bash
 bash scripts/smoke_live.sh

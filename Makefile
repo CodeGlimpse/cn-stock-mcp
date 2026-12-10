@@ -12,15 +12,15 @@ setup-dev:
 	$(PIP) install -e .[dev]
 
 test:
-	pytest -q -m "not live"
+	$(PYTHON) -m pytest -q -m "not live"
 
 test-all:
-	pytest -q
+	$(PYTHON) -m pytest -q
 
 ci:
 	$(PIP) install --upgrade pip
 	$(PIP) install -e .[dev]
-	pytest -q -m "not live"
+	$(PYTHON) -m pytest -q -m "not live"
 
 clean:
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
