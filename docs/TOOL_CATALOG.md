@@ -901,6 +901,8 @@ Input schema：
 
 ### `dragon_tiger`
 
+龙虎榜摘要的上榜明细数按返回行计数，不是证券数量：同一证券可在不同日期或原因下重复出现。`top_n` 限制的是明细行数，不保证查询范围完整覆盖。
+
 Get dragon-tiger board (龙虎榜) data: daily listed stocks with buy/sell detail, institution participation, active broker tracking, broker success-rate ranking, and stock board statistics.
 
 Provider route: `akshare`; fallback: `none`

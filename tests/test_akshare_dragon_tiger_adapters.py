@@ -192,9 +192,33 @@ class TestBuildDragonTigerSummaryText:
             DailyDetailItem(symbol="600519.SH", name="贵州茅台", net_buy_amount=-2e8),
         ]
         text = build_dragon_tiger_summary_text(items, [], [], [], [])
-        assert "上榜2只" in text
+        assert "返回上榜明细 2 条" in text
         assert "净买入最高深圳华强" in text
         assert "净卖出最高贵州茅台" in text
+
+    def test_summary_counts_returned_rows_not_distinct_instruments(self):
+        items = [
+            DailyDetailItem(symbol="600001.SH", name="合成甲", trade_date="2026-12-02", net_buy_amount=8e7),
+            DailyDetailItem(symbol="600001.SH", name="合成甲", trade_date="2026-12-01", net_buy_amount=0),
+            DailyDetailItem(symbol="600002.SH", name="合成乙", trade_date="2026-12-02", net_buy_amount=-1e7),
+        ]
+
+        assert build_dragon_tiger_summary_text(items, [], [], [], []) == (
+            "所返回记录中：返回上榜明细 3 条，净买入最高合成甲(0.80亿)，净卖出最高合成乙(0.10亿)"
+        )
+        assert build_dragon_tiger_summary_text(items[:2], [], [], [], []) == (
+            "所返回记录中：返回上榜明细 2 条，净买入最高合成甲(0.80亿)"
+        )
+
+    @pytest.mark.parametrize("other_code", ["", "113000.SH"])
+    def test_summary_only_counts_rows_for_unknown_or_nonstock_code(self, other_code):
+        items = [
+            DailyDetailItem(symbol="600001.SH", name="合成甲"),
+            DailyDetailItem(symbol=other_code, name="其他证券"),
+        ]
+
+        text = build_dragon_tiger_summary_text(items, [], [], [], [])
+        assert text == "所返回记录中：返回上榜明细 2 条"
 
     def test_institution(self):
         inst = [

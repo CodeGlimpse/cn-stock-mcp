@@ -161,7 +161,7 @@ def build_dragon_tiger_summary_text(
     if daily:
         net_buy_pos = [d for d in daily if d.net_buy_amount is not None and d.net_buy_amount > 0]
         net_buy_neg = [d for d in daily if d.net_buy_amount is not None and d.net_buy_amount < 0]
-        parts.append(f"上榜{len(daily)}只")
+        parts.append(f"返回上榜明细 {len(daily)} 条")
         if net_buy_pos:
             top = max(net_buy_pos, key=lambda row: row.net_buy_amount)
             parts.append(f"净买入最高{top.name}({top.net_buy_amount / 1e8:.2f}亿)")
