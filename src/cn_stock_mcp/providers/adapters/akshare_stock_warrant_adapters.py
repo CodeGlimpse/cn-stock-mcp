@@ -37,6 +37,14 @@ def adapt_option_row(row: dict) -> OptionItem:
     )
 
 
+
+def has_option_quote_observation(row: dict) -> bool:
+    item = adapt_option_row(row)
+    return any(value is not None for value in (
+        item.latest_price, item.change_pct, item.change_amt, item.volume, item.open_interest,
+    ))
+
+
 def build_warrant_summary(etf: list, commodity: list, index: list) -> str:
     parts = []
     if etf:

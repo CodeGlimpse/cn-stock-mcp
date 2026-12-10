@@ -1,6 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from pydantic import BaseModel
+
+
+
+@dataclass(frozen=True)
+class PartialEtfOptionSample:
+    """Observed quote rows from a sampler stopped by a transport failure."""
+
+    rows: list[dict]
+    attempted: int
+    not_attempted: int
 
 
 class OptionItem(BaseModel):

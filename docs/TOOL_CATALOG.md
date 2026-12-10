@@ -6048,8 +6048,10 @@ Get option snapshots: a limited ETF quote sample; commodity and index options re
 Provider route: `akshare`; fallback: `none`
 
 多分段请求中，失败的分段不会抹掉其他分段已经返回的期权数据。
-`section_status` 只含请求的分段：`ok` 有返回记录，`empty` 为已响应但未返回记录，`error` 为不可用。
+`section_status` 只含请求的分段：`ok` 有返回记录，`empty` 为已响应但未返回记录，`error` 为不可用；ETF 采样有已取得的行情但提前停止时为 `partial`。
 `partial_failure` 和 `errors` 说明部分不可用；不可用分段的空数组和零条计数不代表市场没有合约。所有请求分段均失败时返回错误。已安装的 AKShare 版本缺少相应接口时，返回不可重试的 `PROVIDER_ENDPOINT_UNAVAILABLE`，不改用口径不同的数据源。
+
+ETF 行情采样中途遇到传输故障时，保留已取得的行情并标记 `partial_failure`；不重试或缓存这一结果。`etf_quote_coverage` 区分已尝试、已取得行情、失败尝试、没有确认行情的尝试和未尝试的合约数，统计的是本次有界采样，不是市场完整覆盖；请求的 `top_n` 不改变这组统计。
 
 最小示例：
 

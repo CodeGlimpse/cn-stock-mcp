@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover
 from cn_stock_mcp.app.models.bar import Bar, observed_trade_total
 from cn_stock_mcp.app.models.instrument import Instrument
 from cn_stock_mcp.app.models.quote import Quote
+from cn_stock_mcp.app.models.stock_warrant import PartialEtfOptionSample
 from cn_stock_mcp.providers.adapters.akshare_adapters import (
     adapt_akshare_fund_list_row,
     adapt_akshare_index_list_row,
@@ -60,6 +61,7 @@ from cn_stock_mcp.providers.adapters.akshare_northbound_adapters import (
     adapt_em_hist_row,
     build_daily_summary_from_flow_summary,
 )
+from cn_stock_mcp.providers.adapters.akshare_stock_warrant_adapters import has_option_quote_observation
 from cn_stock_mcp.app.models.capital_flow import CapitalFlowRecord, MarketFundFlowSummary, SectorFundFlowItem
 from cn_stock_mcp.app.models.financial import FinancialDetailItem, FinancialSnapshot, FinancialHistoryPoint
 from cn_stock_mcp.app.models.indicator import IndicatorPoint, IndicatorSeries
@@ -1805,7 +1807,7 @@ class AKShareProvider:
 
     # ── Stock Warrant (权证/期权) ──────────────────────────
 
-    def get_etf_option(self, symbol: str = "50ETF期权") -> list[dict]:
+    def get_etf_option(self, symbol: str = "50ETF期权") -> list[dict] | PartialEtfOptionSample:
         """Fetch a bounded ETF option snapshot using current Sina APIs.
 
         Recent AKShare releases removed ``option_sina_sse``.  The replacement
@@ -1854,8 +1856,20 @@ class AKShareProvider:
                 lib, "option_sse_realtime_sina", "option_sse_spot_price_sina",
             )
             rows: list[dict] = []
-            for code in list(combined_codes)[:20]:
-                frame = self._call_ak_quietly(endpoint, symbol=code)
+            bounded_codes = list(combined_codes)[:20]
+            for attempt, code in enumerate(bounded_codes, 1):
+                try:
+                    frame = self._call_ak_quietly(endpoint, symbol=code)
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
+                        requests.exceptions.ChunkedEncodingError) as exc:
+                    # Stop at the same failure as before. Do not treat proxy,
+                    # TLS configuration, or contract metadata as quote evidence.
+                    if isinstance(exc, (requests.exceptions.ProxyError, requests.exceptions.SSLError)):
+                        raise
+                    observed = [row for row in rows if has_option_quote_observation(row)]
+                    if not observed:
+                        raise
+                    return PartialEtfOptionSample(observed, attempt, len(bounded_codes) - attempt)
                 if frame is None:
                     continue
                 quote_fields: dict[str, object] = {}

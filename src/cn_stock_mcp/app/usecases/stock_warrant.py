@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from cn_stock_mcp.app.models.stock_warrant import OptionItem, StockWarrantResult
+from cn_stock_mcp.app.models.stock_warrant import OptionItem, PartialEtfOptionSample, StockWarrantResult
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.providers.errors import ProviderError
@@ -31,16 +31,24 @@ class StockWarrantUseCase:
 
         sections: dict[str, str] = {}
         failures: list[tuple[str, ProviderError]] = []
+        partial_etf: PartialEtfOptionSample | None = None
 
-        def load(section: str, cache_key: str, fetch: Callable[[], list[dict]]) -> list[OptionItem]:
+        def load(
+            section: str, cache_key: str, fetch: Callable[[], list[dict] | PartialEtfOptionSample],
+        ) -> list[OptionItem]:
+            nonlocal partial_etf
             if section not in include:
                 return []
             try:
                 raw_rows = self.cache.get(cache_key)
                 if raw_rows is None:
                     raw_rows = fetch()
-                    items = [adapt_option_row(row) for row in raw_rows]
-                    self.cache.set(cache_key, raw_rows)
+                    if isinstance(raw_rows, PartialEtfOptionSample):
+                        items = [adapt_option_row(row) for row in raw_rows.rows]
+                        partial_etf = raw_rows
+                    else:
+                        items = [adapt_option_row(row) for row in raw_rows]
+                        self.cache.set(cache_key, raw_rows)
                 else:
                     items = [adapt_option_row(row) for row in raw_rows]
             except Exception as exc:
@@ -53,7 +61,10 @@ class StockWarrantUseCase:
                     retryable=isinstance(exc, ProviderError) and exc.retryable,
                 )))
                 return []
-            sections[section] = "ok" if items else "empty"
+            if section == "etf_option" and partial_etf is not None:
+                sections[section] = "partial"
+            else:
+                sections[section] = "ok" if items else "empty"
             return items[:top_n] if top_n else items
 
         etf = load("etf_option", f"warrant:etf:{etf_type}", lambda: provider.get_etf_option(symbol=etf_type))
@@ -69,6 +80,9 @@ class StockWarrantUseCase:
                 summary = "已响应的期权分段未返回观测"
             summary += "；部分请求分段不可用：" + "、".join(name for name, _ in failures)
 
+        if partial_etf is not None:
+            summary += "；ETF期权采样因传输中断提前停止，仅包含已取得的行情"
+
         result = StockWarrantResult(
             etf_option=etf,
             etf_option_count=len(etf),
@@ -78,10 +92,10 @@ class StockWarrantUseCase:
             index_option_count=len(index),
             summary=summary,
         )
-        return {
+        payload = {
             **result.model_dump(),
             "section_status": sections,
-            "partial_failure": bool(failures),
+            "partial_failure": bool(failures) or partial_etf is not None,
             "errors": [
                 {
                     "section": section, "error_code": error.code, "message": error.message,
@@ -90,3 +104,17 @@ class StockWarrantUseCase:
                 for section, error in failures
             ],
         }
+        if partial_etf is not None:
+            payload["etf_quote_coverage"] = {
+                "attempted": partial_etf.attempted,
+                "observed_quotes": len(partial_etf.rows),
+                "failed_attempts": 1,
+                "unobserved_attempts": partial_etf.attempted - len(partial_etf.rows) - 1,
+                "not_attempted": partial_etf.not_attempted,
+            }
+            payload["errors"].append({
+                "section": "etf_option", "error_code": "PROVIDER_UNAVAILABLE",
+                "message": "ETF quote sampling stopped after a transport error",
+                "retryable": True, "provider": "akshare",
+            })
+        return payload
