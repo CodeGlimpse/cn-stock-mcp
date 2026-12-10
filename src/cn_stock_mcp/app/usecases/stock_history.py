@@ -26,6 +26,17 @@ def _calendar_day_bound(value: str | None) -> date | None:
     return None
 
 
+def _intraday_clock_bound(value: str | None) -> datetime | None:
+    # Zhitu documents minute bounds as Shanghai YYYYMMDDhhmmss.
+    if value is None or len(value) != 14 or not value.isascii() or not value.isdigit():
+        return None
+    try:
+        parsed = datetime.strptime(value, "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+    return as_shanghai_time(parsed)
+
+
 def _observed_bar_time(item, *, allow_date_only: bool = True) -> datetime | None:
     value = item.get("time") if isinstance(item, Mapping) else getattr(item, "time", None)
     if not isinstance(value, str):
@@ -100,14 +111,17 @@ class StockHistoryUseCase:
         start = date.fromisoformat(request.start_date) if bounded_daily and request.start_date else None
         end = date.fromisoformat(request.end_date) if bounded_daily and request.end_date else None
         bounded_intraday = False
+        start_clock = end_clock = None
         if intraday and (request.start_date or request.end_date):
             start = _calendar_day_bound(request.start_date)
             end = _calendar_day_bound(request.end_date)
-            # Leave other literals and the provider's other interval behavior
-            # alone. This check applies only to explicit calendar-day bounds.
+            start_clock = _intraday_clock_bound(request.start_date)
+            end_clock = _intraday_clock_bound(request.end_date)
+            # Only verify recognized day/clock bounds; other literals keep
+            # the provider's established behavior.
             bounded_intraday = (
-                (request.start_date is None or start is not None)
-                and (request.end_date is None or end is not None)
+                (request.start_date is None or start is not None or start_clock is not None)
+                and (request.end_date is None or end is not None or end_clock is not None)
             )
         excluded_rows = duplicate_rows = conflicting_attempts = unobserved_rows = 0
 
@@ -131,8 +145,13 @@ class StockHistoryUseCase:
                 matched = []
                 for row in rows:
                     observed = _observed_bar_time(row, allow_date_only=False)
-                    day = observed.date() if observed is not None else None
-                    if day is None or (start and day < start) or (end and day > end):
+                    if (
+                        observed is None
+                        or (start is not None and observed.date() < start)
+                        or (end is not None and observed.date() > end)
+                        or (start_clock is not None and observed < start_clock)
+                        or (end_clock is not None and observed > end_clock)
+                    ):
                         excluded_rows += 1
                         continue
                     matched.append(row)
@@ -228,13 +247,20 @@ class StockHistoryUseCase:
             }
 
         if bounded_daily or bounded_intraday:
-            meta["date_scope"] = {
+            scope = {
                 "basis": "observed_daily_bar_date" if bounded_daily else "observed_intraday_bar_timestamp_date",
                 "timezone": "Asia/Shanghai",
                 "start_date": start.isoformat() if start else None,
                 "end_date": end.isoformat() if end else None,
                 "excluded_rows_across_attempts": excluded_rows,
             }
+            if bounded_intraday and (start_clock is not None or end_clock is not None):
+                scope.update(
+                    basis="observed_intraday_bar_timestamp",
+                    start_timestamp=start_clock.isoformat() if start_clock else None,
+                    end_timestamp=end_clock.isoformat() if end_clock else None,
+                )
+            meta["date_scope"] = scope
 
         if unobserved_rows:
             meta["unobserved_daily_rows_across_attempts"] = unobserved_rows
