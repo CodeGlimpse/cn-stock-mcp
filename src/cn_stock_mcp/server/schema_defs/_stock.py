@@ -113,6 +113,17 @@ class StockHistoryRequest(BaseModel):
         return self
 
 
+def _validate_stock_review_dates(
+    trade_date: str | None, start_date: str | None, end_date: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    trade_date, start_date, end_date = validate_date_range(
+        trade_date, start_date, end_date, default_to_today=False
+    )
+    if not (trade_date or start_date or end_date):
+        trade_date = as_shanghai_time().date().isoformat()
+    return trade_date, start_date, end_date
+
+
 class StockReviewRequest(BaseModel):
     symbol: str
     trade_date: str | None = None
@@ -123,7 +134,7 @@ class StockReviewRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
-        self.trade_date, self.start_date, self.end_date = validate_date_range(
+        self.trade_date, self.start_date, self.end_date = _validate_stock_review_dates(
             self.trade_date, self.start_date, self.end_date
         )
         return self
@@ -146,7 +157,7 @@ class StockReviewBatchRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_request(self):
-        self.trade_date, self.start_date, self.end_date = validate_date_range(
+        self.trade_date, self.start_date, self.end_date = _validate_stock_review_dates(
             self.trade_date, self.start_date, self.end_date
         )
         return self
