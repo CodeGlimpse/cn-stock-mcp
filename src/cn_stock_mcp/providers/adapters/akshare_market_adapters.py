@@ -17,6 +17,22 @@ def _to_float(value):
         return None
 
 
+def _first_observed_quote_metric(row: dict, *keys: str) -> float | None:
+    # A zero can be an observed change, activity amount, ratio or valuation
+    # metric. Pick by evidence rather than the truthiness of a source value.
+    for key in keys:
+        value = row.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            observed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isfinite(observed):
+            return observed
+    return None
+
+
 def adapt_akshare_quote_row(row: dict, symbol: str, sec_type: str) -> Quote:
     return Quote(
         symbol=symbol,
@@ -30,14 +46,14 @@ def adapt_akshare_quote_row(row: dict, symbol: str, sec_type: str) -> Quote:
         high=_to_float(row.get("最高") or row.get("high")),
         low=_to_float(row.get("最低") or row.get("low")),
         prev_close=_to_float(row.get("昨收") or row.get("prev_close")),
-        change=_to_float(row.get("涨跌额") or row.get("change")),
-        change_percent=_to_float(row.get("涨跌幅") or row.get("change_percent")),
-        amplitude=_to_float(row.get("振幅") or row.get("amplitude")),
-        volume=_to_float(row.get("成交量") or row.get("volume")),
-        turnover=_to_float(row.get("成交额") or row.get("turnover")),
-        turnover_rate=_to_float(row.get("换手率") or row.get("turnover_rate")),
+        change=_first_observed_quote_metric(row, "涨跌额", "change"),
+        change_percent=_first_observed_quote_metric(row, "涨跌幅", "change_percent"),
+        amplitude=_first_observed_quote_metric(row, "振幅", "amplitude"),
+        volume=_first_observed_quote_metric(row, "成交量", "volume"),
+        turnover=_first_observed_quote_metric(row, "成交额", "turnover"),
+        turnover_rate=_first_observed_quote_metric(row, "换手率", "turnover_rate"),
         pe=_to_float(row.get("市盈率-动态") or row.get("市盈率") or row.get("pe")),
-        pb=_to_float(row.get("市净率") or row.get("pb")),
+        pb=_first_observed_quote_metric(row, "市净率", "pb"),
         market_cap=_to_float(row.get("总市值") or row.get("market_cap")),
         float_market_cap=_to_float(row.get("流通市值") or row.get("float_market_cap")),
         timestamp=normalize_time_string(row.get("时间") or row.get("timestamp")),
