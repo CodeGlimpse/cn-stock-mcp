@@ -1,6 +1,8 @@
 """Tests for disclosure_calendar usecase with mocked provider."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cn_stock_mcp.app.usecases.disclosure_calendar import DisclosureCalendarUseCase
 from cn_stock_mcp.server.schemas import DisclosureCalendarRequest
 
@@ -179,3 +181,37 @@ def test_disclosure_date_malformed_revision_and_actual_are_not_evidence():
     assert item.first_schedule == "2026-04-09"
     assert item.latest_schedule == "2026-04-10"
     assert item.change_3 is None and item.actual_date is None
+
+
+@pytest.mark.parametrize(("shanghai_time", "expected"), [
+    ("2026-04-30T23:55:00+08:00", "2025年报"),
+    ("2026-05-01T00:05:00+08:00", "2026一季"),
+    ("2026-10-31T23:55:00+08:00", "2026三季"),
+    ("2026-11-01T00:05:00+08:00", "2026年报"),
+])
+def test_disclosure_calendar_auto_period_uses_shanghai_month(monkeypatch, shanghai_time, expected):
+    from datetime import datetime
+
+    from cn_stock_mcp.server.schema_defs import _market
+
+    calls = []
+
+    def market_clock():
+        calls.append(True)
+        return datetime.fromisoformat(shanghai_time)
+
+    monkeypatch.setattr(_market, "as_shanghai_time", market_clock, raising=False)
+    assert DisclosureCalendarRequest().period == expected
+    assert DisclosureCalendarRequest(period="auto").period == expected
+    assert calls == [True, True]
+
+
+def test_disclosure_calendar_explicit_period_ignores_auto_clock(monkeypatch):
+    from cn_stock_mcp.server.schema_defs import _market
+
+    def unexpected_clock():
+        pytest.fail("explicit reporting period must not use the auto clock")
+
+    monkeypatch.setattr(_market, "as_shanghai_time", unexpected_clock, raising=False)
+    request = DisclosureCalendarRequest(period="2026半年", market="沪市", status="pending", top_n=1)
+    assert (request.period, request.market, request.status, request.top_n) == ("2026半年", "沪市", "pending", 1)

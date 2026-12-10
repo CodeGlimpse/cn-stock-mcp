@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.infra.time_utils import normalize_calendar_date
 
 from ._helpers import dedupe_include, validate_date_order, validate_date_range
@@ -214,8 +215,7 @@ class DisclosureCalendarRequest(BaseModel):
     @model_validator(mode="after")
     def validate_period(self):
         if self.period == "auto":
-            from datetime import date
-            today = date.today()
+            today = as_shanghai_time().date()
             year = today.year
             month = today.month
             if month <= 4:
