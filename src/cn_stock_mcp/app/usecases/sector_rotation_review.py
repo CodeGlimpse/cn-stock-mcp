@@ -12,6 +12,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     SENTIMENT_SCORE_SCHEMA,
     build_sentiment_payload,
 )
+from cn_stock_mcp.app.services.review_sessions import summarize_reviewed_sessions
 from cn_stock_mcp.app.usecases.sector_review import SectorReviewUseCase
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.errors import ProviderError
@@ -111,13 +112,27 @@ class SectorRotationReviewUseCase:
             summary = self._build_summary(sorted_items, request.sector_type, stats, sentiment, rotation, structure, buckets)
             effective_mode = sorted_items[0].get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
 
+        trade_date = sorted_items[0].get("trade_date") if effective_mode != "range_review" else None
+        date_evidence = None
+        if effective_mode == "trade_date_review":
+            # A display sort does not make the first sector's session common
+            # to all sectors that contribute to these statistics.
+            trade_date, date_evidence = summarize_reviewed_sessions(sorted_items)
+            date_evidence.update(
+                basis="returned_sector_review_trade_dates", reviewed_sector_count=len(sorted_items),
+            )
+            if date_evidence["status"] == "mixed":
+                summary += "各板块实际复盘交易日不一致，汇总和排名不能视为同日比较。"
+            elif date_evidence["status"] != "agreed":
+                summary += "无法确认统一的实际复盘交易日，汇总和排名不能视为同日比较。"
+
         partial_failure = bool(errors) or any(item.get("partial_failure") for item in sorted_items)
 
         return {
             "subject_type": "sector_rotation",
             "subject_name": f"{request.sector_type}_sector_set",
             "mode": effective_mode,
-            "trade_date": sorted_items[0].get("trade_date") if effective_mode != "range_review" else None,
+            "trade_date": trade_date,
             "requested_trade_date": request.trade_date if effective_mode != "range_review" else None,
             "start_date": sorted_items[0].get("start_date") if effective_mode == "range_review" else None,
             "end_date": sorted_items[0].get("end_date") if effective_mode == "range_review" else None,
@@ -144,6 +159,7 @@ class SectorRotationReviewUseCase:
             "partial_failure": partial_failure,
             "errors": errors,
             "meta": {
+                **({"trade_date_evidence": date_evidence} if date_evidence is not None else {}),
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,

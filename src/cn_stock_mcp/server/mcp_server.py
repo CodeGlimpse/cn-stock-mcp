@@ -282,6 +282,13 @@ class MCPServerStub(BaseModel):
                 review_meta = data.get("meta")
                 source_date = review_meta.get("source_date") if isinstance(review_meta, Mapping) else None
                 freshness = build_data_freshness({"meta": {"source_date": source_date}})
+            elif (
+                name == "sector_rotation_review" and isinstance(data, Mapping)
+                and data.get("mode") == "trade_date_review"
+            ):
+                # A nested member or benchmark date cannot stand in for a
+                # common verified date for the whole sector comparison.
+                freshness = build_data_freshness({"meta": {"source_date": data.get("trade_date")}})
             elif name == "sector_leaders" and isinstance(data, Mapping):
                 # The requested bounds and nested benchmark dates do not
                 # establish a common source date for the ranked sample.
