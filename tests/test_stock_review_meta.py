@@ -705,3 +705,59 @@ def test_range_review_reports_units_only_for_observed_volume_from_a_known_source
             assert "stats_units" not in output
         else:
             assert output["stats_units"] == {"avg_volume": expected}
+
+
+@pytest.mark.parametrize(("dashed", "alias"), [
+    ({"trade_date": "2026-05-02"}, {"trade_date": "20260502"}),
+    ({"trade_date": "2026-05-02"}, {"trade_date": "2026-W18-6"}),
+    ({"trade_date": "2026-05-01"}, {"trade_date": "20260501"}),
+    ({"start_date": "2026-04-26", "end_date": "2026-05-02"},
+     {"start_date": "20260426", "end_date": "2026-05-02"}),
+    ({"start_date": "2026-04-26", "end_date": "2026-05-01"},
+     {"start_date": "20260426", "end_date": "20260501"}),
+])
+def test_stock_review_canonicalizes_calendar_and_stock_history_requests(monkeypatch, dashed, alias):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.server.schemas import StockReviewRequest
+
+    uc = StockReviewUseCase()
+    uc.router = _CountingRouter()
+    uc.resolver = _Resolver()
+    uc.calendar_cache = CacheService()
+    uc.history_cache = CacheService()
+    uc.benchmark_cache = CacheService()
+    provider = uc.router.provider
+    real_calendar = provider.get_trading_calendar
+
+    def calendar(**kwargs):
+        result = real_calendar(**kwargs)
+        day = kwargs["date"]
+        if day == "2026-04-26":
+            result.update(is_trading_day=False, previous_trading_day="2026-04-24", next_trading_day="2026-04-28")
+        elif day == "2026-05-01":
+            result.update(is_trading_day=False, previous_trading_day="2026-04-30", next_trading_day="2026-05-02")
+        elif day not in {"2026-04-28", "2026-04-30", "2026-05-02"}:
+            result.update(is_trading_day=None)
+        return result
+
+    monkeypatch.setattr(provider, "get_trading_calendar", calendar)
+    request = StockReviewRequest(symbol="600519.SH", **alias)
+    # Direct composite consumers also call the use case without a request model.
+    alias_review = uc.execute(SimpleNamespace(**request.model_dump()))
+    assert any(call[0] == "stock" for call in provider.calls)
+    calls = [call for call in provider.calls if call[0] != "index"]
+    dashed_review = uc.execute(StockReviewRequest(symbol="600519.SH", **dashed))
+
+    # The synthetic benchmark can lack an endpoint, so it need not be
+    # cached. Compare its returned bar values, not the fixture object identity.
+    def by_value(review):
+        latest = review["benchmark"]["latest_bar"]
+        return {**review, "benchmark": {**review["benchmark"], "latest_bar": vars(latest) if latest else None}}
+
+    assert by_value(alias_review) == by_value(dashed_review)
+    assert [call for call in provider.calls if call[0] != "index"] == calls
+    checked_dates = [call[1] for call in calls if call[0] == "calendar"]
+    assert checked_dates == ([dashed["trade_date"]] if "trade_date" in dashed
+                             else [dashed["start_date"], dashed["end_date"]])

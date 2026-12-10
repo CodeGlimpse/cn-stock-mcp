@@ -57,8 +57,10 @@ class StockReviewUseCase:
         return self._execute_trade_date_review(resolved, request)
 
     def _execute_trade_date_review(self, resolved, request):
-        calendar = self._get_trading_calendar(market="CN", date=request.trade_date, recent_limit=20)
-        requested_trade_date = request.trade_date
+        # The request validator accepts compact dates, while calendar keys
+        # and daily observations use dashed dates. Normalize before lookup.
+        requested_trade_date = dt_date.fromisoformat(request.trade_date).isoformat()
+        calendar = self._get_trading_calendar(market="CN", date=requested_trade_date, recent_limit=20)
         effective_trade_date = requested_trade_date if calendar.get("is_trading_day") else calendar.get("previous_trading_day")
         if not effective_trade_date:
             raise ProviderError("INVALID_ARGUMENT", f"No effective trading day for {requested_trade_date}", retryable=False)
@@ -163,11 +165,13 @@ class StockReviewUseCase:
         }
 
     def _execute_range_review(self, resolved, request):
-        start_calendar = self._get_trading_calendar(market="CN", date=request.start_date, recent_limit=5)
-        end_calendar = self._get_trading_calendar(market="CN", date=request.end_date, recent_limit=5)
+        requested_start = dt_date.fromisoformat(request.start_date).isoformat()
+        requested_end = dt_date.fromisoformat(request.end_date).isoformat()
+        start_calendar = self._get_trading_calendar(market="CN", date=requested_start, recent_limit=5)
+        end_calendar = self._get_trading_calendar(market="CN", date=requested_end, recent_limit=5)
 
-        effective_start = request.start_date if start_calendar.get("is_trading_day") else start_calendar.get("next_trading_day")
-        effective_end = request.end_date if end_calendar.get("is_trading_day") else end_calendar.get("previous_trading_day")
+        effective_start = requested_start if start_calendar.get("is_trading_day") else start_calendar.get("next_trading_day")
+        effective_end = requested_end if end_calendar.get("is_trading_day") else end_calendar.get("previous_trading_day")
         if not effective_start or not effective_end or effective_start > effective_end:
             raise ProviderError("INVALID_ARGUMENT", "No effective trading range after calendar adjustment", retryable=False)
 
@@ -225,15 +229,15 @@ class StockReviewUseCase:
 
         summary = self._build_range_summary(
             symbol=resolved.symbol,
-            requested_start=request.start_date,
-            requested_end=request.end_date,
+            requested_start=requested_start,
+            requested_end=requested_end,
             effective_start=effective_start,
             effective_end=effective_end,
             observed_start=observed_start,
             observed_end=observed_end,
             stats=stats,
             benchmark=benchmark,
-            adjusted=(effective_start != request.start_date or effective_end != request.end_date),
+            adjusted=(effective_start != requested_start or effective_end != requested_end),
         )
 
         return {
@@ -241,8 +245,8 @@ class StockReviewUseCase:
             "mode": "range_review",
             "start_date": effective_start,
             "end_date": effective_end,
-            "requested_start_date": request.start_date,
-            "requested_end_date": request.end_date,
+            "requested_start_date": requested_start,
+            "requested_end_date": requested_end,
             "latest_bar": latest,
             "stats": stats,
             **({"stats_units": {"avg_volume": avg_volume_unit}} if avg_volume_unit else {}),
@@ -265,11 +269,11 @@ class StockReviewUseCase:
                     "end_observed": end_observed,
                 },
                 "calendar": {
-                    "requested_start_date": request.start_date,
-                    "requested_end_date": request.end_date,
+                    "requested_start_date": requested_start,
+                    "requested_end_date": requested_end,
                     "effective_start_date": effective_start,
                     "effective_end_date": effective_end,
-                    "adjusted_range": effective_start != request.start_date or effective_end != request.end_date,
+                    "adjusted_range": effective_start != requested_start or effective_end != requested_end,
                 },
                 "history": {
                     "daily": daily_meta,
