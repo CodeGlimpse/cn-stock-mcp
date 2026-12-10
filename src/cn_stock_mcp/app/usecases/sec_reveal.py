@@ -5,6 +5,7 @@ from datetime import date
 from cn_stock_mcp.app.models.sec_reveal import SecRevealResult
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
+from cn_stock_mcp.infra.time_utils import normalize_qualified_search_symbol, normalize_symbol
 from cn_stock_mcp.providers.adapters.akshare_sec_reveal_adapters import (
     adapt_active_broker_row,
     adapt_institution_detail_row,
@@ -13,6 +14,7 @@ from cn_stock_mcp.providers.adapters.akshare_sec_reveal_adapters import (
     build_sec_reveal_summary,
 )
 from cn_stock_mcp.providers.adapters.broker_tags import summarize_broker_tags
+from cn_stock_mcp.providers.errors import ProviderError
 
 
 class SecRevealUseCase:
@@ -26,6 +28,20 @@ class SecRevealUseCase:
 
     def execute(self, request) -> dict:
         include = request.include
+        if request.symbol and {"stock_seat_detail", "institution_detail", "institution_trace"}.intersection(include):
+            qualified = normalize_qualified_search_symbol(request.symbol)
+            if qualified is not None:
+                code = qualified.split(".", 1)[0]
+                known_stock = normalize_symbol(code)
+                if known_stock != code and qualified != known_stock:
+                    # These endpoints and local filters use the bare
+                    # security code; a conflicting exchange would silently
+                    # query or reuse the other security's seats.
+                    raise ProviderError(
+                        "INVALID_ARGUMENT",
+                        "The explicit exchange conflicts with the recognized stock code for this seat lookup",
+                        retryable=False,
+                    )
         trade_date = request.trade_date or date.today().strftime("%Y%m%d")
         # An end-only active-broker request names one session, just like
         # start-only. A supplied trade_date still supplies the range start.
