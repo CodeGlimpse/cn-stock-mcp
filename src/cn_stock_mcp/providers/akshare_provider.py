@@ -458,6 +458,22 @@ class AKShareProvider:
         self._kc_spot_cache = (now, code_map)
         return code_map
 
+    @staticmethod
+    def _require_observed_quote(quote: Quote, *, route: str) -> Quote:
+        # A listed security's name is not quote evidence. Zero is observed
+        # when the provider supplies it as a finite market value.
+        market_values = (
+            quote.price, quote.open, quote.high, quote.low, quote.prev_close,
+            quote.change, quote.change_percent, quote.amplitude, quote.volume,
+            quote.turnover, quote.turnover_rate, quote.pe, quote.pb,
+            quote.market_cap, quote.float_market_cap,
+        )
+        if not any(value is not None and isfinite(value) for value in market_values):
+            raise ProviderError(
+                "PROVIDER_EMPTY", f"AKShare {route} quote has no usable market values for {quote.symbol}", retryable=True,
+            )
+        return quote
+
     def get_quote(self, symbol: str, sec_type: str):
         normalized = normalize_symbol(symbol)
         code = normalized.split(".", 1)[0]
@@ -470,27 +486,14 @@ class AKShareProvider:
             row = spot_map.get(code)
             if row is None:
                 raise ProviderError("UNSUPPORTED_MARKET", f"AKShare BJ quote: code {code} not found in spot data", retryable=False)
-            quote = adapt_akshare_quote_row(row, normalized, sec_type)
-            # A listed security's name is not evidence that EastMoney
-            # supplied a quote. Count any finite market value, including zero.
-            market_values = (
-                quote.price, quote.open, quote.high, quote.low, quote.prev_close,
-                quote.change, quote.change_percent, quote.amplitude, quote.volume,
-                quote.turnover, quote.turnover_rate, quote.pe, quote.pb,
-                quote.market_cap, quote.float_market_cap,
-            )
-            if not any(value is not None and isfinite(value) for value in market_values):
-                raise ProviderError(
-                    "PROVIDER_EMPTY", f"AKShare BJ quote has no usable market values for {normalized}", retryable=True,
-                )
-            return quote
+            return self._require_observed_quote(adapt_akshare_quote_row(row, normalized, sec_type), route="BJ")
 
         if sec_type == "stock" and code.startswith("688"):
             spot_map = self._get_kc_spot_map()
             row = spot_map.get(code)
             if row is None:
                 raise ProviderError("UNSUPPORTED_MARKET", f"AKShare KC quote: code {code} not found in spot data", retryable=False)
-            return adapt_akshare_quote_row(row, normalized, sec_type)
+            return self._require_observed_quote(adapt_akshare_quote_row(row, normalized, sec_type), route="KC")
 
         raise ProviderError("UNSUPPORTED_SEC_TYPE", "AKShare quote not implemented for this sec_type/market", retryable=False)
 
