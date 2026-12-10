@@ -81,15 +81,22 @@ class CapitalFlowUseCase:
         descending: bool,
         top_n: int | None,
     ) -> list[SectorFundFlowItem]:
-        key_map = {
-            "net_amount": lambda x: x.net_amount or 0.0,
-            "inflow": lambda x: x.inflow or 0.0,
-            "outflow": lambda x: x.outflow or 0.0,
-            "sector_change_percent": lambda x: x.sector_change_percent or 0.0,
-            "company_count": lambda x: x.company_count or 0,
+        sort_fields = {
+            "net_amount", "inflow", "outflow", "sector_change_percent", "company_count",
         }
-        key_fn = key_map.get(sort_by, key_map["net_amount"])
-        items_sorted = sorted(items, key=key_fn, reverse=descending)
+        sort_field = sort_by if sort_by in sort_fields else "net_amount"
+        observed: list[tuple[SectorFundFlowItem, float]] = []
+        unknown: list[SectorFundFlowItem] = []
+        for item in items:
+            amount = observed_flow_amount(getattr(item, sort_field))
+            if amount is None:
+                unknown.append(item)
+            else:
+                observed.append((item, amount))
+        # Zero is a recorded value; missing values always follow recorded
+        # values, regardless of the direction requested by the caller.
+        observed.sort(key=lambda pair: pair[1], reverse=descending)
+        items_sorted = [item for item, _ in observed] + unknown
         if top_n:
             items_sorted = items_sorted[:top_n]
         return items_sorted
@@ -99,22 +106,35 @@ class CapitalFlowUseCase:
     ) -> str:
         if not items:
             return "无板块资金流向数据"
-        inflow_sectors = [it for it in items if it.net_amount is not None and it.net_amount > 0]
-        outflow_sectors = [it for it in items if it.net_amount is not None and it.net_amount < 0]
+        observed = [
+            (item.sector_name, amount)
+            for item in items
+            if (amount := observed_flow_amount(item.net_amount)) is not None
+        ]
+        # The displayed rows may be sorted or limited by another metric.
+        # Rank net flows only within those rows, independently of their order.
+        inflows = sorted((pair for pair in observed if pair[1] > 0), key=lambda pair: pair[1], reverse=True)
+        outflows = sorted((pair for pair in observed if pair[1] < 0), key=lambda pair: pair[1])
 
-        def display(item: SectorFundFlowItem) -> str:
+        def display(name: str, amount: float) -> str:
             if amount_unit_verified:
-                return f"{item.sector_name}({item.net_amount:.1f}亿)"
-            return item.sector_name
+                return f"{name}({amount:.1f}亿)"
+            return name
 
         parts = []
-        if inflow_sectors:
-            top3 = ", ".join(display(item) for item in inflow_sectors[:3])
+        if inflows:
+            top3 = ", ".join(display(*pair) for pair in inflows[:3])
             parts.append(f"主力净流入前三: {top3}")
-        if outflow_sectors:
-            bot3 = ", ".join(display(item) for item in outflow_sectors[-3:])
+        if outflows:
+            bot3 = ", ".join(display(*pair) for pair in outflows[:3])
             parts.append(f"主力净流出前三: {bot3}")
-        summary = "; ".join(parts) if parts else "板块资金流向数据暂无显著方向"
+        if not observed:
+            parts.append("主力净额不可用，无法判断流向")
+        elif not parts:
+            parts.append("已披露的主力净额均为零")
+        if observed and len(observed) < len(items):
+            parts.append(f"{len(items) - len(observed)} 条主力净额不可用")
+        summary = "返回样本：" + "；".join(parts)
         if not amount_unit_verified:
             summary += "；备用数据源金额单位未核实，摘要不显示金额"
         return summary
