@@ -123,34 +123,44 @@ def adapt_akshare_sector_fund_flow_rank(row: dict) -> SectorFundFlowItem:
     )
 
 
-def summarize_market_fund_flow_day(
-    records: list[CapitalFlowRecord], day: str,
-) -> tuple[MarketFundFlowSummary, tuple[str, ...]]:
+def reconcile_capital_flow_day_fields(
+    records: list[CapitalFlowRecord], day: str, fields: tuple[str, ...],
+) -> tuple[dict[str, float | None], tuple[str, ...]]:
     """Resolve each same-day field independently, without assuming revision order."""
     observations = [record for record in records if record.date == day]
+    resolved: dict[str, float | None] = {}
     conflicts: list[str] = []
-
-    def reconcile(field: str) -> float | None:
+    for field in fields:
         values = {
             amount for record in observations
             if (amount := observed_flow_amount(getattr(record, field))) is not None
         }
         if len(values) > 1:
             conflicts.append(field)
-            return None
-        return next(iter(values), None)
+            resolved[field] = None
+        else:
+            resolved[field] = next(iter(values), None)
+    return resolved, tuple(conflicts)
 
-    main = reconcile("main_net_inflow")
+
+def summarize_market_fund_flow_day(
+    records: list[CapitalFlowRecord], day: str,
+) -> tuple[MarketFundFlowSummary, tuple[str, ...]]:
+    values, conflicts = reconcile_capital_flow_day_fields(
+        records, day, ("main_net_inflow", "main_net_inflow_pct", "super_large_net_inflow",
+                       "large_net_inflow", "medium_net_inflow", "small_net_inflow"),
+    )
+    main = values["main_net_inflow"]
     summary = MarketFundFlowSummary(
         total_main_net_inflow=main,
-        avg_main_net_inflow_pct=reconcile("main_net_inflow_pct"),
-        total_super_large_net_inflow=reconcile("super_large_net_inflow"),
-        total_large_net_inflow=reconcile("large_net_inflow"),
-        total_medium_net_inflow=reconcile("medium_net_inflow"),
-        total_small_net_inflow=reconcile("small_net_inflow"),
+        avg_main_net_inflow_pct=values["main_net_inflow_pct"],
+        total_super_large_net_inflow=values["super_large_net_inflow"],
+        total_large_net_inflow=values["large_net_inflow"],
+        total_medium_net_inflow=values["medium_net_inflow"],
+        total_small_net_inflow=values["small_net_inflow"],
         main_inflow_direction=classify_main_net_flow(main),
     )
-    return summary, tuple(conflicts)
+    return summary, conflicts
 
 
 def build_market_fund_flow_summary(records: list[CapitalFlowRecord]) -> MarketFundFlowSummary:

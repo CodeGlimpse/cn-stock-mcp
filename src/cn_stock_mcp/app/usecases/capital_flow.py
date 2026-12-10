@@ -9,7 +9,7 @@ from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.app.models.capital_flow import CapitalFlowRecord, MarketFundFlowSummary, SectorFundFlowItem
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.adapters.akshare_capital_flow_adapters import (
-    classify_main_net_flow, observed_flow_amount, summarize_market_fund_flow_day,
+    classify_main_net_flow, observed_flow_amount, reconcile_capital_flow_day_fields, summarize_market_fund_flow_day,
 )
 from cn_stock_mcp.providers.errors import ProviderError
 
@@ -161,6 +161,8 @@ class CapitalFlowUseCase:
         sector_amount_unit_verified: bool = True,
         undated_history_rows: int = 0,
         market_conflicts: tuple[str, ...] = (),
+        individual_net_values: dict[str, float | None] | None = None,
+        individual_conflicts: tuple[str, ...] = (),
     ) -> str:
         def amount_text(value: float | None) -> str:
             amount = observed_flow_amount(value)
@@ -178,6 +180,19 @@ class CapitalFlowUseCase:
             observed = observed_flow_amount(value)
             return f"{observed:.2f}%" if observed is not None else "N/A"
 
+        def conflicts_text(conflicts: tuple[str, ...]) -> str:
+            if not conflicts:
+                return ""
+            labels = {
+                "main_net_inflow": "主力净额",
+                "main_net_inflow_pct": "主力净额占比",
+                "super_large_net_inflow": "超大单净额",
+                "large_net_inflow": "大单净额",
+                "medium_net_inflow": "中单净额",
+                "small_net_inflow": "小单净额",
+            }
+            return "；同日记录冲突，未采用：" + "、".join(labels[field] for field in conflicts)
+
         if flow_type == "market":
             if not summary or not records:
                 if undated_history_rows:
@@ -189,17 +204,7 @@ class CapitalFlowUseCase:
                 f"超大单{amount_text(summary.total_super_large_net_inflow)}，"
                 f"大单{amount_text(summary.total_large_net_inflow)}"
             )
-            if market_conflicts:
-                labels = {
-                    "main_net_inflow": "主力净额",
-                    "main_net_inflow_pct": "主力净额占比",
-                    "super_large_net_inflow": "超大单净额",
-                    "large_net_inflow": "大单净额",
-                    "medium_net_inflow": "中单净额",
-                    "small_net_inflow": "小单净额",
-                }
-                text += "；同日记录冲突，未采用：" + "、".join(labels[field] for field in market_conflicts)
-            return text
+            return text + conflicts_text(market_conflicts)
 
         if flow_type in ("industry", "concept"):
             if not sector_items:
@@ -211,10 +216,12 @@ class CapitalFlowUseCase:
                 if undated_history_rows:
                     return f"未找到符合查询条件且日期可确认的{symbol or '个股'}资金流记录，无法判断流向"
                 return f"{symbol or '个股'}资金流向数据暂无"
-            latest = records[-1]
+            values = individual_net_values or {}
             return (
-                f"{symbol or '个股'} {latest.date} 主力资金{main_flow_text(latest.main_net_inflow)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
-                f"超大单{amount_text(latest.super_large_net_inflow)}"
+                f"{symbol or '个股'} {records[-1].date} 主力资金{main_flow_text(values.get('main_net_inflow'))}"
+                f"（占比{ratio_text(values.get('main_net_inflow_pct'))}），"
+                f"超大单{amount_text(values.get('super_large_net_inflow'))}"
+                + conflicts_text(individual_conflicts)
             )
 
         return "资金流向数据暂无"
@@ -246,6 +253,8 @@ class CapitalFlowUseCase:
         undated_history_rows = 0
         summary: MarketFundFlowSummary | None = None
         market_conflicts: tuple[str, ...] = ()
+        individual_net_values: dict[str, float | None] = {}
+        individual_conflicts: tuple[str, ...] = ()
         sector_items: list[SectorFundFlowItem] | None = None
 
         started_at = time.perf_counter()
@@ -265,6 +274,12 @@ class CapitalFlowUseCase:
                     raise ValueError("symbol is required when flow_type=individual")
                 history = provider.get_individual_capital_flow(symbol=symbol, limit=None)
                 records, undated_history_rows = self._select_dated_records(history, start_date, end_date, limit)
+                if records:
+                    # The latest selected day is already verified and in range.
+                    # Keep all its peers as evidence even when the row limit hides them.
+                    individual_net_values, individual_conflicts = reconcile_capital_flow_day_fields(
+                        history, records[-1].date, ("main_net_inflow", "main_net_inflow_pct", "super_large_net_inflow"),
+                    )
 
             elif flow_type in ("industry", "concept"):
                 sector_items = provider.get_sector_capital_flow(flow_type=flow_type)
@@ -290,6 +305,8 @@ class CapitalFlowUseCase:
             sector_amount_unit_verified=not sector_rank_fallback,
             undated_history_rows=undated_history_rows,
             market_conflicts=market_conflicts,
+            individual_net_values=individual_net_values,
+            individual_conflicts=individual_conflicts,
         )
         if undated_history_rows:
             summary_text += f"；{undated_history_rows} 条日期不可用记录未纳入判断"
@@ -306,7 +323,7 @@ class CapitalFlowUseCase:
             if summary is not None:
                 result["market_summary"] = summary
             if flow_type == "individual":
-                result["main_inflow_direction"] = classify_main_net_flow(records[-1].main_net_inflow) if records else None
+                result["main_inflow_direction"] = classify_main_net_flow(individual_net_values.get("main_net_inflow"))
 
         if flow_type in ("industry", "concept"):
             result["items"] = sector_items

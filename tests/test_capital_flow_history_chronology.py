@@ -27,7 +27,13 @@ def call_flow(request, monkeypatch, akshare_fixture_http):
         assert url.endswith("/api/qt/stock/fflow/daykline/get")
         assert params["secid"] == secid and params["lmt"] == "0"
         hits.append(url)
-        klines = [f"{day},{amount}," + ",".join(["1"] * 13) for day, amount in rows]
+        klines = []
+        for day, amount, *optional in rows:
+            rest = ["1"] * 13
+            if optional:
+                pct, super_large = optional
+                rest[3:5] = [str(super_large), str(pct)]
+            klines.append(f"{day},{amount}," + ",".join(rest))
         return SimpleNamespace(json=lambda: {"data": {"klines": klines}})
 
     akshare_fixture_http(sdk_module, get=get)
@@ -131,3 +137,53 @@ def test_reordering_keeps_returned_same_day_rows_in_source_order(call_flow):
         ("2026-12-08", 900_000_000), ("2026-12-08", -200_000_000), ("2026-12-09", 0),
     ]
     assert direction == "neutral"
+
+
+@pytest.mark.parametrize("call_flow", ["individual"], indirect=True)
+@pytest.mark.parametrize(
+    ("latest", "expected_main", "expected_direction", "expected_summary"),
+    [
+        (
+            [(120_000_000, 2, 0), (-240_000_000, 3, 0)], [120_000_000, -240_000_000], None,
+            "占比N/A），超大单0.00亿；同日记录冲突，未采用：主力净额、主力净额占比",
+        ),
+        (
+            [(-240_000_000, 3, 0), (120_000_000, 2, 0)], [-240_000_000, 120_000_000], None,
+            "占比N/A），超大单0.00亿；同日记录冲突，未采用：主力净额、主力净额占比",
+        ),
+        (
+            [(0, 0, 120_000_000), ("", "", "")], [0, None], "neutral",
+            "主力资金净额为零（占比0.00%），超大单1.20亿",
+        ),
+        (
+            [("", "", ""), ("", "", "")], [None, None], None,
+            "主力资金方向未知（主力净额不可用）（占比N/A），超大单N/A",
+        ),
+        (
+            [(0, 0, 0), (0, 0, 120_000_000)], [0, 0], "neutral",
+            "主力资金净额为零（占比0.00%），超大单N/A；同日记录冲突，未采用：超大单净额",
+        ),
+    ],
+    ids=["conflict", "reversed", "zero-and-blank", "blank-with-older-value", "independent-field-conflict"],
+)
+def test_individual_summary_uses_same_day_evidence_before_output_limit(
+    call_flow, latest, expected_main, expected_direction, expected_summary,
+):
+    rows = [
+        ("2026-12-09", *latest[0]), ("2026-12-08", 900_000_000, 15, 700_000_000),
+        ("2026-12-09", *latest[1]), ("2026-12-10", -800_000_000, 9, 140_000_000),
+    ]
+    raw_amounts = [900_000_000, *expected_main]
+    for limit in (1, 3):
+        data, direction = call_flow(rows, end_date="20261209", limit=limit)
+        assert data["symbol"] == "600000.SH"
+        assert "market_summary" not in data
+        assert data["count"] == limit
+        assert [record["main_net_inflow"] for record in data["records"]] == raw_amounts[-limit:]
+        assert data["meta"]["history_date_evidence"]["latest_date"] == "2026-12-09"
+        assert direction == expected_direction
+        assert expected_summary in data["summary"]
+        assert "9.00亿" not in data["summary"] and "8.00亿" not in data["summary"]
+    prior, direction = call_flow(rows, end_date="2026-12-08", limit=1)
+    assert direction == "inflow" and "2026-12-08" in prior["summary"] and "9.00亿" in prior["summary"]
+    assert "同日记录冲突" not in prior["summary"]
