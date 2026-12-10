@@ -149,9 +149,9 @@ def adapt_akshare_market_pool_row(row: dict, pool_type: str) -> MarketPoolItem:
         symbol=symbol,
         name=str(row.get("名称") or row.get("name") or ""),
         price=_to_float(row.get("最新价") or row.get("price")),
-        change_percent=_to_float(row.get("涨跌幅") or row.get("change_percent")),
-        turnover=_to_float(row.get("成交额") or row.get("turnover")),
-        turnover_rate=_to_float(row.get("换手率") or row.get("转手率") or row.get("turnover_rate")),
+        change_percent=_first_observed_quote_metric(row, "涨跌幅", "change_percent"),
+        turnover=_first_observed_quote_metric(row, "成交额", "turnover"),
+        turnover_rate=_first_observed_quote_metric(row, "换手率", "转手率", "turnover_rate"),
         market_cap=_to_float(row.get("总市值") or row.get("market_cap")),
         float_market_cap=_to_float(row.get("流通市值") or row.get("float_market_cap")),
         extra={
