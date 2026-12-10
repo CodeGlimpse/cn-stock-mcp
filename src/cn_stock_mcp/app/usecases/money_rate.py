@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from cn_stock_mcp.app.models.money_rate import MoneyRateResult
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -10,23 +10,10 @@ from cn_stock_mcp.providers.adapters.akshare_money_rate_adapters import (
     adapt_repo_row,
     adapt_shibor_row,
     build_money_rate_summary_text,
+    parse_observation_day,
 )
 
 from cn_stock_mcp.providers.errors import ProviderError
-
-
-def _observation_day(value: object) -> date | None:
-    text = str(value).strip()
-    try:
-        if len(text) == 8 and text.isascii() and text.isdigit():
-            return date.fromisoformat(text)
-        if len(text) == 10 and text[4:5] == text[7:8] == "-":
-            return date.fromisoformat(text)
-        if len(text) > 10 and text[4:5] == text[7:8] == "-" and text[10] in {" ", "T"}:
-            return datetime.fromisoformat(text).date()
-    except ValueError:
-        pass
-    return None
 
 
 def _dated_rows(
@@ -36,7 +23,7 @@ def _dated_rows(
     # also pass through observations outside the requested calendar days.
     return [
         row for row in rows
-        if (day := _observation_day(row.get(date_key))) is not None
+        if (day := parse_observation_day(row.get(date_key))) is not None
         and (window is None or window[0] <= day <= window[1])
     ]
 

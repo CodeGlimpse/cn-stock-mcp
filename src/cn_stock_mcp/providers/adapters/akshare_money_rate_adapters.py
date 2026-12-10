@@ -1,12 +1,27 @@
 from __future__ import annotations
 
 import math
+from datetime import date, datetime
 
 from cn_stock_mcp.app.models.money_rate import (
     InterbankRateItem,
     RepoRateItem,
     ShiborItem,
 )
+
+
+def parse_observation_day(value: object) -> date | None:
+    text = str(value).strip()
+    try:
+        if len(text) == 8 and text.isascii() and text.isdigit():
+            return date.fromisoformat(text)
+        if len(text) == 10 and text[4:5] == text[7:8] == "-":
+            return date.fromisoformat(text)
+        if len(text) > 10 and text[4:5] == text[7:8] == "-" and text[10] in {" ", "T"}:
+            return datetime.fromisoformat(text).date()
+    except ValueError:
+        pass
+    return None
 
 
 def _to_float(value):
@@ -62,7 +77,7 @@ def adapt_repo_row(row: dict) -> RepoRateItem:
 
 
 def build_money_rate_summary_text(
-    shibor: list, interbank: list, repo: list,
+    shibor: list[ShiborItem], interbank: list[InterbankRateItem], repo: list[RepoRateItem],
 ) -> str:
     parts = []
     if shibor:
@@ -74,11 +89,23 @@ def build_money_rate_summary_text(
         latest = interbank[-1] if interbank else None
         if latest and latest.rate is not None:
             parts.append(f"拆借利率 {latest.rate}%")
-    if repo:
-        latest = repo[-1] if repo else None
-        if latest and latest.FR007 is not None:
-            parts.append(f"FR007 {latest.FR007}%")
-        parts.append(f"回购利率 {len(repo)} 日")
+    # The source may supply multiple rows for one day. Preserve those rows
+    # in the payload, but don't use their arbitrary order as rate evidence.
+    rates_by_day: dict[date, set[float]] = {}
+    for item in repo:
+        day = parse_observation_day(item.date)
+        if day is not None:
+            rates = rates_by_day.setdefault(day, set())
+            if item.FR007 is not None and math.isfinite(item.FR007):
+                rates.add(0.0 if item.FR007 == 0 else item.FR007)
+    if rates_by_day:
+        latest_day = max(rates_by_day)
+        latest_rates = rates_by_day[latest_day]
+        if len(latest_rates) == 1:
+            parts.append(f"FR007 {next(iter(latest_rates))}%")
+        elif len(latest_rates) > 1:
+            parts.append(f"FR007（{latest_day.isoformat()}）同日记录冲突")
+        parts.append(f"回购利率 {len(rates_by_day)} 日")
     if not parts:
         return "无货币市场利率数据"
     return "；".join(parts)

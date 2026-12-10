@@ -362,3 +362,60 @@ def test_money_rate_historical_repo_scope_is_checked_on_sdk_rows(
     assert all(row["FDR007"] == 0 for row in data["repo"])
     assert data["repo_count"] == len(expected_rates)
     assert data["summary"] == expected_summary
+
+
+@pytest.mark.parametrize("mode", ["latest", "hist"])
+@pytest.mark.parametrize(
+    ("older", "latest_rates", "expected_summary"),
+    [
+        (True, [0, 9.25], "FR007（2026-05-08）同日记录冲突；回购利率 2 日"),
+        (True, [9.25, 0], "FR007（2026-05-08）同日记录冲突；回购利率 2 日"),
+        (True, [0, 0], "FR007 0.0%；回购利率 2 日"),
+        (True, [0, None], "FR007 0.0%；回购利率 2 日"),
+        (False, [0, None], "FR007 0.0%；回购利率 1 日"),
+        (True, [None, None], "回购利率 2 日"),
+    ],
+    ids=["conflict", "reversed-conflict", "agree-zero", "zero-with-missing", "one-day", "missing-latest"],
+)
+def test_money_rate_repo_summary_uses_distinct_days_and_agreement(
+    akshare_fixture_http, akshare_fixture_csv, mode, older, latest_rates, expected_summary,
+):
+    from importlib import import_module
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    first, last = latest_rates
+    rows = [("2026-05-08", first)]
+    if older:
+        rows.append(("2026-05-07", 1.35))
+    rows.append(("2026-05-08", last))
+    args = {"include": ["repo"], "repo_mode": mode}
+
+    if mode == "latest":
+        endpoint = getattr(akshare, "interest_rate_repo_query_cm", None) or akshare.repo_rate_query
+        # '-' is a provider placeholder, not a value; AKShare parses it to NaN.
+        content = "\n".join(f"{day},1.3,{rate if rate is not None else '-'},1.4" for day, rate in rows)
+        akshare_fixture_csv(import_module(endpoint.__module__), lambda _url: BytesIO(content.encode()))
+    else:
+        endpoint = getattr(akshare, "interest_rate_repo_hist_cm", None) or akshare.repo_rate_hist
+        raw_rows = [
+            {"frValueMap": {"date": day, "FR001": 1.3, "FR007": rate, "FR014": 1.4,
+                            "FDR001": 1.1, "FDR007": 0, "FDR014": 1.3}}
+            for day, rate in rows
+        ]
+        akshare_fixture_http(
+            import_module(endpoint.__module__),
+            post=lambda _url, **_kwargs: SimpleNamespace(json=lambda: {"records": raw_rows}),
+        )
+        args.update(start_date="2026-05-07", end_date="2026-05-08")
+
+    response = create_server(profile_override="full").call_tool("money_rate", args)
+    assert response["success"], response["error"]
+    data = response["data"]
+    assert data["repo_count"] == len(rows)
+    assert [(row["date"], row["FR007"]) for row in data["repo"]] == sorted(rows, key=lambda row: row[0])
+    assert data["summary"] == expected_summary
