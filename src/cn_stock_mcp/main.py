@@ -119,31 +119,33 @@ def _load_cli_json(text: str):
     return json.loads(text, parse_constant=_reject_json_constant, parse_float=_parse_json_float)
 
 
-_MAX_PREFLIGHT_FILE_BYTES = 1024 * 1024
+_MAX_PAYLOAD_FILE_BYTES = 1024 * 1024
+
+
+def _read_payload_file(path: str, *, label: str) -> str:
+    """Read a bounded UTF-8 file or standard input without echoing its contents."""
+    try:
+        if path == "-":
+            data = sys.stdin.buffer.read(_MAX_PAYLOAD_FILE_BYTES + 1)
+        else:
+            source = Path(path)
+            if not source.is_file():
+                raise OSError
+            with source.open("rb") as stream:
+                data = stream.read(_MAX_PAYLOAD_FILE_BYTES + 1)
+    except (OSError, ValueError):
+        raise ValueError(f"Cannot read {label.lower()} file or standard input") from None
+    if len(data) > _MAX_PAYLOAD_FILE_BYTES:
+        raise ValueError(f"{label} file or standard input exceeds 1 MiB")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeError:
+        raise ValueError(f"{label} must use UTF-8 encoding") from None
 
 
 def _read_preflight_payload(inline: str | None, path: str | None) -> dict:
-    """Read a bounded UTF-8 JSON object with errors safe to print."""
-    if path is None:
-        text = inline if inline is not None else "{}"
-    else:
-        try:
-            if path == "-":
-                data = sys.stdin.buffer.read(_MAX_PREFLIGHT_FILE_BYTES + 1)
-            else:
-                source = Path(path)
-                if not source.is_file():
-                    raise OSError
-                with source.open("rb") as stream:
-                    data = stream.read(_MAX_PREFLIGHT_FILE_BYTES + 1)
-        except (OSError, ValueError):
-            raise ValueError("Cannot read validation payload file or standard input") from None
-        if len(data) > _MAX_PREFLIGHT_FILE_BYTES:
-            raise ValueError("Validation payload file or standard input exceeds 1 MiB")
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeError:
-            raise ValueError("Validation payload must use UTF-8 encoding") from None
+    """Read a validation JSON object with errors safe to print."""
+    text = _read_payload_file(path, label="Validation payload") if path is not None else (inline if inline is not None else "{}")
     try:
         payload = _load_cli_json(text)
     except (ValueError, RecursionError):
@@ -188,7 +190,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tool", type=str, help="Tool name to invoke")
     parser.add_argument("--validate-tool", metavar="NAME", help="Validate a tool payload offline without invoking it")
     parser.add_argument("--payload", type=str, help="Inline JSON payload for tool invocation or validation")
-    parser.add_argument("--payload-file", metavar="PATH", help="For --validate-tool only: UTF-8 JSON file, or - for stdin")
+    parser.add_argument("--payload-file", metavar="PATH",
+                        help="For --tool (invokes the tool) or --validate-tool (offline): UTF-8 JSON file, or - for stdin")
     parser.add_argument("--stdio", action="store_true", help="Run MCP stdio transport")
     parser.add_argument("--init-config", action="store_true", help="Create the user token configuration template")
     parser.add_argument("--docs-path", action="store_true", help="Print the installed customer documentation directory")
@@ -201,10 +204,15 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--doctor-stdio cannot be combined with another command or payload")
 
     if args.payload_file is not None:
-        if args.validate_tool is None:
-            parser.error("--payload-file requires --validate-tool")
+        if args.tool is None and args.validate_tool is None:
+            parser.error("--payload-file requires --tool or --validate-tool")
         if args.payload is not None:
             parser.error("--payload-file cannot be combined with --payload")
+        if args.tool is not None and any((
+            args.stdio, args.doctor_network, args.doctor, args.version, args.list_tools,
+            args.describe_tool is not None, args.init_config, args.docs_path, args.validate_tool is not None,
+        )):
+            parser.error("--tool with --payload-file cannot be combined with another command")
 
     if args.validate_tool is not None:
         if any((args.tool is not None, args.stdio, args.doctor_network, args.doctor, args.version,
@@ -300,8 +308,15 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.tool is not None:
+        text = args.payload if args.payload is not None else "{}"
+        if args.payload_file is not None:
+            try:
+                text = _read_payload_file(args.payload_file, label="Tool payload")
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                raise SystemExit(2) from None
         try:
-            payload = _load_cli_json(args.payload if args.payload is not None else "{}")
+            payload = _load_cli_json(text)
         except (ValueError, RecursionError):
             print("Invalid --payload JSON; provide a JSON object", file=sys.stderr)
             raise SystemExit(2)

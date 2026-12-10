@@ -99,7 +99,15 @@ cn-stock-mcp --validate-tool stock_quote --payload-file quote.json
 cn-stock-mcp --validate-tool stock_quote --payload-file - < quote.json
 ```
 
-PowerShell 建议直接使用文件示例，避免终端对管道编码重新转换。文件和标准输入支持 UTF-8（可带 BOM），上限 1 MiB；不能同时使用 `--payload` 和 `--payload-file`。文件参数仅用于离线预检。
+PowerShell 建议直接使用文件示例，避免终端对管道编码重新转换。文件和标准输入支持 UTF-8（可带 BOM），上限 1 MiB；不能同时使用 `--payload` 和 `--payload-file`。
+
+若要实际执行同一个已校验的请求，可复用文件：
+
+```bash
+cn-stock-mcp --tool stock_quote --payload-file quote.json
+```
+
+`--tool` 会调用工具，可能请求已配置的数据商；只检查参数时请选择 `--validate-tool`。
 
 预检返回 JSON：通过退出码为 0，参数不符或工具不在当前档位退出码为 2。请求其他参数有效、但含会被忽略的未知顶层参数时，仍返回通过，并用 `warnings` 中的 `UNKNOWN_ARGUMENTS_IGNORED` 和 `count` 提示；不回显未知参数的名称或值，也不改变工具运行时的参数处理。它不执行工具，也不检查行情、令牌或联网状态；参数详情可用 `--describe-tool NAME` 查看。不要把令牌或凭据放入命令行参数。
 

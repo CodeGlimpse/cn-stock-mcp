@@ -321,8 +321,11 @@ def test_offline_preflight_reports_file_errors_without_echo(tmp_path, sample, ca
 
 
 @pytest.mark.parametrize("args", (
-    ["--tool", "stock_quote", "--payload-file", "-"],
+    ["--payload-file", "-"],
     ["--validate-tool", "stock_quote", "--payload-file", "-", "--payload", "{}"],
+    ["--tool", "stock_quote", "--payload-file", "-", "--payload", "{}"],
+    ["--tool", "stock_quote", "--payload-file", "-", "--stdio"],
+    ["--tool", "stock_quote", "--payload-file", "-", "--doctor-network"],
 ))
 def test_offline_preflight_refuses_ambiguous_file_input(monkeypatch, args):
     def forbidden():
@@ -331,6 +334,58 @@ def test_offline_preflight_refuses_ambiguous_file_input(monkeypatch, args):
     with pytest.raises(SystemExit) as exc:
         cli.main(args)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("from_stdin", [False, True])
+def test_one_shot_tool_accepts_the_same_utf8_bom_payload_file_as_preflight(monkeypatch, tmp_path, from_stdin):
+    import io
+    import sys
+
+    source = tmp_path / "查询 参数.json"
+    text = '{"symbols":["600000.SH"],"provider":"zhitu"}'
+    source.write_text(text, encoding="utf-8-sig")
+    expected = {"symbols": ["600000.SH"], "provider": "zhitu"}
+    calls = []
+
+    class App:
+        def run_stdio_once(self, name, payload):
+            calls.append((name, payload))
+            return True
+
+    monkeypatch.setattr(cli, "TransportApp", App)
+    stream = io.TextIOWrapper(io.BytesIO(source.read_bytes()))
+    if from_stdin:
+        monkeypatch.setattr(sys, "stdin", stream)
+    cli.main(["--tool", "stock_quote", "--payload-file", "-" if from_stdin else str(source)])
+    assert calls == [("stock_quote", expected)]
+    assert not stream.closed
+
+
+@pytest.mark.parametrize(("sample", "message"), [
+    (None, "Cannot read tool payload file or standard input"),
+    (b"PRIVATE_PAYLOAD" + bytes([255]), "Tool payload must use UTF-8 encoding"),
+    (b'{"symbols": [PRIVATE_PAYLOAD]}', "Invalid --payload JSON; provide a JSON object"),
+    (b"[]", "Invalid --payload JSON; the top-level value must be an object"),
+    (b" " * (1024 * 1024 + 1), "Tool payload file or standard input exceeds 1 MiB"),
+])
+def test_one_shot_tool_rejects_invalid_file_without_dispatch_or_input_echo(
+    monkeypatch, capsys, tmp_path, sample, message,
+):
+    class App:
+        def run_stdio_once(self, *args):
+            pytest.fail("invalid file must not dispatch a tool")
+
+    monkeypatch.setattr(cli, "TransportApp", App)
+    source = tmp_path / "PRIVATE_PATH.json"
+    if sample is not None:
+        source.write_bytes(sample)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--tool", "stock_quote", "--payload-file", str(source)])
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert not result.out
+    assert message in result.err
+    assert "PRIVATE_" not in result.err
 
 
 def test_offline_preflight_stdin_size_limit(monkeypatch, capsys):
