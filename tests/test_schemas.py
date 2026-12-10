@@ -173,3 +173,15 @@ def test_event_calendar_request_next_event_only():
 def test_event_calendar_request_event_priority():
     req = EventCalendarRequest(symbols=["600519.SH"], event_priority=["unlock", "dividend", "unlock"])
     assert req.event_priority == ["unlock", "dividend"]
+
+
+@pytest.mark.parametrize("value", ["2026-05-07", "20260507", " 20260507 "])
+def test_market_pool_schema_canonicalizes_supported_date_formats(value):
+    assert MarketPoolRequest(pool_type="limit_up", trade_date=value).trade_date == "2026-05-07"
+
+
+@pytest.mark.parametrize("value", ["2026-02-30", "2026-W19-4", "2026-05-07T00:00:00", ""])
+def test_market_pool_schema_rejects_invalid_date_or_other_iso_forms(value):
+    with pytest.raises(ValidationError) as failure:
+        MarketPoolRequest(pool_type="limit_up", trade_date=value)
+    assert failure.value.errors()[0]["loc"] == ("trade_date",)

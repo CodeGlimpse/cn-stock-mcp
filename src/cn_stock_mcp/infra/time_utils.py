@@ -105,6 +105,19 @@ def normalize_time_string(raw) -> str | None:
 
 
 
+def normalize_calendar_date(value: str) -> str:
+    """Use a dashed ISO day for either supported calendar-day spelling."""
+    stripped = value.strip()
+    try:
+        parsed = date.fromisoformat(stripped)
+        iso = parsed.isoformat()
+        if stripped in (iso, iso.replace("-", "")):
+            return iso
+    except ValueError:
+        pass
+    raise ValueError("trade_date must be a valid YYYY-MM-DD or YYYYMMDD date")
+
+
 def report_quarter_end(value: str) -> date:
     """Expand a YYYYQ selector or read an already resolved quarter-end date."""
     if len(value) == 5 and value[-1] in "1234":

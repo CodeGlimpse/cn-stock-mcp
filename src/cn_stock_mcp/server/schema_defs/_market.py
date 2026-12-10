@@ -3,7 +3,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
+
+from cn_stock_mcp.infra.time_utils import normalize_calendar_date
 
 from ._helpers import dedupe_include, validate_date_order, validate_date_range
 from ._types import AdjustType, ProviderName
@@ -67,6 +69,11 @@ class MarketPoolRequest(BaseModel):
     trade_date: str | None = None
     limit: int = Field(default=100, ge=1, le=500)
     provider: Literal["zhitu"] | None = "zhitu"
+
+    @field_validator("trade_date")
+    @classmethod
+    def normalize_trade_date(cls, value: str | None) -> str | None:
+        return normalize_calendar_date(value) if value is not None else None
 
     @model_validator(mode="after")
     def normalize_pool_type(self):

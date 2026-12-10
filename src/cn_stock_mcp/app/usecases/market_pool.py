@@ -1,9 +1,9 @@
-from datetime import datetime
-
 from cn_stock_mcp.app.services.cache_service import CacheService
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.config import get_settings
+from cn_stock_mcp.infra.time_utils import normalize_calendar_date
 from cn_stock_mcp.providers.errors import ProviderError
 
 
@@ -44,7 +44,7 @@ class MarketPoolUseCase:
 
     def _resolve_effective_trade_date(self, requested_trade_date: str | None) -> tuple[str, dict]:
         calendar_provider = self.router.get_provider("akshare")
-        resolved_requested_trade_date = requested_trade_date or datetime.now().strftime("%Y-%m-%d")
+        resolved_requested_trade_date = requested_trade_date or as_shanghai_time().date().isoformat()
         calendar = calendar_provider.get_trading_calendar(
             market="CN",
             date=resolved_requested_trade_date,
@@ -99,6 +99,12 @@ class MarketPoolUseCase:
 
     def execute(self, request):
         requested_trade_date = getattr(request, "trade_date", None)
+        if requested_trade_date is not None:
+            # Composite callers can bypass the public tool's request schema.
+            try:
+                requested_trade_date = normalize_calendar_date(requested_trade_date)
+            except ValueError as exc:
+                raise ProviderError("INVALID_ARGUMENT", str(exc), retryable=False) from exc
 
         # An explicit date can be looked up without consulting the trading
         # calendar first. This keeps a valid cache hit offline and avoids an
@@ -111,7 +117,7 @@ class MarketPoolUseCase:
             if cached is not None and cached.get("requested_trade_date") == requested_trade_date:
                 return self._limit_cached_result(cached, request.limit)
 
-        effective_trade_date, calendar_meta = self._resolve_effective_trade_date(getattr(request, "trade_date", None))
+        effective_trade_date, calendar_meta = self._resolve_effective_trade_date(requested_trade_date)
 
         cache_key = f"pool:{request.pool_type}:{effective_trade_date}"
         cached = self.pool_cache.get(cache_key)

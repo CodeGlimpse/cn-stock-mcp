@@ -275,3 +275,72 @@ def test_akshare_market_pool_without_source_streak_does_not_use_historical_stat(
     assert strong.extra["limit_count"] is None and strong.extra["stat"] == "7/2"
     down = adapt_akshare_market_pool_row({"代码": "600001"}, "limit_down")
     assert down.extra["limit_count"] is None and "stat" not in down.extra
+
+
+@pytest.mark.parametrize(
+    "utc_hour,utc_minute,expected",
+    [(15, 59, "2026-05-06"), (16, 1, "2026-05-07")],
+)
+def test_market_pool_omitted_date_uses_shanghai_market_clock(monkeypatch, utc_hour, utc_minute, expected):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.app.services import market_session
+    from cn_stock_mcp.app.usecases import market_pool
+
+    instant = datetime(2026, 5, 6, utc_hour, utc_minute, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(market_pool, "datetime", Clock, raising=False)  # old UTC-host behavior
+    monkeypatch.setattr(market_session, "datetime", Clock)
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    uc = MarketPoolUseCase()
+    uc.router = _Router()
+
+    result = uc.execute(SimpleNamespace(pool_type="limit_up", trade_date=None, limit=1, provider="zhitu"))
+    assert result["requested_trade_date"] == result["trade_date"] == expected
+    assert uc.router.providers["akshare"].calendar_calls == [{"market": "CN", "date": expected, "recent_limit": 5}]
+    assert uc.router.providers["akshare"].pool_calls == [{"pool_type": "limit_up", "trade_date": expected}]
+
+
+def test_market_pool_composite_caller_normalizes_before_calendar_and_cache(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    uc = MarketPoolUseCase()
+    uc.router = _Router()
+
+    def request(day):
+        return SimpleNamespace(pool_type="limit_up", trade_date=day, limit=1, provider="zhitu")
+
+    compact = uc.execute(request("20260503"))
+    dashed = uc.execute(request("2026-05-03"))
+    assert compact == dashed
+    assert compact["requested_trade_date"] == "2026-05-03"
+    assert compact["trade_date"] == "2026-04-30"
+    assert compact["meta"]["calendar"]["adjusted_to_previous_trading_day"] is True
+    assert uc.router.providers["akshare"].calendar_calls == [
+        {"market": "CN", "date": "2026-05-03", "recent_limit": 5}
+    ]
+    assert uc.router.providers["akshare"].pool_calls == [{"pool_type": "limit_up", "trade_date": "2026-04-30"}]
+
+
+def test_market_pool_malformed_composite_date_never_reads_provider(monkeypatch):
+    from types import SimpleNamespace
+
+    from cn_stock_mcp.providers.errors import ProviderError
+
+    monkeypatch.setattr(MarketPoolUseCase, "_shared_pool_cache", None)
+    uc = MarketPoolUseCase()
+    uc.router = _Router()
+
+    with pytest.raises(ProviderError) as failure:
+        uc.execute(SimpleNamespace(pool_type="limit_up", trade_date="2026-02-30", limit=1, provider="zhitu"))
+    assert failure.value.code == "INVALID_ARGUMENT"
+    assert failure.value.retryable is False
+    for provider in uc.router.providers.values():
+        assert provider.calendar_calls == provider.pool_calls == []
