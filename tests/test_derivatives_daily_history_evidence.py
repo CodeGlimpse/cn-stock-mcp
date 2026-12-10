@@ -96,3 +96,30 @@ def test_latest_verified_observed_zero_is_preserved(call_history):
     latest, = result[section]
     assert latest["date"] == "2026-12-02" and latest["close"] == 0
     assert result["summary"] == ("QVIX0.00" if section == "qvix" else "最新收盘0.0")
+
+
+@pytest.mark.parametrize(
+    ("latest", "expected_kind"),
+    [
+        ([11, 33], "conflict"), ([33, 11], "conflict"),
+        ([0, ""], "zero"), ([0, 0], "zero"), (["", ""], "missing"),
+    ],
+    ids=["conflict", "reversed", "zero-and-blank", "agree-zero", "missing-latest"],
+)
+def test_latest_day_close_evidence_precedes_output_limit(call_history, latest, expected_kind):
+    older = ("2026-12-01", 23)
+    first, last = [("2026-12-02", close) for close in latest]
+    expected_rows = [older, *[(day, None if close == "" else close) for day, close in (first, last)]]
+    for history_n in (1, 3):
+        section, result = call_history([first, older, last], history_n=history_n)
+        assert result["section_status"] == {section: "ok"}
+        assert not result["partial_failure"] and not result["errors"]
+        assert result[f"{section}_count"] == len(result[section]) == history_n
+        assert [(row["date"], row["close"]) for row in result[section]] == expected_rows[-history_n:]
+        if expected_kind == "conflict":
+            label = "QVIX收盘" if section == "qvix" else "最新收盘"
+            assert result["summary"] == f"{label}（2026-12-02）同日记录冲突，未采用"
+        elif expected_kind == "zero":
+            assert result["summary"] == ("QVIX0.00" if section == "qvix" else "最新收盘0.0")
+        else:
+            assert result["summary"] == "衍生品数据暂无"

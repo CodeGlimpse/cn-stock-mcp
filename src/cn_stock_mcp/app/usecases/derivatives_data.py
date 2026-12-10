@@ -20,12 +20,12 @@ _T = TypeVar("_T")
 _HistoryItem = TypeVar("_HistoryItem", FuturesHistItem, QVIXItem)
 
 
-def _latest_daily_history(
-    rows: list[dict], adapt: Callable[[dict], _HistoryItem | None], limit: int,
+def _sorted_daily_history(
+    rows: list[dict], adapt: Callable[[dict], _HistoryItem | None],
 ) -> list[_HistoryItem]:
     observations = [item for row in rows if (item := adapt(row)) is not None]
     # ISO calendar dates sort in chronological order regardless of wire order.
-    return sorted(observations, key=lambda item: item.date)[-limit:]
+    return sorted(observations, key=lambda item: item.date)
 
 
 class DerivativesDataUseCase:
@@ -71,8 +71,8 @@ class DerivativesDataUseCase:
             ])
 
         if "futures_hist" in include:
-            futures_hist = load("futures_hist", lambda: _latest_daily_history(
-                provider.get_futures_hist(symbol=futures_symbol), adapt_futures_hist_row, history_n,
+            futures_hist = load("futures_hist", lambda: _sorted_daily_history(
+                provider.get_futures_hist(symbol=futures_symbol), adapt_futures_hist_row,
             ))
 
         if "option_list" in include:
@@ -90,14 +90,18 @@ class DerivativesDataUseCase:
                 option_list = [o for o in option_list if o.side == option_type_filter]
 
         if "qvix" in include:
-            qvix = load("qvix", lambda: _latest_daily_history(
-                provider.get_qvix(underlying=qvix_underlying), adapt_qvix_row, history_n,
+            qvix = load("qvix", lambda: _sorted_daily_history(
+                provider.get_qvix(underlying=qvix_underlying), adapt_qvix_row,
             ))
 
         if failures and len(failures) == len(sections):
             raise failures[0][1]
 
+        # Summary evidence includes all peers on the latest dated row even
+        # when history_n leaves only one of those peers in the output.
         summary = build_derivatives_summary_text(futures_spot, futures_hist, option_list, qvix)
+        futures_hist = futures_hist[-history_n:]
+        qvix = qvix[-history_n:]
         if failures:
             summary += "；部分请求分段不可用：" + "、".join(section for section, _ in failures)
 

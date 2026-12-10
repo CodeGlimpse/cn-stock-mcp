@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
+from math import isfinite
 
 from cn_stock_mcp.app.models.derivatives_data import (
     FuturesHistItem,
@@ -147,6 +149,20 @@ def adapt_qvix_row(row: dict) -> QVIXItem | None:
 
 # ── Summary ───────────────────────────────────────────────────────
 
+def _latest_daily_close(
+    history: Sequence[FuturesHistItem | QVIXItem],
+) -> tuple[str, float | None, bool]:
+    latest_day = history[-1].date
+    closes = {
+        0.0 if item.close == 0 else item.close
+        for item in history
+        if item.date == latest_day and item.close is not None and isfinite(item.close)
+    }
+    if len(closes) > 1:
+        return latest_day, None, True
+    return latest_day, next(iter(closes), None), False
+
+
 def build_derivatives_summary_text(
     futures_spot: list[FuturesSpotItem],
     futures_hist: list[FuturesHistItem],
@@ -161,9 +177,11 @@ def build_derivatives_summary_text(
         parts.append(f"PTA期货行情样本{len(futures_spot)}条（上涨{len(up)}条、下跌{len(down)}条）")
 
     if futures_hist:
-        latest = futures_hist[-1]
-        if latest.close is not None:
-            parts.append(f"最新收盘{latest.close}")
+        day, close, conflict = _latest_daily_close(futures_hist)
+        if conflict:
+            parts.append(f"最新收盘（{day}）同日记录冲突，未采用")
+        elif close is not None:
+            parts.append(f"最新收盘{close}")
 
     if option_list:
         call = sum(o.side == "call" for o in option_list)
@@ -175,8 +193,10 @@ def build_derivatives_summary_text(
         parts.append(f"期权合约{len(option_list)}只({counts})")
 
     if qvix:
-        latest = qvix[-1]
-        if latest.close is not None:
-            parts.append(f"QVIX{latest.close:.2f}")
+        day, close, conflict = _latest_daily_close(qvix)
+        if conflict:
+            parts.append(f"QVIX收盘（{day}）同日记录冲突，未采用")
+        elif close is not None:
+            parts.append(f"QVIX{close:.2f}")
 
     return "，".join(parts) if parts else "衍生品数据暂无"
