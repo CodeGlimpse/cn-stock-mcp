@@ -57,22 +57,33 @@ class CapitalFlowUseCase:
         result["meta"] = meta
         return result
 
-    def _filter_records_by_date(
+    def _select_dated_records(
         self,
         records: list[CapitalFlowRecord],
         start_date: str | None,
         end_date: str | None,
         limit: int | None,
-    ) -> list[CapitalFlowRecord]:
-        if not start_date and not end_date:
-            return records
-        # Bounds are validated by the request model and may be ISO basic
-        # dates. Compare canonical days to provider date strings.
-        start = date.fromisoformat(start_date).isoformat() if start_date else None
-        end = date.fromisoformat(end_date).isoformat() if end_date else None
-        filtered = [r for r in records if (not start or r.date >= start) and (not end or r.date <= end)]
-        ordered = sorted(filtered, key=lambda r: r.date)
-        return ordered[-limit:] if limit else ordered
+    ) -> tuple[list[CapitalFlowRecord], int]:
+        start = date.fromisoformat(start_date) if start_date else None
+        end = date.fromisoformat(end_date) if end_date else None
+        dated: list[tuple[date, CapitalFlowRecord]] = []
+        undated = 0
+        for record in records:
+            try:
+                day = date.fromisoformat(record.date)
+            except ValueError:
+                undated += 1
+                continue
+            if day.isoformat() != record.date:
+                undated += 1
+                continue
+            if (start is None or start <= day) and (end is None or day <= end):
+                dated.append((day, record))
+        # Rank verified dates first, even for a limit=1 unbounded query.
+        # The stable sort does not change the source order of same-day rows.
+        dated.sort(key=lambda pair: pair[0])
+        selected = dated[-limit:] if limit else dated
+        return [record for _, record in selected], undated
 
     def _sort_sector_items(
         self,
@@ -148,6 +159,7 @@ class CapitalFlowUseCase:
         sector_items: list[SectorFundFlowItem] | None,
         *,
         sector_amount_unit_verified: bool = True,
+        undated_history_rows: int = 0,
     ) -> str:
         def amount_text(value: float | None) -> str:
             amount = observed_flow_amount(value)
@@ -168,10 +180,12 @@ class CapitalFlowUseCase:
 
         if flow_type == "market":
             if not summary or not records:
+                if undated_history_rows:
+                    return "未找到符合查询条件且日期可确认的大盘资金流记录，无法判断流向"
                 return "大盘资金流向数据暂无"
             latest = records[-1]
             return (
-                f"大盘主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
+                f"大盘 {latest.date} 主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
                 f"超大单{amount_text(latest.super_large_net_inflow)}，大单{amount_text(latest.large_net_inflow)}"
             )
 
@@ -182,10 +196,12 @@ class CapitalFlowUseCase:
 
         if flow_type == "individual":
             if not records:
+                if undated_history_rows:
+                    return f"未找到符合查询条件且日期可确认的{symbol or '个股'}资金流记录，无法判断流向"
                 return f"{symbol or '个股'}资金流向数据暂无"
             latest = records[-1]
             return (
-                f"{symbol or '个股'}主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
+                f"{symbol or '个股'} {latest.date} 主力资金{main_flow_text(latest)}（占比{ratio_text(latest.main_net_inflow_pct)}），"
                 f"超大单{amount_text(latest.super_large_net_inflow)}"
             )
 
@@ -205,8 +221,6 @@ class CapitalFlowUseCase:
         start_date = getattr(request, "start_date", None)
         end_date = getattr(request, "end_date", None)
         limit = getattr(request, "limit", 60)
-        # A dated query needs all available rows before applying its public limit.
-        provider_limit = None if start_date or end_date else limit
         sort_by = getattr(request, "sort_by", "net_amount")
         descending = getattr(request, "descending", True)
         top_n = getattr(request, "top_n", None)
@@ -217,21 +231,24 @@ class CapitalFlowUseCase:
             raise
 
         records: list[CapitalFlowRecord] | None = None
+        undated_history_rows = 0
         summary: MarketFundFlowSummary | None = None
         sector_items: list[SectorFundFlowItem] | None = None
 
         started_at = time.perf_counter()
         try:
             if flow_type == "market":
-                records, _ = provider.get_market_capital_flow(limit=provider_limit)
-                records = self._filter_records_by_date(records, start_date, end_date, limit)
+                # Neither an implicit nor an explicit date window may trust
+                # the provider's arrival order to pick the latest records.
+                history, _ = provider.get_market_capital_flow(limit=None)
+                records, undated_history_rows = self._select_dated_records(history, start_date, end_date, limit)
                 summary = build_market_fund_flow_summary(records)
 
             elif flow_type == "individual":
                 if not symbol:
                     raise ValueError("symbol is required when flow_type=individual")
-                records = provider.get_individual_capital_flow(symbol=symbol, limit=provider_limit)
-                records = self._filter_records_by_date(records, start_date, end_date, limit)
+                history = provider.get_individual_capital_flow(symbol=symbol, limit=None)
+                records, undated_history_rows = self._select_dated_records(history, start_date, end_date, limit)
 
             elif flow_type in ("industry", "concept"):
                 sector_items = provider.get_sector_capital_flow(flow_type=flow_type)
@@ -255,7 +272,10 @@ class CapitalFlowUseCase:
         summary_text = self._build_flow_summary_text(
             flow_type, symbol, records, summary, sector_items,
             sector_amount_unit_verified=not sector_rank_fallback,
+            undated_history_rows=undated_history_rows,
         )
+        if undated_history_rows:
+            summary_text += f"；{undated_history_rows} 条日期不可用记录未纳入判断"
 
         result: dict = {
             "flow_type": flow_type,
@@ -289,6 +309,11 @@ class CapitalFlowUseCase:
             "stale": False,
             **provider_meta,
         }
+        if records is not None:
+            result["meta"]["history_date_evidence"] = {
+                "latest_date": records[-1].date if records else None,
+                "undated_rows_excluded": undated_history_rows,
+            }
         if sector_rank_fallback:
             # Keep raw structured values; the EastMoney rank contract does
             # not establish the unit used by the primary THS summary.
