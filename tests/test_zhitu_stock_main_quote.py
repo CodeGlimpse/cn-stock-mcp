@@ -1,3 +1,6 @@
+import pytest
+
+from cn_stock_mcp.providers.errors import ProviderError
 from cn_stock_mcp.providers.zhitu_provider import ZhituProvider
 
 
@@ -50,9 +53,6 @@ def test_zhitu_stock_main_quote_route_uses_hs_real_ssjy():
 
 
 def test_zhitu_rejects_metadata_only_single_quote_instead_of_reporting_success(monkeypatch):
-    import pytest
-    from cn_stock_mcp.providers.errors import ProviderError
-
     provider = _Zhitu()
     monkeypatch.setattr(provider, "_get_json", lambda *a, **kw: {"data": {"t": "2026-04-30 15:05:05", "p": "nan"}})
     with pytest.raises(ProviderError) as exc:
@@ -83,12 +83,54 @@ def test_metadata_only_batch_row_uses_single_quote_and_preserves_zero(monkeypatc
 
 
 def test_star_single_quote_rejects_incompatible_exchange_without_request():
-    import pytest
-    from cn_stock_mcp.providers.errors import ProviderError
-
     provider = _Zhitu()
     for alias in ("688001.SZ", "688001.BJ", "bj688001"):
         with pytest.raises(ProviderError) as exc:
             provider.get_quote(alias, "stock")
         assert exc.value.code == "INVALID_ARGUMENT"
     assert provider.paths == []
+
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {"dm": "sz000001"}, {"dm": "000001"}, {"dm": "600519.SZ"},
+        {"dm": "600519", "jys": "SZ"}, {"dm": "SH600519", "jys": "SZ"}, {"jys": " bJ "},
+    ],
+)
+def test_single_quote_rejects_explicit_different_instrument_before_name_lookup(monkeypatch, identity):
+    provider = _Zhitu()
+    paths = []
+
+    def response(path):
+        paths.append(path)
+        assert path == "/hs/real/ssjy/600519"
+        return {"data": {**identity, "p": 93.25}}
+
+    monkeypatch.setattr(provider, "_get_json", response)
+    with pytest.raises(ProviderError) as exc:
+        provider.get_quote("600519.SH", "stock")
+    assert exc.value.code == "PROVIDER_BAD_RESPONSE" and exc.value.retryable
+    assert paths == ["/hs/real/ssjy/600519"]
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {}, {"dm": "--", "jys": "unidentified"}, {"dm": "600519"},
+        {"dm": "Sh600519", "jys": " sh "}, {"dm": "600519.SH", "jys": "SH"},
+    ],
+)
+def test_single_quote_keeps_matching_or_omitted_identity_and_real_zero(monkeypatch, identity):
+    provider = _Zhitu()
+
+    def response(path):
+        if path == "/hs/real/ssjy/600519":
+            return {"data": [{**identity, "p": 0}]}
+        assert path == "/hs/list/all"
+        return [{"dm": "600519", "mc": "示例", "jys": "sh"}]
+
+    monkeypatch.setattr(provider, "_get_json", response)
+    result = provider.get_quote("600519.SH", "stock")
+    assert (result.symbol, result.name, result.price, result.source) == ("600519.SH", "示例", 0, "zhitu")

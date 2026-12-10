@@ -776,7 +776,36 @@ class ZhituProvider:
     def _has_quote_values(cls, quote: Quote) -> bool:
         return any(value is not None for value in cls._quote_evidence(quote))
 
+    @staticmethod
+    def _validate_single_quote_identity(raw: dict, symbol: str, exchange: str | None) -> None:
+        # The single quote contract need not repeat the request identity.
+        # When it does, never relabel a quote with a conflicting ticker or exchange.
+        expected_code = symbol.split(".", 1)[0]
+        raw_code = raw.get("dm")
+        reported_code = raw_code.strip() if isinstance(raw_code, str) else ""
+        qualified = normalize_qualified_search_symbol(reported_code)
+        code_exchange = None
+        if qualified is not None:
+            reported_code, code_exchange = qualified.split(".", 1)
+        reported_exchange = raw.get("jys")
+        explicit_exchange = (
+            normalize_exchange(reported_exchange.strip()) if isinstance(reported_exchange, str) else None
+        )
+        exchanges = {"SH", "SZ", "BJ"}
+        wrong_code = (
+            len(reported_code) == 6 and reported_code.isascii() and reported_code.isdigit()
+            and reported_code != expected_code
+        )
+        wrong_exchange = exchange in exchanges and any(
+            candidate in exchanges and candidate != exchange for candidate in (code_exchange, explicit_exchange)
+        )
+        if wrong_code or wrong_exchange:
+            raise ProviderError(
+                "PROVIDER_BAD_RESPONSE", "Zhitu quote identity did not match the requested security", retryable=True,
+            )
+
     def _checked_single_quote(self, raw, symbol, sec_type, *, exchange, board):
+        self._validate_single_quote_identity(raw, symbol, exchange)
         quote = adapt_zhitu_quote(raw, symbol, sec_type, exchange=exchange, board=board)
         if not self._has_quote_values(quote):
             raise ProviderError("PROVIDER_EMPTY", f"Zhitu quote has no usable market values for {symbol}", retryable=True)
