@@ -382,9 +382,21 @@ class ZhituProvider:
         )
 
     def search_instruments(self, query: str, sec_types=None, market: str | None = None, limit: int = 10):
+        items, _ = self._search_instruments(query, sec_types, limit, allow_partial_catalogs=False)
+        return items
+
+    def search_instruments_with_catalog_status(
+        self, query: str, sec_types=None, market: str | None = None, limit: int = 10,
+    ):
+        """Return verified matches and any catalogues with unusable response bodies."""
+        return self._search_instruments(query, sec_types, limit, allow_partial_catalogs=True)
+
+    def _search_instruments(self, query: str, sec_types, limit: int, *, allow_partial_catalogs: bool):
         sec_types = sec_types or ["stock", "index", "fund"]
         items = []
         seen = set()
+        failed_catalogs: list[str] = []
+        first_catalog_error: ProviderError | None = None
 
         qualified = normalize_qualified_search_symbol(query)
         catalogs = (
@@ -396,7 +408,20 @@ class ZhituProvider:
         for sec_type, path, adapt in catalogs:
             if sec_type not in sec_types:
                 continue
-            for raw in self._search_catalog_rows(self._get_json(path), sec_type):
+            # A returned malformed catalogue is local to this directory.
+            # Raised provider errors (auth, quota, rate, transport, etc.) must
+            # still stop this provider attempt before any later request.
+            payload = self._get_json(path)
+            try:
+                rows = self._search_catalog_rows(payload, sec_type)
+            except ProviderError as exc:
+                if not allow_partial_catalogs or exc.code != "PROVIDER_UNAVAILABLE" or not exc.retryable:
+                    raise
+                failed_catalogs.append(sec_type)
+                if first_catalog_error is None:
+                    first_catalog_error = exc
+                continue
+            for raw in rows:
                 raw_symbol = raw["dm"]
                 if qualified is None:
                     if query not in raw_symbol and query not in str(raw.get("mc", "")):
@@ -414,6 +439,11 @@ class ZhituProvider:
                     self._cache_instrument_name(sec_type, item.symbol, item.name)
                 items.append(item)
 
+        if not items and first_catalog_error is not None:
+            # Incomplete coverage cannot establish an empty search. Let the
+            # existing provider fallback handle it just as before.
+            raise first_catalog_error
+
         query_name = query.strip().lower()
         if qualified is None and not query_name.isdigit():
             # Rank exact names ahead of substring matches before limiting,
@@ -424,7 +454,7 @@ class ZhituProvider:
             )
             if not exact_code:
                 items.sort(key=lambda item: (item.name or "").strip().lower() != query_name)
-        return items[:limit]
+        return items[:limit], failed_catalogs
 
     def _normalize_sector_mode(self, mode: str) -> str:
         if mode == "members":
