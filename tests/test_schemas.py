@@ -208,3 +208,36 @@ def test_market_brief_schema_keeps_omitted_and_null_trade_date_for_realtime():
 
     assert MarketBriefRequest().trade_date is None
     assert MarketBriefRequest(trade_date=None).trade_date is None
+
+
+@pytest.mark.parametrize("date_args", [{}, {"trade_date": None}])
+def test_watchlist_review_default_uses_one_shanghai_day(monkeypatch, date_args):
+    from datetime import datetime
+
+    from cn_stock_mcp.server.schema_defs import _analytics
+
+    calls = []
+
+    def market_clock():
+        calls.append(True)
+        return datetime.fromisoformat("2026-05-08T00:05:00+08:00")
+
+    monkeypatch.setattr(_analytics, "as_shanghai_time", market_clock, raising=False)
+    req = WatchlistReviewRequest(symbols=["600001.SH", "600002.SH"], **date_args)
+    assert req.trade_date == "2026-05-08"
+    assert calls == [True]
+
+
+def test_watchlist_review_explicit_date_or_range_does_not_use_default_clock(monkeypatch):
+    from cn_stock_mcp.server.schema_defs import _analytics
+
+    def unexpected_clock():
+        pytest.fail("explicit watchlist date or range must not use the default clock")
+
+    monkeypatch.setattr(_analytics, "as_shanghai_time", unexpected_clock, raising=False)
+    symbols = ["600001.SH", "600002.SH"]
+    assert WatchlistReviewRequest(symbols=symbols, trade_date="20260508").trade_date == "20260508"
+    range_request = WatchlistReviewRequest(symbols=symbols, start_date="20260509", end_date="2026-05-13")
+    assert (range_request.trade_date, range_request.start_date, range_request.end_date) == (None, "20260509", "2026-05-13")
+    with pytest.raises(ValidationError, match="day is out of range"):
+        WatchlistReviewRequest(symbols=symbols, trade_date="2026-02-30")

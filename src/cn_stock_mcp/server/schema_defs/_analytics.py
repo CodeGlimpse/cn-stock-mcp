@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
+
 from ._helpers import (
     dedupe_include,
     dedupe_str_list,
@@ -116,8 +118,7 @@ class WatchlistReviewRequest(BaseModel):
             from datetime import date as dt_date
             dt_date.fromisoformat(self.trade_date)
         else:
-            from datetime import date as dt_date
-            self.trade_date = dt_date.today().isoformat()
+            self.trade_date = as_shanghai_time().date().isoformat()
 
         normalized: list[str] = []
         seen: set[str] = set()
