@@ -253,6 +253,15 @@ class MCPServerStub(BaseModel):
             elif name == "market_overview":
                 freshness = build_market_overview_freshness(data)
             elif (
+                name == "market_brief" and isinstance(data, Mapping)
+                and data.get("mode") == "realtime_brief"
+                and isinstance(brief_meta := data.get("meta"), Mapping)
+                and isinstance(brief_freshness := brief_meta.get("quote_freshness"), Mapping)
+            ):
+                # Do not let the latest timestamp stand in for the time
+                # coverage of every benchmark used in this brief.
+                freshness = brief_freshness
+            elif (
                 name == "event_calendar" and isinstance(data, Mapping)
                 and isinstance(calendar_meta := data.get("meta"), Mapping)
             ):

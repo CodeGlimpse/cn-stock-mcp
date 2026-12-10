@@ -6,7 +6,7 @@ from math import isfinite
 
 from cn_stock_mcp.app.models.market_pool import MarketPoolItem
 from cn_stock_mcp.app.models.quote import Quote
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness
 from cn_stock_mcp.app.services.fallback import run_with_fallback_meta
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.market_session import as_shanghai_time
@@ -68,6 +68,24 @@ class MarketBriefUseCase:
                 excluded[symbol] = reason
 
         return {**payload, "indices": included}, excluded
+
+    def _current_index_freshness(self, indices: list) -> dict:
+        evidence = build_quote_freshness(
+            {"items": indices}, datetime.now(timezone.utc),
+            requested_symbols=[symbol for symbol, _ in self.REVIEW_INDICES],
+        )
+        # This brief has historically exposed the newest observation. Keep
+        # that timestamp, while aging and tracking each expected index.
+        newest = max(
+            (item for item in evidence["per_item"] if item["state"] != "unknown"),
+            key=lambda item: item["as_of"], default=None,
+        )
+        if newest is not None:
+            for field in ("as_of", "basis", "status", "age_seconds"):
+                evidence[field] = newest[field]
+        evidence["as_of_scope"] = "latest_verified_benchmark_observation"
+        evidence["coverage_scope"] = "expected_benchmark_indices"
+        return evidence
 
     @staticmethod
     def _distinct_pool_observations(items: list) -> list:
@@ -203,7 +221,8 @@ class MarketBriefUseCase:
                     "failed": pool_meta is None,
                 }
 
-        indices = overview.get("indices", []) if isinstance(overview, dict) else []
+        indices = overview_indices
+        index_freshness = None if review_mode else self._current_index_freshness(indices)
         index_ranking = self._build_index_ranking(indices)
         breadth = self._build_breadth(pools)
         sentiment = self._build_sentiment(index_ranking, breadth)
@@ -237,6 +256,9 @@ class MarketBriefUseCase:
 
         if missing_index_symbols:
             summary += f"已取得 {covered_index_count}/{expected_index_count} 个基准指数，指数统计仅基于已返回的样本。"
+        if index_freshness is not None and (stale_indices := index_freshness["counts"]["stale"]):
+            age_limit = index_freshness["max_quote_age_seconds"]
+            summary += f"{stale_indices} 个基准指数的行情已超过 {age_limit} 秒；排名仅比较返回样本，不能视为全部当前行情。"
 
         partial_failure = bool(overview_meta.get("partial_failure")) or bool(pool_errors)
         errors = list(overview_meta.get("errors", []))
@@ -290,6 +312,7 @@ class MarketBriefUseCase:
                 "overview": overview_meta,
                 "pools": pools_meta,
                 "partial_failure": partial_failure,
+                **({"quote_freshness": index_freshness} if index_freshness is not None else {}),
             },
         }
 
