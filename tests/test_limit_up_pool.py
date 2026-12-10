@@ -258,3 +258,50 @@ def test_previous_change_coverage_distinguishes_omitted_empty_and_unavailable():
     assert omitted["previous_up_ratio"] is None and empty["previous_up_ratio"] is None
     for key in ("previous_observed_change_count", "previous_missing_change_count"):
         assert omitted[key] is None and empty[key] == 0
+
+
+@pytest.mark.parametrize(("hour", "expected_day", "supplied_day"), [
+    (15, "20260506", None),  # Shanghai 23:05, still May 6.
+    (16, "20260507", None),  # Shanghai 00:05, already May 7.
+    (16, "20260504", "20260504"),
+])
+def test_limit_up_pool_default_date_follows_shanghai_clock(monkeypatch, hour, expected_day, supplied_day):
+    from datetime import date, datetime
+    from unittest.mock import call
+
+    from cn_stock_mcp.app.services import market_session
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.usecases import limit_up_pool
+
+    clock = datetime.fromisoformat(f"2026-05-06T{hour:02d}:05:00+00:00")
+
+    class HostDate(date):
+        @classmethod
+        def today(cls):
+            return clock.date()
+
+    class MarketClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.astimezone(tz) if tz else clock.replace(tzinfo=None)
+
+    monkeypatch.setattr(limit_up_pool, "date", HostDate, raising=False)
+    monkeypatch.setattr(market_session, "datetime", MarketClock)
+    use_case = LimitUpPoolUseCase()
+    use_case.cache = CacheService()
+    provider = MagicMock()
+    provider.get_limit_up_pool_raw.return_value = _make_limit_up_rows()
+    provider.get_limit_down_pool.return_value = []
+    monkeypatch.setattr(use_case.router, "get_provider", lambda name: provider)
+
+    chosen = ["limit_up", "limit_down"]
+    request = LimitUpPoolRequest(include=chosen, trade_date=supplied_day, top_n=1)
+    result = use_case.execute(request)
+    assert result["sentiment"]["trade_date"] == expected_day
+    assert result["sentiment"]["observed_pools"] == chosen
+    assert result["limit_up_count"] == 1
+    assert result["limit_down_count"] == result["sentiment"]["limit_down_total"] == 0
+    expected_calls = [call.get_limit_up_pool_raw(date=expected_day), call.get_limit_down_pool(date=expected_day)]
+    assert provider.mock_calls == expected_calls
+    assert use_case.execute(request) == result
+    assert provider.mock_calls == expected_calls

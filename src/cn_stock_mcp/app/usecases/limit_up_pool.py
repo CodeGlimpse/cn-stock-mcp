@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from datetime import date
-
 from cn_stock_mcp.app.models.limit_up_pool import LimitUpPoolResult
 from cn_stock_mcp.app.services.cache_service import CacheService
+from cn_stock_mcp.app.services.market_session import as_shanghai_time
 from cn_stock_mcp.app.services.provider_router import ProviderRouter
 from cn_stock_mcp.infra.config import get_settings
 from cn_stock_mcp.providers.adapters.akshare_limit_up_pool_adapters import (
@@ -35,7 +34,7 @@ class LimitUpPoolUseCase:
         top_n = request.top_n
 
         if not trade_date:
-            trade_date = date.today().strftime("%Y%m%d")
+            trade_date = as_shanghai_time().date().strftime("%Y%m%d")
 
         provider = self.router.get_provider("akshare")
 
