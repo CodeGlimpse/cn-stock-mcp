@@ -829,19 +829,29 @@ class AKShareProvider:
         def observed_price(value: float | None) -> float | None:
             return float(value) if value is not None and isfinite(value) and value > 0 else None
 
+        def observed_hlc(bar: Bar) -> tuple[float | None, float | None, float | None]:
+            high, low, close = (observed_price(value) for value in (bar.high, bar.low, bar.close))
+            if (
+                (high is not None and low is not None and high < low)
+                or (high is not None and close is not None and close > high)
+                or (low is not None and close is not None and close < low)
+            ):
+                # Contradictory prices cannot establish the day's range or
+                # extend later rolling extrema. A merely missing field does
+                # not invalidate an independently observed extreme.
+                return None, None, None
+            return high, low, close
+
+        observed = [observed_hlc(bar) for bar in bars]
         rows = []
         k_value = 50.0
         d_value = 50.0
-        for index, bar in enumerate(bars):
-            window = bars[max(0, index - 8) : index + 1]
-            highs = [high for item in window if (high := observed_price(item.high)) is not None]
-            lows = [low for item in window if (low := observed_price(item.low)) is not None]
-            close = observed_price(bar.close)
+        for index, (high, low, close) in enumerate(observed):
+            window = observed[max(0, index - 8) : index + 1]
+            highs = [item[0] for item in window if item[0] is not None]
+            lows = [item[1] for item in window if item[1] is not None]
             # Earlier extrema cannot stand in for an unobserved current range.
-            if (
-                close is None or observed_price(bar.high) is None or observed_price(bar.low) is None
-                or not highs or not lows or max(highs) == min(lows)
-            ):
+            if close is None or high is None or low is None or max(highs) == min(lows):
                 rsv = None
             else:
                 rsv = (close - min(lows)) / (max(highs) - min(lows)) * 100
