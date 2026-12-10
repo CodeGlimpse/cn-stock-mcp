@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from cn_stock_mcp.app.models.macro import (
     DISCONTINUED_MACRO_FUNCTIONS,
     INDICATOR_REGISTRY,
@@ -66,7 +68,12 @@ class MacroIndicatorUseCase:
 
         # Filter by date range if specified
         if request.start_date or request.end_date:
-            all_points = self._filter_by_date(all_points, request.start_date, request.end_date)
+            if entry.format == MacroDataFormat.B:
+                all_points = self._filter_format_b_by_date(
+                    all_points, entry, request.start_date, request.end_date,
+                )
+            else:
+                all_points = self._filter_by_date(all_points, request.start_date, request.end_date)
 
         result = MacroIndicatorResult(
             indicator=indicator,
@@ -223,6 +230,25 @@ class MacroIndicatorUseCase:
         # An unpublished observation may be visible in history/calendar,
         # but it is not the latest released reading.
         return None
+
+    @staticmethod
+    def _filter_format_b_by_date(
+        points: list[MacroDataPoint], entry: MacroEntry, start: str | None, end: str | None,
+    ) -> list[MacroDataPoint]:
+        def bound(value: str | None) -> tuple[int, int, int] | None:
+            if not value:
+                return None
+            day = date.fromisoformat(value)
+            # Match source precision without assigning a day to a monthly row.
+            return day.year, day.month, 0 if entry.b_date_col == "月份" else day.day
+
+        lower, upper = bound(start), bound(end)
+        result = []
+        for point in points:
+            key = format_b_period_key(point.date, entry)
+            if key is not None and (lower is None or key >= lower) and (upper is None or key <= upper):
+                result.append(point)
+        return result
 
     @staticmethod
     def _filter_by_date(points: list[MacroDataPoint], start: str | None, end: str | None) -> list[MacroDataPoint]:

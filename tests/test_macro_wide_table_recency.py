@@ -130,3 +130,60 @@ def test_combined_overview_uses_correct_credit_recency_without_changing_lpr(macr
     items = call("overview", ["overview"])["overview"]
     assert (items["credit"]["date"], items["credit"]["actual"]) == ("2026年11月份", 0)
     assert (items["lpr"]["date"], items["lpr"]["actual"]) == ("2026-11-20", 3.25)
+
+
+@pytest.mark.parametrize(("bounds", "expected"), [
+    ({"start_date": "2026-11-01", "end_date": "2026-11-30"}, [("2026年11月份", 0)]),
+    ({"start_date": "2026-11-15", "end_date": "2026-11-17"}, [("2026年11月份", 0)]),
+    ({"end_date": "2026-10-31"}, [("2026年2月份", 123), ("2026年10月份", 77)]),
+    ({"start_date": "", "end_date": "2026-10-31"}, [("2026年2月份", 123), ("2026年10月份", 77)]),
+    ({"start_date": "2026-11-15"}, [("2026年11月份", 0)]),
+    ({"start_date": "2026-03-01", "end_date": "2026-03-31"}, []),
+])
+def test_credit_bounds_match_reported_months_not_lexical_dates(macro_call, bounds, expected):
+    call, _, _ = macro_call
+    data = call("credit", ["latest", "history"], **bounds)
+    assert _points(data["history"]) == expected
+    assert _points([data["latest"]] if data["latest"] else []) == expected[-1:]
+
+
+def test_credit_inclusive_month_bounds_across_year_end(macro_call):
+    call, credit, _ = macro_call
+    credit.append(_credit_row("2025-12-31 00:00:00", "2025年12月份", 17))
+    data = call("credit", ["latest", "history"], start_date="2025-12-25", end_date="2026-02-01")
+    assert _points(data["history"]) == [("2025年12月份", 17), ("2026年2月份", 123)]
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    ("2026-11-28", "2026-11-28", [("2026-11-28", 7.5)]),
+    ("20261128", "20261128", [("2026-11-28", 7.5)]),
+    ("2026-12-10", "2026-12-10", []),
+    ("2026-11-28", None, [("2026-11-28", 7.5)]),
+])
+def test_reserve_date_bounds_match_announcements_ignoring_undated_rows(macro_call, start, end, expected):
+    call, _, reserve = macro_call
+    reserve.append(_reserve_row("2026-12-11 unavailable", "2026-12-18", 98))
+    data = call("rrr", ["latest", "history"], start_date=start, end_date=end)
+    assert _points(data["history"]) == expected
+    assert _points([data["latest"]] if data["latest"] else []) == expected[-1:]
+
+
+def test_explicit_bounds_keep_other_macro_format_behavior(macro_call):
+    call, _, _ = macro_call
+    data = call("lpr", ["latest", "history"], start_date="2026-11-20", end_date="2026-11-20")
+    assert _points(data["history"]) == [("2026-11-20", 3.25)]
+
+
+def test_macro_date_argument_validation_is_unchanged():
+    server = create_server(profile_override="full")
+    request = {"indicator": "credit", "provider": "akshare"}
+    assert server.validate_tool("macro_indicator", {**request, "start_date": "2026-11"})["valid"] is False
+    assert server.validate_tool("macro_indicator", {
+        **request, "start_date": "20261128", "end_date": "20261128",
+    })["valid"] is True
+    assert server.validate_tool("macro_indicator", {
+        **request, "start_date": "2026-11-17", "end_date": "2026-11-15",
+    })["valid"] is False  # The month match does not relax date order validation.
+    assert server.validate_tool("macro_indicator", {
+        **request, "start_date": "2026-11-15", "end_date": "2026-11-17",
+    })["valid"] is True
