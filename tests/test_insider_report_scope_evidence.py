@@ -14,7 +14,7 @@ def call_insider(akshare_fixture_http):
     change = import_module(akshare.stock_shareholder_change_ths.__module__)
     reads = []
 
-    def call(include, *, top_n=None, empty_history=False):
+    def call(include, *, top_n=None, empty_history=False, top10_changes=((10, 0.1),)):
         def fixture_get(url, **kwargs):
             if url.endswith("/PageSDLTGD"):
                 assert kwargs["params"] == {"code": "SH600519", "date": "2025-09-30"}
@@ -23,11 +23,11 @@ def call_insider(akshare_fixture_http):
                 # select named fields from the same raw response.
                 payload = {"sdltgd": [{
                     "SECURITY_CODE": "600519", "REPORT_DATE": "2025-09-30",
-                    "HOLDER_CODE": "synthetic", "RANK": 1,
-                    "HOLDER_NAME": "合成流通股东", "HOLDER_TYPE": "机构", "SHARES_TYPE": "A股",
+                    "HOLDER_CODE": f"synthetic-{rank}", "RANK": rank,
+                    "HOLDER_NAME": f"合成流通股东{rank}", "HOLDER_TYPE": "机构", "SHARES_TYPE": "A股",
                     "HOLD_NUM": 30, "FREE_HOLDNUM_RATIO": 0.3,
-                    "HOLD_NUM_CHANGE": 10, "CHANGE_RATIO": 0.1,
-                }]}
+                    "HOLD_NUM_CHANGE": amount, "CHANGE_RATIO": ratio,
+                } for rank, (amount, ratio) in enumerate(top10_changes, 1)]}
                 return SimpleNamespace(json=lambda: payload)
             assert url.endswith("/new/600519/event.html")
             assert "params" not in kwargs
@@ -103,3 +103,23 @@ def test_combined_request_keeps_empty_history_separate_from_top10(call_insider):
         "600519.SH；十大流通股东（查询报告期 2025-09-30）：增持 1 减持 0 不变 0；"
         "增减持历史（不按报告期筛选）：无返回记录"
     )
+
+
+def test_top10_summary_counts_only_returned_source_evidence(call_insider):
+    data = call_insider(["top10"], top_n=1, top10_changes=(("新进", "--"), (10, 0.1)))
+    assert data["summary"].endswith("增持 0 减持 0 不变 0 新进 1")
+    assert data["top10_count"] == 1
+    assert [(item["change"], item["change_ratio"]) for item in data["top10"]] == [("新进", None)]
+
+
+def test_top10_summary_resolves_share_changes_without_inventing_certainty(call_insider):
+    data = call_insider(["top10"], top10_changes=(
+        (-10, "--"), (10, "--"), ("不变", "--"), (0, 0), ("--", "--"),
+        (10, -1), (1, 0), ("--", 0), ("--", -1), (0, 1),
+    ))
+    assert data["summary"].endswith("增持 2 减持 2 不变 2 未知 4")
+    assert data["top10_count"] == 10
+    assert [(item["change"], item["change_ratio"]) for item in data["top10"]] == [
+        ("-10", None), ("10", None), ("不变", None), ("0", 0), ("--", None),
+        ("10", -1), ("1", 0), ("--", 0), ("--", -1), ("0", 1),
+    ]

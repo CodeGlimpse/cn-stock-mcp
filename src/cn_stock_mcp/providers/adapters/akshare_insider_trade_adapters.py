@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date
 
 import math
@@ -63,6 +64,23 @@ def adapt_change_row(row: dict) -> InsiderChangeItem:
     )
 
 
+def _top10_status(item: InsiderTop10Item) -> str:
+    amount, ratio = _to_float(item.change), item.change_ratio
+    if item.change == "新进":
+        return "new" if ratio is None or ratio >= 0 else "unknown"
+    if item.change == "不变" or amount == 0:
+        return "unchanged" if ratio is None or ratio == 0 else "unknown"
+    if amount is not None:
+        # A published percentage may round to zero without making the share
+        # difference zero. Opposite nonzero signs do contradict one another.
+        if ratio and (amount > 0) != (ratio > 0):
+            return "unknown"
+        return "increase" if amount > 0 else "decrease"
+    if ratio is not None and ratio != 0:
+        return "increase" if ratio > 0 else "decrease"
+    return "unknown"
+
+
 def build_insider_summary(
     top10: list[InsiderTop10Item],
     change: list[InsiderChangeItem],
@@ -75,10 +93,13 @@ def build_insider_summary(
     if top10_report_date is not None:
         label = f"十大流通股东（查询报告期 {top10_report_date}）"
         if top10:
-            increasing = sum(t.change_ratio is not None and t.change_ratio > 0 for t in top10)
-            decreasing = sum(t.change_ratio is not None and t.change_ratio < 0 for t in top10)
-            unchanged = sum(t.change is not None and "不变" in t.change for t in top10)
-            parts.append(f"{label}：增持 {increasing} 减持 {decreasing} 不变 {unchanged}")
+            counts = Counter(_top10_status(item) for item in top10)
+            summary = f"{label}：增持 {counts['increase']} 减持 {counts['decrease']} 不变 {counts['unchanged']}"
+            if counts["new"]:
+                summary += f" 新进 {counts['new']}"
+            if counts["unknown"]:
+                summary += f" 未知 {counts['unknown']}"
+            parts.append(summary)
         else:
             parts.append(f"{label}：无返回记录")
     if include_change:

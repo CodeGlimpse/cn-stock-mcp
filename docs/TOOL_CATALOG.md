@@ -2102,6 +2102,8 @@ Input schema：
 
 The quarter only selects the top-10 floating holders report. Insider trade announcements still use their independent latest-history endpoint. A completed quarter is a request, not proof of publication.
 
+十大流通股东小结只统计返回记录：依据[东方财富的持股增减(股)和变动比例](https://emweb.securities.eastmoney.com/ShareholderResearch/)，将新进、持股变化和不变分开；缺少依据或数值方向冲突标为未知。只有比例为 0 不证明持股数未变；不把持股变化当作交易公告。
+
 Get insider/shareholder trade data (高管增减持): top 10 free-float shareholders with holding changes, and historical insider trade records (buy/sell by executives/controlling shareholders). Single-stock query.
 
 Provider route: `akshare`; fallback: `none`
