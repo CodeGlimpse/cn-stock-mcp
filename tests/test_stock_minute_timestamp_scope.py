@@ -60,3 +60,47 @@ def test_minute_history_accepts_inclusive_clock_bounds_before_local_limit(monkey
     with pytest.raises(ProviderError) as error:
         query("20261210093500", "20261210094000")
     assert error.value.code == "PROVIDER_BAD_RESPONSE" and error.value.retryable
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    ("20261210", "2026-12-10"),
+    ("20261210093000", "20261210094500"),
+])
+def test_bounded_stock_minute_placeholders_do_not_count_as_observations(monkeypatch, start, end):
+    source = ZhituProvider()
+    usecase = StockHistoryUseCase()
+    monkeypatch.setattr(usecase.router, "choose_provider",
+                        lambda **_kwargs: ProviderSelection(primary="zhitu", fallback=[]))
+    monkeypatch.setattr(usecase.router, "get_provider", lambda _name: source)
+    rows = [
+        {"t": "2026-12-10 09:30:00", "c": 10.0, "v": 3, "a": 30, "pc": 10.0, "sf": 0},
+        {"t": "2026-12-10 09:35:00", "c": None, "v": 0, "a": 0, "pc": 10.0, "sf": 1},
+        {"t": "2026-12-10 09:40:00", "c": None, "v": None, "a": None, "pc": 10.0, "sf": 1},
+        {"t": "2026-12-10 09:45:00", "c": None, "v": None, "a": None, "pc": 10.0, "sf": 1},
+    ]
+
+    def fetch(path, *, params):
+        assert path == "/hs/history/600000.SH/5/n"
+        assert params == {"st": start.replace("-", ""), "et": end.replace("-", ""), "lt": params["lt"]}
+        return {"data": rows}
+
+    monkeypatch.setattr(source, "_get_json", fetch)
+
+    def query(limit):
+        return usecase.execute(StockHistoryRequest(
+            symbol="600000.SH", interval="5m", start_date=start, end_date=end, limit=limit,
+        ))
+
+    result = query(1)
+    minute, = result["items"]
+    assert minute.time == "2026-12-10T09:35:00+08:00"
+    assert (minute.volume, minute.turnover, minute.close) == (0, 0, None)
+    assert result["meta"]["unobserved_intraday_rows_across_attempts"] == 2
+    assert result["meta"]["date_scope"]["excluded_rows_across_attempts"] == 0
+    assert [item.close for item in query(99)["items"]] == [10, None]
+
+    rows[:] = rows[-2:]
+    with pytest.raises(ProviderError) as error:
+        query(1)
+    assert error.value.code == "PROVIDER_BAD_RESPONSE" and error.value.retryable
+    assert "usable market observations" in error.value.message

@@ -124,9 +124,10 @@ class StockHistoryUseCase:
                 and (request.end_date is None or end is not None or end_clock is not None)
             )
         excluded_rows = duplicate_rows = conflicting_attempts = unobserved_rows = 0
+        unobserved_intraday_rows = 0
 
         def load(provider):
-            nonlocal excluded_rows, duplicate_rows, conflicting_attempts, unobserved_rows
+            nonlocal excluded_rows, duplicate_rows, conflicting_attempts, unobserved_rows, unobserved_intraday_rows
             fetch = None
             if daily:
                 fetch = getattr(provider, "get_daily_history_for_validation", None)
@@ -153,6 +154,11 @@ class StockHistoryUseCase:
                         or (end_clock is not None and observed > end_clock)
                     ):
                         excluded_rows += 1
+                        continue
+                    # A timestamp and previous close alone are not a minute
+                    # observation either. Actual zero activity remains valid.
+                    if resolved.sec_type == "stock" and not has_observed_daily_bar(row):
+                        unobserved_intraday_rows += 1
                         continue
                     matched.append(row)
                 # Match the provider's order, but don't let an unverified
@@ -205,6 +211,12 @@ class StockHistoryUseCase:
                 raise ProviderError(
                     "PROVIDER_BAD_RESPONSE",
                     f"No returned daily history bars for {resolved.symbol} have usable market observations",
+                    retryable=True,
+                )
+            if unobserved_intraday_rows:
+                raise ProviderError(
+                    "PROVIDER_BAD_RESPONSE",
+                    f"No returned intraday history bars for {resolved.symbol} have usable market observations",
                     retryable=True,
                 )
             if excluded_rows:
@@ -264,6 +276,8 @@ class StockHistoryUseCase:
 
         if unobserved_rows:
             meta["unobserved_daily_rows_across_attempts"] = unobserved_rows
+        if unobserved_intraday_rows:
+            meta["unobserved_intraday_rows_across_attempts"] = unobserved_intraday_rows
         if duplicate_rows:
             meta["duplicate_daily_rows_across_attempts"] = duplicate_rows
         if conflicting_attempts:

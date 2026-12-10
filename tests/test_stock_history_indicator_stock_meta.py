@@ -5,6 +5,7 @@ from cn_stock_mcp.app.usecases.technical_indicator import TechnicalIndicatorUseC
 class _Bar:
     def __init__(self, t: str):
         self.time = t
+        self.close = 10.0
 
 
 class _Series:
