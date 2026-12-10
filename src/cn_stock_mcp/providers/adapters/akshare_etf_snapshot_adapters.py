@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date, datetime
 import re
 from math import isfinite
@@ -121,10 +122,19 @@ def adapt_etf_nav_row(row: dict) -> ETFNAVItem | None:
     )
 
 
+def _resolve_nav_value(observations: Iterable[float | None]) -> tuple[float | None, bool]:
+    values = {0.0 if value == 0 else value for value in observations if value is not None and isfinite(value)}
+    if len(values) > 1:
+        return None, True
+    return next(iter(values), None), False
+
+
 def build_etf_snapshot_summary_text(
     spot: list[ETFSpotItem],
     scale: list[ETFScaleItem],
     nav: list[ETFNAVItem],
+    *,
+    nav_latest_day_rows: list[ETFNAVItem] | None = None,
 ) -> str:
     parts: list[str] = []
 
@@ -154,15 +164,25 @@ def build_etf_snapshot_summary_text(
         parts.append(f"ETF份额{len(scale)}只")
 
     if nav:
-        latest = nav[-1]
-        if latest.nav is not None:
-            parts.append(f"最新净值{latest.nav:.4f}（{latest.date}）")
+        latest_day = nav[-1].date
+        # Same-day rows outside the output limit can corroborate or
+        # contradict these observations without adding rows to the response.
+        evidence = nav_latest_day_rows if nav_latest_day_rows is not None else nav
+        peers = [row for row in evidence if row.date == latest_day]
+        latest_nav, nav_conflict = _resolve_nav_value(row.nav for row in peers)
+        daily_growth, growth_conflict = _resolve_nav_value(row.daily_growth for row in peers)
+        if nav_conflict:
+            parts.append(f"最新记录（{latest_day}）单位净值同日记录冲突，未采用")
+        elif latest_nav is not None:
+            parts.append(f"最新净值{latest_nav:.4f}（{latest_day}）")
         else:
-            parts.append(f"最新记录（{latest.date}）单位净值未提供")
-        if latest.daily_growth is not None:
-            parts.append(f"日增长{latest.daily_growth:.2f}%")
-        if latest.nav is None:
-            previous = next((row for row in reversed(nav) if row.nav is not None), None)
+            parts.append(f"最新记录（{latest_day}）单位净值未提供")
+        if growth_conflict:
+            parts.append("日增长率同日记录冲突，未采用")
+        elif daily_growth is not None:
+            parts.append(f"日增长{daily_growth:.2f}%")
+        if latest_nav is None and not nav_conflict:
+            previous = next((row for row in reversed(nav) if row.date < latest_day and row.nav is not None), None)
             if previous is not None:
                 parts.append(f"返回记录中最近的已知单位净值{previous.nav:.4f}（{previous.date}）")
 

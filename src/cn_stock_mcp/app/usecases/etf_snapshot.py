@@ -92,13 +92,14 @@ class ETFSnapshotUseCase:
 
                 scale = load("scale", load_scale)
         nav = []
+        nav_latest_day_rows: list[ETFNAVItem] | None = None
         nav_unknown_date_count = 0
         if "nav" in include:
             # The code-only NAV endpoint must not attribute data to a
             # different exchange from the requested instrument.
             if len(code) == 6 and code.isascii() and code.isdigit() and matches(format_etf_symbol(code)):
                 def load_nav() -> list[ETFNAVItem]:
-                    nonlocal nav_unknown_date_count
+                    nonlocal nav_latest_day_rows, nav_unknown_date_count
                     rows = provider.get_etf_nav(fund=code)
                     dated = [item for row in rows if (item := adapt_etf_nav_row(row)) is not None]
                     nav_unknown_date_count = len(rows) - len(dated)
@@ -108,7 +109,11 @@ class ETFSnapshotUseCase:
                         )
                     # AKShare can sort undated rows after the latest valid day.
                     # Apply the history limit only to dated observations.
-                    return sorted(dated, key=lambda item: item.date)[-history_n:]
+                    ordered = sorted(dated, key=lambda item: item.date)
+                    if ordered:
+                        latest_day = ordered[-1].date
+                        nav_latest_day_rows = [item for item in ordered if item.date == latest_day]
+                    return ordered[-history_n:]
 
                 nav = load("nav", load_nav)
             else:
@@ -117,7 +122,7 @@ class ETFSnapshotUseCase:
         if failures and not any(status in {"ok", "empty"} for status in sections.values()):
             raise failures[0][1]
 
-        summary = build_etf_snapshot_summary_text(spot, scale, nav)
+        summary = build_etf_snapshot_summary_text(spot, scale, nav, nav_latest_day_rows=nav_latest_day_rows)
         if nav_unknown_date_count:
             summary += f"；{nav_unknown_date_count}条净值记录日期不可用，未计入历史"
         if failures:
