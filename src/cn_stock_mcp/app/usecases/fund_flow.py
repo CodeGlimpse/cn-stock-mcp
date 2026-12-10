@@ -38,6 +38,7 @@ class FundFlowUseCase:
         provider = self.router.get_provider("akshare")
 
         market = []
+        market_observations = []
         industry = []
         stock = []
         unknown_dates = {}
@@ -48,8 +49,8 @@ class FundFlowUseCase:
             if raw_rows is None:
                 raw_rows = provider.get_market_fund_flow()
                 self.cache.set(cache_key, raw_rows)
-            market = [adapt_market_fund_flow_row(r) for r in raw_rows]
-            market, unknown_dates["market"] = self._select_time_series(market, top_n)
+            market_observations = [adapt_market_fund_flow_row(r) for r in raw_rows]
+            market, unknown_dates["market"] = self._select_time_series(market_observations, top_n)
 
         if "industry" in include:
             cache_key = f"fundflow:industry:{period}"
@@ -71,7 +72,7 @@ class FundFlowUseCase:
             stock = [adapt_stock_fund_flow_row(r) for r in raw_rows]
             stock, unknown_dates["stock"] = self._select_time_series(stock, top_n)
 
-        summary = build_fund_flow_summary(market, industry, stock)
+        summary = build_fund_flow_summary(market, industry, stock, market_observations=market_observations)
 
         result = FundFlowResult(
             market=market,

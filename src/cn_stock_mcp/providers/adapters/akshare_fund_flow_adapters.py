@@ -108,21 +108,33 @@ def adapt_stock_fund_flow_row(row: dict) -> StockFundFlowItem:
     )
 
 
-def build_fund_flow_summary(market: list, industry: list, stock: list) -> str:
+def build_fund_flow_summary(
+    market: list, industry: list, stock: list, *, market_observations: list | None = None,
+) -> str:
     parts = []
     if market:
         latest = next((item for item in reversed(market) if item.date), None)
         if latest is None:
             parts.append("沪深市场资金流日期不可用")
-        elif latest.main_net_inflow is None:
-            parts.append(f"沪深市场 {latest.date} 主力净额不可用")
         else:
-            value = latest.main_net_inflow
-            if value == 0:
-                parts.append(f"沪深市场 {latest.date} 主力净额0")
+            # Wire order is not evidence of revision order within a day.
+            # Compare that day's values even when top_n hides some rows.
+            observations = market if market_observations is None else market_observations
+            values = {
+                item.main_net_inflow for item in observations
+                if item.date == latest.date and item.main_net_inflow is not None and isfinite(item.main_net_inflow)
+            }
+            if not values:
+                parts.append(f"沪深市场 {latest.date} 主力净额不可用")
+            elif len(values) > 1:
+                parts.append(f"沪深市场 {latest.date} 主力净额同日记录冲突，无法确认")
             else:
-                direction = "净流入" if value > 0 else "净流出"
-                parts.append(f"沪深市场 {latest.date} 主力{direction}({abs(value) / 1e8:.1f}亿)")
+                value = next(iter(values))
+                if value == 0:
+                    parts.append(f"沪深市场 {latest.date} 主力净额0")
+                else:
+                    direction = "净流入" if value > 0 else "净流出"
+                    parts.append(f"沪深市场 {latest.date} 主力{direction}({abs(value) / 1e8:.1f}亿)")
     if industry:
         net_in = [i for i in industry if i.net_inflow is not None and i.net_inflow > 0]
         net_out = [i for i in industry if i.net_inflow is not None and i.net_inflow < 0]

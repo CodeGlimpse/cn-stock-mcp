@@ -247,3 +247,33 @@ def test_industry_fund_flow_normalizes_only_supported_period_percent_values(raw,
 
     item = adapt_industry_fund_flow_row({"阶段涨跌幅": raw, "行业-涨跌幅": 99}, period="5日")
     assert item.change_pct == expected
+
+
+@pytest.mark.parametrize(("peers", "headline"), [
+    ([-300_000_000, 200_000_000], "主力净额同日记录冲突，无法确认"),
+    ([200_000_000, -300_000_000], "主力净额同日记录冲突，无法确认"),
+    ([0, None], "主力净额0"),
+    ([None, 0], "主力净额0"),
+    ([None, None], "主力净额不可用"),
+])
+def test_market_fund_flow_headline_checks_latest_day_before_display_trim(peers, headline):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+
+    use_case = FundFlowUseCase()
+    use_case.cache = CacheService()
+    provider = MagicMock()
+    provider.get_market_fund_flow.return_value = [
+        {"日期": "2026-05-06", "主力净流入-净额": 700_000_000},
+        *[{"日期": "2026-05-07", "主力净流入-净额": value} for value in peers],
+        {"日期": "NaT", "主力净流入-净额": 900_000_000},
+    ]
+    with patch.object(use_case.router, "get_provider", return_value=provider):
+        full = use_case.execute(FundFlowRequest(include=["market"]))
+        capped = use_case.execute(FundFlowRequest(include=["market"], top_n=1))
+
+    assert full["summary"] == capped["summary"] == f"沪深市场 2026-05-07 {headline}"
+    assert full["market_count"] == 4 and capped["market_count"] == 1
+    assert [row["main_net_inflow"] for row in full["market"]] == [700_000_000, *peers, 900_000_000]
+    assert capped["market"][0]["main_net_inflow"] == peers[-1]
+    assert full["meta"] == capped["meta"] == {"unknown_date_count": {"market": 1}}
+    provider.get_market_fund_flow.assert_called_once()
