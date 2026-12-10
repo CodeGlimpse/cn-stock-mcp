@@ -32,6 +32,7 @@ _MAX_FUTURE_SKEW_SECONDS = 300
 _MAX_FUTURE_DATE_SKEW_SECONDS = 86400
 DEFAULT_MAX_QUOTE_AGE_SECONDS = 60
 MAX_QUOTE_AGE_SECONDS = 604800
+VALUATION_SOURCE_QUOTE_SCOPE = "valuation_source_quote_observation"
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,13 @@ def _field_kind(key: str, path: tuple[str, ...]) -> tuple[str, str] | None:
 def _collect_candidates(value: Any, path: tuple[str, ...] = ()) -> list[_FreshnessCandidate]:
     mapping = _as_mapping(value)
     if mapping is not None:
+        if (
+            len(path) == 4 and path[:2] == ("meta", "section_freshness") and path[-1] == "valuation"
+            and mapping.get("scope") == VALUATION_SOURCE_QUOTE_SCOPE
+        ):
+            # The clock belongs to the quote carrying this valuation, not
+            # to the overall snapshot or publication of the fundamentals.
+            return []
         candidates: list[_FreshnessCandidate] = []
         for key, child in mapping.items():
             key_text = str(key)

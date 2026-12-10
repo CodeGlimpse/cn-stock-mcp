@@ -60,6 +60,9 @@ class ValuationSnapshot(BaseModel):
     float_market_cap: float | None = None
     currency: Literal["CNY"] = "CNY"
     source: str
+    # The quote carrying these fields was observed at this source time.
+    # This does not date an underlying earnings or book-value calculation.
+    source_quote_timestamp: str | None = None
 
 
 class StockProfileDetail(BaseModel):

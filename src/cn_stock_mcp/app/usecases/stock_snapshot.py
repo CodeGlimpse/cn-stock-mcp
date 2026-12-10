@@ -12,7 +12,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
-from cn_stock_mcp.app.services.data_freshness import build_data_freshness, build_quote_freshness
+from cn_stock_mcp.app.services.data_freshness import (
+    VALUATION_SOURCE_QUOTE_SCOPE,
+    build_data_freshness,
+    build_quote_freshness,
+)
 from cn_stock_mcp.app.services.symbol_resolver import SymbolResolver
 from cn_stock_mcp.app.usecases.stock_financial import StockFinancialUseCase
 from cn_stock_mcp.app.usecases.stock_history import StockHistoryUseCase
@@ -496,13 +500,33 @@ class StockSnapshotUseCase:
                 section_coverage[symbol_key][section] = coverage
                 if not coverage["present"]:
                     missing_fields.append(f"{item['symbol']}.{section}")
-                section_freshness[symbol_key][section] = build_data_freshness(
-                    item.get(section) if coverage["present"] else None, observed_at,
-                )
                 if section == "quote" and quote_freshness is not None:
                     section_freshness[symbol_key][section] = {
                         key: value for key, value in quote_freshness["per_item"][index].items() if key != "symbol"
                     }
+                elif (
+                    section == "valuation" and coverage["present"]
+                    and isinstance(valuation := item["valuation"], Mapping)
+                    and isinstance(quote_clock := valuation.get("source_quote_timestamp"), str)
+                    and quote_clock.strip()
+                ):
+                    from_quote = build_quote_freshness(
+                        {"items": [{"timestamp": quote_clock}]},
+                        observed_at, max_quote_age_seconds=request.max_quote_age_seconds,
+                    )
+                    section_freshness[symbol_key][section] = {
+                        **{key: from_quote[key] for key in (
+                            "observed_at", "as_of", "basis", "status", "age_seconds", "warnings",
+                            "max_quote_age_seconds",
+                        )},
+                        "scope": VALUATION_SOURCE_QUOTE_SCOPE,
+                        "state": from_quote["per_item"][0]["state"],
+                        "present": True,
+                    }
+                else:
+                    section_freshness[symbol_key][section] = build_data_freshness(
+                        item.get(section) if coverage["present"] else None, observed_at,
+                    )
 
         quote_evidence = {
             "quote_freshness": quote_freshness,

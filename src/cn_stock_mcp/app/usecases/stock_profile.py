@@ -75,6 +75,11 @@ class StockProfileUseCase:
             lambda provider: self._load_sections(provider, resolved.symbol, include),
         )
 
+        valuation = profile.valuation.model_dump() if profile.valuation else None
+        if valuation is not None and valuation.get("source_quote_timestamp") is None:
+            # Keep the existing payload shape when the supplier has no clock.
+            valuation.pop("source_quote_timestamp", None)
+
         return {
             "symbol": request.symbol,
             "resolved_symbol": resolved.symbol,
@@ -82,7 +87,7 @@ class StockProfileUseCase:
             "dividends": [d.model_dump() for d in profile.dividends],
             "unlocks": [u.model_dump() for u in profile.unlocks],
             "quarter_profits": [p.model_dump() for p in profile.quarter_profits],
-            "valuation": profile.valuation.model_dump() if profile.valuation else None,
+            "valuation": valuation,
             "dividend_summary": profile.dividend_summary,
             "unlock_risk": profile.unlock_risk,
             "source": profile.source,

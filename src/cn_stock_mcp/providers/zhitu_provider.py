@@ -1266,6 +1266,7 @@ class ZhituProvider:
                 )
             valuation = ValuationSnapshot(
                 source=quote.source,
+                source_quote_timestamp=getattr(quote, "timestamp", None) or None,
                 **values,
             )
 
