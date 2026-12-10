@@ -470,7 +470,20 @@ class AKShareProvider:
             row = spot_map.get(code)
             if row is None:
                 raise ProviderError("UNSUPPORTED_MARKET", f"AKShare BJ quote: code {code} not found in spot data", retryable=False)
-            return adapt_akshare_quote_row(row, normalized, sec_type)
+            quote = adapt_akshare_quote_row(row, normalized, sec_type)
+            # A listed security's name is not evidence that EastMoney
+            # supplied a quote. Count any finite market value, including zero.
+            market_values = (
+                quote.price, quote.open, quote.high, quote.low, quote.prev_close,
+                quote.change, quote.change_percent, quote.amplitude, quote.volume,
+                quote.turnover, quote.turnover_rate, quote.pe, quote.pb,
+                quote.market_cap, quote.float_market_cap,
+            )
+            if not any(value is not None and isfinite(value) for value in market_values):
+                raise ProviderError(
+                    "PROVIDER_EMPTY", f"AKShare BJ quote has no usable market values for {normalized}", retryable=True,
+                )
+            return quote
 
         if sec_type == "stock" and code.startswith("688"):
             spot_map = self._get_kc_spot_map()

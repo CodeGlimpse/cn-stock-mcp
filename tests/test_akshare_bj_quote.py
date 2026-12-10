@@ -196,3 +196,44 @@ def test_stock_quote_bj_fallback_from_zhitu_to_akshare():
     assert quote.symbol == "430001.BJ"
     assert meta.used_fallback is True
     assert meta.final_provider == "akshare"
+
+
+def test_bj_quote_distinguishes_numeric_evidence_from_a_listed_name(monkeypatch):
+    from types import SimpleNamespace
+
+    import akshare
+    import pytest
+
+    # Keep AKShare's pagination and EastMoney quote parser real in both SDK
+    # generations. Only replace the HTTP response body at the page boundary.
+    pager = akshare.stock_bj_a_spot_em.__globals__["fetch_paginated_data"]
+    page_loader = "_get_page" if "_get_page" in pager.__code__.co_names else "request_with_retry"
+    columns = [f"f{i}" for i in range(1, 19)] + [
+        "f20", "f21", "f22", "f23", "f24", "f25", "f26", "f62", "f63", "f115", "f128", "f136", "f152",
+    ]
+    template = dict.fromkeys(columns, "-")
+    rows = [
+        {**template, "f12": "430001", "f14": "报价未提供"},
+        {**template, "f12": "430017", "f14": "真实零涨跌幅", "f3": 0},
+        {**template, "f12": "430047", "f14": "有效价格", "f2": 12.5},
+        {**template, "f12": "430090", "f14": "非有限数值", "f3": "inf"},
+    ]
+    calls = []
+
+    def page(url, params, **kwargs):
+        assert url.endswith("/api/qt/clist/get") and params["fs"] == "m:0 t:81 s:2048"
+        calls.append(url)
+        return SimpleNamespace(json=lambda: {"data": {"diff": rows, "total": len(rows)}})
+
+    monkeypatch.setitem(pager.__globals__, page_loader, page)
+    provider = AKShareProvider()
+    for symbol in ("430001.BJ", "430090.BJ"):
+        with pytest.raises(ProviderError) as error:
+            provider.get_quote(symbol, "stock")
+        assert error.value.code == "PROVIDER_EMPTY" and error.value.retryable
+    zero = provider.get_quote("430017.BJ", "stock")
+    assert zero.price is None or pd.isna(zero.price)
+    assert (zero.change_percent, zero.name, zero.source) == (0, "真实零涨跌幅", "akshare")
+    observed = provider.get_quote("430047.BJ", "stock")
+    assert (observed.symbol, observed.price, observed.source) == ("430047.BJ", 12.5, "akshare")
+    assert len(calls) == 1
