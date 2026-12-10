@@ -81,21 +81,27 @@ def build_daily_summary_from_flow_summary(rows: list[dict]) -> NorthboundDailySu
         return summary
 
     summary.trade_date = max(sessions)
-    for row in sessions[summary.trade_date]:
-        net_buy = _to_float(row.get("成交净买额"))
-        inflow = _to_float(row.get("资金净流入"))
-        up = _to_int(row.get("上涨数"))
-        down = _to_int(row.get("下跌数"))
-        if row["板块"] == "沪股通":
-            summary.sh_north_net_buy = net_buy
-            summary.sh_north_inflow = inflow
-            summary.sh_north_up_count = up
-            summary.sh_north_down_count = down
-        else:
-            summary.sz_north_net_buy = net_buy
-            summary.sz_north_inflow = inflow
-            summary.sz_north_up_count = up
-            summary.sz_north_down_count = down
+    def board_metrics(label):
+        same_board = [row for row in sessions[summary.trade_date] if row["板块"] == label]
+
+        def consistently_observed(key, parse):
+            # The same board's duplicate rows are neither independent flows
+            # nor an ordered revision history. Keep agreeing observations,
+            # ignore absent values, and do not guess between differing ones.
+            observed = {value for row in same_board if (value := parse(row.get(key))) is not None}
+            return observed.pop() if len(observed) == 1 else None
+
+        return (
+            consistently_observed("成交净买额", _to_float),
+            consistently_observed("资金净流入", _to_float),
+            consistently_observed("上涨数", _to_int),
+            consistently_observed("下跌数", _to_int),
+        )
+
+    (summary.sh_north_net_buy, summary.sh_north_inflow,
+     summary.sh_north_up_count, summary.sh_north_down_count) = board_metrics("沪股通")
+    (summary.sz_north_net_buy, summary.sz_north_inflow,
+     summary.sz_north_up_count, summary.sz_north_down_count) = board_metrics("深股通")
 
     sh_val, sz_val = summary.sh_north_net_buy, summary.sz_north_net_buy
     if sh_val is not None and sz_val is not None:
@@ -123,8 +129,13 @@ def build_northbound_summary_text(
             daily_parts.append(f"沪股通{sh:.2f}亿")
         if sz is not None:
             daily_parts.append(f"深股通{sz:.2f}亿")
-        if daily.sh_north_up_count is not None:
-            daily_parts.append(f"沪股通涨跌{daily.sh_north_up_count}/{daily.sh_north_down_count}")
+        up, down = daily.sh_north_up_count, daily.sh_north_down_count
+        if up is not None and down is not None:
+            daily_parts.append(f"沪股通涨跌{up}/{down}")
+        elif up is not None:
+            daily_parts.append(f"沪股通上涨{up}只，下跌数未提供")
+        elif down is not None:
+            daily_parts.append(f"沪股通下跌{down}只，上涨数未提供")
         if daily_parts:
             parts.append(f"日汇总（{daily.trade_date}）：{'，'.join(daily_parts)}")
 

@@ -413,3 +413,58 @@ def test_northbound_summary_labels_daily_and_historical_observation_dates(
         "日汇总（2030-01-02）：北向资金成交净买额0.00亿，沪股通10.00亿，深股通-10.00亿"
         f"；历史记录（{history_day}）：持股市值12.50亿，领涨股合成证券"
     )
+
+
+@pytest.mark.parametrize(
+    ("repeat", "prepend", "expected_shanghai", "expected_total"),
+    [(None, False, 10, 0), (200000, False, None, None),
+     (200000, True, None, None), (100000, False, 10, 0)],
+)
+def test_northbound_daily_duplicate_board_rows_only_use_consistent_observations(
+    monkeypatch, akshare_fixture_http, repeat, prepend, expected_shanghai, expected_total
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    import akshare
+
+    from cn_stock_mcp.infra.json_utils import to_json_safe
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    def row(board, raw_net, up=None):
+        return dict(zip(
+            ("TRADE_DATE", "MUTUAL_TYPE", "BOARD_TYPE", "MUTUAL_TYPE_NAME", "FUNDS_DIRECTION",
+             "INDEX_CODE", "INDEX_NAME", "BOARD_CODE", "status", "dayNetAmtIn", "dayAmtRemain",
+             "dayAmtThreshold", "f104", "f105", "f106", "INDEX_f3", "netBuyAmt"),
+            ("2030-01-02 00:00:00", "001", "合成", board, "北向", "x", "合成指数", "x",
+             "已收盘", None, None, None, up, None, None, 0, raw_net),
+            strict=True,
+        ))
+
+    initial = [row("沪股通", 100000, 0), row("深股通", -100000)]
+    repeated = row("沪股通", repeat)
+    rows = [repeated, *initial] if prepend else [*initial, repeated]
+
+    def fixture_get(url, *, params):
+        assert url.startswith("https://datacenter-web.eastmoney.com/")
+        assert params["reportName"] == "RPT_MUTUAL_QUOTA"
+        return SimpleNamespace(json=lambda: {"result": {"data": rows}})
+
+    sdk = import_module(akshare.stock_hsgt_fund_flow_summary_em.__module__)
+    akshare_fixture_http(sdk, get=fixture_get)
+    result = to_json_safe(create_server(profile_override="full").call_tool(
+        "northbound", {"include": ["daily_summary"]},
+    ))
+    assert result["success"], result["error"]
+    data = result["data"]
+    daily = data["daily_summary"]
+    assert daily["trade_date"] == "2030-01-02" and len(daily["items"]) == 3
+    assert daily["sh_north_net_buy"] == expected_shanghai
+    assert daily["sz_north_net_buy"] == -10
+    assert daily["total_north_net_buy"] == expected_total
+    assert daily["sh_north_up_count"] == 0 and daily["sh_north_down_count"] is None
+    assert "沪股通上涨0只，下跌数未提供" in data["summary"]
+    if expected_total is None:
+        assert "北向资金成交净买" not in data["summary"]
+    else:
+        assert "北向资金成交净买额0.00亿" in data["summary"]
