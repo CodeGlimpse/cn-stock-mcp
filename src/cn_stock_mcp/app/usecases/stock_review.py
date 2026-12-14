@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date as dt_date, datetime
+from itertools import groupby
 from math import isfinite
 from statistics import pstdev
 
@@ -85,8 +86,11 @@ class StockReviewUseCase:
             )
 
         primary_daily = self._tail(daily, self.TRADE_DATE_PRIMARY_WINDOW)
-        weekly = self._tail(self._aggregate_bars(daily, "1w"), self.TRADE_DATE_WEEKLY_LIMIT)
-        monthly = self._tail(self._aggregate_bars(daily, "1M"), self.TRADE_DATE_MONTHLY_LIMIT)
+        conflict_dates = self._conflict_dates(daily_meta)
+        high = self._max_field(primary_daily, "high", conflict_dates)
+        low = self._min_field(primary_daily, "low", conflict_dates)
+        weekly = self._tail(self._aggregate_bars(daily, "1w", conflict_dates), self.TRADE_DATE_WEEKLY_LIMIT)
+        monthly = self._tail(self._aggregate_bars(daily, "1M", conflict_dates), self.TRADE_DATE_MONTHLY_LIMIT)
         weekly_meta = self._derived_history_meta(daily_meta, "1w", "natural_week")
         monthly_meta = self._derived_history_meta(daily_meta, "1M", "natural_month")
 
@@ -98,8 +102,8 @@ class StockReviewUseCase:
         stats = {
             "return_pct_5d": self._window_return(daily, 5),
             "return_pct": self._window_return(primary_daily, len(primary_daily)),
-            "high": self._max_field(primary_daily, "high"),
-            "low": self._min_field(primary_daily, "low"),
+            "high": high,
+            "low": low,
             "return_pct_4w": self._window_return(weekly, 4),
             "return_pct_3m": self._window_return(monthly, 3),
             "volatility_pct": self._volatility(primary_daily),
@@ -108,8 +112,8 @@ class StockReviewUseCase:
             "down_streak": streaks["down_streak"],
             "volume_ratio": self._ratio_to_prev_avg(primary_daily, "volume", 5),
             "turnover_ratio": self._ratio_to_prev_avg(primary_daily, "turnover", 5),
-            "distance_to_high_pct": self._distance_to_level(latest.close, self._max_field(primary_daily, "high")),
-            "distance_to_low_pct": self._distance_to_level(latest.close, self._min_field(primary_daily, "low")),
+            "distance_to_high_pct": self._distance_to_level(latest.close, high),
+            "distance_to_low_pct": self._distance_to_level(latest.close, low),
         }
 
         benchmark = self._compare_benchmark(resolved, primary_daily, range_mode=False)
@@ -127,6 +131,7 @@ class StockReviewUseCase:
             benchmark=benchmark,
             adjusted=(effective_trade_date != requested_trade_date),
         )
+        summary += self._session_conflict_summary(daily_meta)
 
         return {
             "symbol": resolved.symbol,
@@ -188,8 +193,9 @@ class StockReviewUseCase:
         if not daily:
             raise ProviderError("PROVIDER_UNAVAILABLE", f"No daily history for {resolved.symbol} in {effective_start} through {effective_end}", retryable=True)
 
-        weekly = self._tail(self._aggregate_bars(daily, "1w"), self.RANGE_WEEKLY_LIMIT)
-        monthly = self._tail(self._aggregate_bars(daily, "1M"), self.RANGE_MONTHLY_LIMIT)
+        conflict_dates = self._conflict_dates(daily_meta)
+        weekly = self._tail(self._aggregate_bars(daily, "1w", conflict_dates), self.RANGE_WEEKLY_LIMIT)
+        monthly = self._tail(self._aggregate_bars(daily, "1M", conflict_dates), self.RANGE_MONTHLY_LIMIT)
         weekly_meta = self._derived_history_meta(daily_meta, "1w", "natural_week")
         monthly_meta = self._derived_history_meta(daily_meta, "1M", "natural_month")
 
@@ -204,10 +210,10 @@ class StockReviewUseCase:
         stats = {
             "bars": len(daily),
             "return_pct": total_return,
-            "high": self._max_field(daily, "high"),
-            "low": self._min_field(daily, "low"),
-            "avg_turnover": self._avg_field(daily, "turnover"),
-            "avg_volume": self._avg_field(daily, "volume"),
+            "high": self._max_field(daily, "high", conflict_dates),
+            "low": self._min_field(daily, "low", conflict_dates),
+            "avg_turnover": self._avg_field(daily, "turnover", conflict_dates),
+            "avg_volume": self._avg_field(daily, "volume", conflict_dates),
             "return_pct_weekly": self._window_return(weekly, len(weekly)),
             "return_pct_monthly": self._window_return(monthly, len(monthly)),
             "volatility_pct": self._volatility(daily),
@@ -239,6 +245,7 @@ class StockReviewUseCase:
             benchmark=benchmark,
             adjusted=(effective_start != requested_start or effective_end != requested_end),
         )
+        summary += self._session_conflict_summary(daily_meta)
 
         return {
             "symbol": resolved.symbol,
@@ -294,6 +301,51 @@ class StockReviewUseCase:
         observed.sort(key=lambda pair: (pair[0], str(pair[1].time)))
         return [bar for _, bar in observed]
 
+    @classmethod
+    def _reconcile_daily_sessions(cls, bars: list[Bar], limit: int | None):
+        # Rows are scoped and ordered by Shanghai session. Agreeing evidence
+        # counts once; do not select a conflicting field by provider row order.
+        prices = ("open", "high", "low", "close", "prev_close")
+        totals = ("volume", "turnover")
+        daily, conflicts = [], []
+        for session, rows in groupby(bars, key=cls._session_date):
+            group = list(rows)
+            if len(group) == 1:
+                daily.append(group[0])
+                continue
+            values, uncertain = {}, []
+            for field in (*prices, *totals):
+                observations = {
+                    value for bar in group
+                    if (value := getattr(bar, field, None)) is not None
+                    and isfinite(value) and (value >= 0 if field in totals else value > 0)
+                }
+                values[field] = next(iter(observations)) if len(observations) == 1 else None
+                if len(observations) > 1:
+                    uncertain.append(field)
+            daily.append(Bar(time=session, **values))
+            if uncertain:
+                conflicts.append({"session_date": session, "source_row_count": len(group), "fields": uncertain})
+        if limit:
+            daily = daily[-limit:]
+            if daily:
+                first_returned = cls._session_date(daily[0])
+                conflicts = [item for item in conflicts if item["session_date"] >= first_returned]
+        return daily, conflicts
+
+    @staticmethod
+    def _conflict_dates(daily_meta: dict) -> dict[str, set[str]]:
+        dates: dict[str, set[str]] = {}
+        for conflict in daily_meta.get("session_conflicts", ()):
+            for field in conflict["fields"]:
+                dates.setdefault(field, set()).add(conflict["session_date"])
+        return dates
+
+    @staticmethod
+    def _session_conflict_summary(daily_meta: dict) -> str:
+        count = len(daily_meta.get("session_conflicts", ()))
+        return f"数据源有 {count} 个交易日的日线字段互相冲突，相关字段保留为未知。" if count else ""
+
     def _cache_key(self, prefix: str, *parts) -> str:
         return "::".join([prefix, *["" if part is None else str(part) for part in parts]])
 
@@ -326,7 +378,12 @@ class StockReviewUseCase:
             preferred="akshare",
         )
         def load(provider):
-            rows = provider.get_history(
+            fetch = None
+            if interval == "1d" and end_date is not None:
+                # Inspect every received row before the local limit; a
+                # duplicate must not hide its sibling or act as prior close.
+                fetch = getattr(provider, "get_daily_history_for_validation", None)
+            rows = (fetch or provider.get_history)(
                 symbol=symbol,
                 sec_type="stock",
                 interval=interval,
@@ -351,6 +408,9 @@ class StockReviewUseCase:
         items, fallback_meta = run_with_fallback_meta(
             self.router, selection, load, should_fallback_result=lambda rows: not rows,
         )
+        conflicts = []
+        if interval == "1d" and end_date is not None:
+            items, conflicts = self._reconcile_daily_sessions(items, limit)
         result = (
             items,
             {
@@ -360,11 +420,12 @@ class StockReviewUseCase:
                 "final_provider": fallback_meta.final_provider or selection.primary,
                 "used_fallback": fallback_meta.used_fallback,
                 "interval": interval,
+                **({"session_conflicts": conflicts} if conflicts else {}),
             },
         )
         # An upstream can publish the requested rows after an empty or
-        # off-window response. Do not suppress a subsequent attempt.
-        if items:
+        # off-window response, or correct contradictory values.
+        if items and not conflicts:
             self.history_cache.set(cache_key, result)
         return result
 
@@ -431,6 +492,7 @@ class StockReviewUseCase:
 
     def _derived_history_meta(self, base_meta: dict, interval: str, aggregation: str) -> dict:
         meta = dict(base_meta)
+        meta.pop("session_conflicts", None)
         meta.update(
             {
                 "interval": interval,
@@ -446,23 +508,19 @@ class StockReviewUseCase:
             return items
         return items[-limit:]
 
-    def _max_or_none(self, values: list[float | None]) -> float | None:
-        valid = [v for v in values if v is not None]
-        return max(valid) if valid else None
-
-    def _min_or_none(self, values: list[float | None]) -> float | None:
-        valid = [v for v in values if v is not None]
-        return min(valid) if valid else None
-
     def _fill_prev_close(self, bars: list[Bar]) -> list[Bar]:
         prev_close = None
         for bar in bars:
             if bar.prev_close is None:
                 bar.prev_close = prev_close
-            prev_close = bar.close if bar.close is not None else prev_close
+            # Do not jump over an unknown period end to invent the prior
+            # close of the following aggregate period.
+            prev_close = bar.close if self._usable_price(bar.close) else None
         return bars
 
-    def _aggregate_bars(self, bars: list[Bar], interval: str) -> list[Bar]:
+    def _aggregate_bars(
+        self, bars: list[Bar], interval: str, conflict_dates: dict[str, set[str]] | None = None,
+    ) -> list[Bar]:
         if interval not in {"1w", "1M"}:
             raise ProviderError("UNSUPPORTED_INTERVAL", f"Unsupported aggregation interval: {interval}", retryable=False)
         if not bars:
@@ -494,8 +552,8 @@ class StockReviewUseCase:
                 Bar(
                     time=last.time,
                     open=first.open,
-                    high=self._max_or_none([b.high for b in group]),
-                    low=self._min_or_none([b.low for b in group]),
+                    high=self._max_field(group, "high", conflict_dates),
+                    low=self._min_field(group, "low", conflict_dates),
                     close=last.close,
                     volume=observed_trade_total(b.volume for b in group),
                     turnover=observed_trade_total(b.turnover for b in group),
@@ -697,17 +755,26 @@ class StockReviewUseCase:
             return None
         return stock_return - benchmark_return
 
-    def _max_field(self, bars, field: str):
-        vals = [getattr(b, field, None) for b in bars if getattr(b, field, None) is not None]
-        return max(vals) if vals else None
+    def _observed_window_field(self, bars, field: str, conflict_dates: dict[str, set[str]] | None):
+        # Existing absent observations do not define a field. An explicitly
+        # contradictory observation must not yield a seemingly known extremum
+        # or average from the other sessions in the same window.
+        conflicted = (conflict_dates or {}).get(field, ())
+        if conflicted and any(self._session_date(bar) in conflicted for bar in bars):
+            return []
+        return [getattr(bar, field) for bar in bars if getattr(bar, field, None) is not None]
 
-    def _min_field(self, bars, field: str):
-        vals = [getattr(b, field, None) for b in bars if getattr(b, field, None) is not None]
-        return min(vals) if vals else None
+    def _max_field(self, bars, field: str, conflict_dates=None):
+        values = self._observed_window_field(bars, field, conflict_dates)
+        return max(values) if values else None
 
-    def _avg_field(self, bars, field: str):
-        vals = [getattr(b, field, None) for b in bars if getattr(b, field, None) is not None]
-        return (sum(vals) / len(vals)) if vals else None
+    def _min_field(self, bars, field: str, conflict_dates=None):
+        values = self._observed_window_field(bars, field, conflict_dates)
+        return min(values) if values else None
+
+    def _avg_field(self, bars, field: str, conflict_dates=None):
+        values = self._observed_window_field(bars, field, conflict_dates)
+        return (sum(values) / len(values)) if values else None
 
     def _fmt_pct(self, value):
         return "未知" if value is None else f"{value:.2f}%"
