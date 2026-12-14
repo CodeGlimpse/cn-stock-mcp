@@ -27,6 +27,9 @@ last_closes = {
     "sh600036": [11],
     "sh601318": [10],  # True zero return.
     "sh600000": [8],
+    "sh600050": [11],  # Another true +10%.
+    "sh600028": [8],   # Another true -20%.
+    "sh601288": [10],  # Another true zero.
 }
 
 def bar(day, close):
@@ -57,7 +60,7 @@ main(["--stdio"])
 """
 
 
-def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path):
+def _call_batch(tmp_path, requests):
     root = Path(__file__).resolve().parents[1]
     env = {
         "PYTHONPATH": "" if os.environ.get("STOCK_TEST_USE_INSTALLED") == "1" else str(root / "src"),
@@ -70,6 +73,26 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
     params = StdioServerParameters(
         command=sys.executable, args=["-c", _PROVIDER_FIXTURE], cwd=str(tmp_path), env=env,
     )
+    async def run():
+        replies = []
+        with anyio.fail_after(60):
+            async with stdio_client(params) as streams:
+                async with ClientSession(*streams) as session:
+                    await session.initialize()
+                    for arguments in requests:
+                        reply = await session.call_tool("stock_review_batch", arguments)
+                        assert not reply.is_error, reply.structured_content
+                        payload = reply.structured_content
+                        assert payload == json.loads(reply.content[0].text)
+                        assert payload["success"], payload
+                        assert not payload["data"]["partial_failure"], payload["data"]
+                        replies.append(payload["data"])
+        return replies
+
+    return anyio.run(run)
+
+
+def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path):
     unknown, up, flat, down = "600519.SH", "600036.SH", "601318.SH", "600000.SH"
     basic = {"trade_date": "2026-05-07", "symbols": [unknown, up, flat, down], "sort_by": "return"}
     extended = {"start_date": "2026-05-06", "end_date": "2026-05-08",
@@ -88,23 +111,7 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
         {**extended, "top_n": 2},
     ]
 
-    async def run():
-        replies = []
-        with anyio.fail_after(60):
-            async with stdio_client(params) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    for arguments in requests:
-                        reply = await session.call_tool("stock_review_batch", arguments)
-                        assert not reply.is_error, reply.structured_content
-                        payload = reply.structured_content
-                        assert payload == json.loads(reply.content[0].text)
-                        assert payload["success"], payload
-                        assert not payload["data"]["partial_failure"], payload["data"]
-                        replies.append(payload["data"])
-        return replies
-
-    (desc, asc, single, unavailable, truncated, filtered, empty, range_review, mixed, aligned) = anyio.run(run)
+    (desc, asc, single, unavailable, truncated, filtered, empty, range_review, mixed, aligned) = _call_batch(tmp_path, requests)
     assert [(i["symbol"], i["return"]) for i in desc["items"]] == [
         (up, 10.0), (flat, 0.0), (down, -20.0), (unknown, None),
     ]
@@ -158,3 +165,59 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
         assert observed + missing == data["count"] == len(data["items"])
         if missing:
             assert f"{missing} 只缺少该指标" in data["summary"]
+
+
+def test_batch_summary_marks_equal_boundaries_and_an_unreturned_tie(tmp_path):
+    up, same_up = "600036.SH", "600050.SH"
+    flat, same_flat = "601318.SH", "601288.SH"
+    down, same_down = "600000.SH", "600028.SH"
+    missing = "600519.SH"
+    request = {"trade_date": "2026-05-07", "sort_by": "return"}
+
+    def args(symbols, **kwargs):
+        return {**request, "symbols": symbols, **kwargs}
+
+    desc, asc, one, cutoff, equal_zero, one_distinct, missing_only, mixed = _call_batch(tmp_path, [
+        args([down, same_up, flat, up, same_down]),
+        args([same_down, up, flat, same_up, down], descending=False),
+        args([flat, up, same_up, down, missing], top_n=1),
+        args([up, flat, same_flat, down], top_n=2),
+        args([same_flat, missing, flat]),
+        args([up, flat, down], top_n=1),
+        args([up, flat, missing], top_n=2),
+        {"start_date": "2026-05-06", "end_date": "2026-05-08", "sort_by": "return",
+         "symbols": [up, down, same_down]},
+    ])
+
+    def values(data):
+        return [(item["symbol"], item["return"]) for item in data["items"]]
+
+    assert values(desc) == [(same_up, 10.0), (up, 10.0), (flat, 0.0), (down, -20.0), (same_down, -20.0)]
+    assert values(asc) == [(same_down, -20.0), (down, -20.0), (flat, 0.0), (up, 10.0), (same_up, 10.0)]
+    for data in (desc, asc):
+        assert "前端 2 只同值" in data["summary"], data
+        assert "末端 2 只同值" in data["summary"], data
+        assert "首位" not in data["summary"] and "末位" not in data["summary"]
+        assert data["meta"]["sort_metric_evidence"]["observed_count"] == 5
+
+    assert values(one) == [(up, 10.0)]
+    assert "返回卡片中" in one["summary"]
+    assert "另有 3 只有可用数据未返回" in one["summary"]
+    assert "截取处另有相同数值" in one["summary"]
+    assert same_up not in one["summary"]
+    assert values(cutoff) == [(up, 10.0), (flat, 0.0)]
+    assert f"首位 {up}" in cutoff["summary"]
+    assert f"末位 {flat}" not in cutoff["summary"]
+    assert "截取处另有相同数值" in cutoff["summary"]
+    assert same_flat not in cutoff["summary"]
+    assert cutoff["meta"]["sort_metric_evidence"]["observed_count"] == 2
+
+    assert values(equal_zero) == [(same_flat, 0.0), (flat, 0.0), (missing, None)]
+    assert "2 只指标同值" in equal_zero["summary"], equal_zero
+    assert "首位" not in equal_zero["summary"] and "末位" not in equal_zero["summary"]
+    assert "1 只缺少该指标" in equal_zero["summary"]
+    assert "另有 2 只有可用数据未返回" in one_distinct["summary"]
+    assert "截取处另有相同数值" not in one_distinct["summary"]
+    assert "有可用数据未返回" not in missing_only["summary"]
+    assert "实际日线区间不一致" in mixed["summary"]
+    assert not any(word in mixed["summary"] for word in ("首位", "末位", "并列"))

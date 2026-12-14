@@ -48,6 +48,12 @@ class StockReviewBatchUseCase:
         # but do not have an observed position in the sort summary.
         observed_items = [item for item in top_items if item.get(request.sort_by) is not None]
         missing_sort_count = len(top_items) - len(observed_items)
+        omitted_items = sorted_items[len(top_items):]
+        omitted_observed_count = sum(item.get(request.sort_by) is not None for item in omitted_items)
+        cutoff_tied = bool(
+            observed_items and omitted_items
+            and observed_items[-1][request.sort_by] == omitted_items[0].get(request.sort_by)
+        )
         groups = self._build_groups(top_items)
         mode = top_items[0]["mode"] if top_items else (
             "range_review" if request.start_date and request.end_date else "trade_date_review"
@@ -93,7 +99,10 @@ class StockReviewBatchUseCase:
             "total_symbols": len(request.symbols),
             "partial_failure": len(errors) > 0,
             "errors": errors,
-            "summary": self._build_summary(observed_items, missing_sort_count, request.sort_by, groups, sort_ranges),
+            "summary": self._build_summary(
+                observed_items, missing_sort_count, request.sort_by, groups, sort_ranges,
+                omitted_observed_count=omitted_observed_count, cutoff_tied=cutoff_tied,
+            ),
             "meta": {
                 **range_meta,
                 "sort_metric_evidence": sort_evidence,
@@ -243,7 +252,8 @@ class StockReviewBatchUseCase:
         }
 
     def _build_summary(self, observed_items: list[dict], missing_count: int, sort_by: str,
-                       groups: dict, sort_ranges: dict | None = None) -> str:
+                       groups: dict, sort_ranges: dict | None = None, *,
+                       omitted_observed_count: int = 0, cutoff_tied: bool = False) -> str:
         total_count = len(observed_items) + missing_count
         if not total_count:
             return "批量复盘无结果。"
@@ -261,13 +271,31 @@ class StockReviewBatchUseCase:
                 ordering = f"仅按 {metric} 数值排序；{reason}，不作同区间比较"
             else:
                 first, last = observed_items[0], observed_items[-1]
-                ordering = f"按 {metric} 排序，首位 {first.get('symbol')}，末位 {last.get('symbol')}"
+                first_value, last_value = first[sort_by], last[sort_by]
+                ordering = f"按 {metric} 排序，返回卡片中"
+                if first_value == last_value:
+                    ordering += f"{len(observed_items)} 只指标同值，不区分名次"
+                else:
+                    first_count = sum(item[sort_by] == first_value for item in observed_items)
+                    last_count = sum(item[sort_by] == last_value for item in observed_items)
+                    head = f"前端 {first_count} 只同值" if first_count > 1 else f"首位 {first.get('symbol')}"
+                    if last_count > 1:
+                        tail = f"末端 {last_count} 只同值"
+                    elif cutoff_tied:
+                        tail = "末端同值"
+                    else:
+                        tail = f"末位 {last.get('symbol')}"
+                    ordering += f"{head}，{tail}"
                 if sort_ranges is not None and sort_ranges["missing_effective_boundary_count"]:
                     notes.append("实际日线未覆盖有效区间边界，按返回样本比较")
         elif observed_items:
-            ordering = f"按 {metric} 排序，仅 {observed_items[0].get('symbol')} 有可用数据"
+            ordering = f"按 {metric} 排序，返回卡片中仅 {observed_items[0].get('symbol')} 有可用数据"
         else:
-            ordering = f"排序指标 {metric} 无可用数据"
+            ordering = f"返回卡片的排序指标 {metric} 无可用数据"
+        if omitted_observed_count:
+            notes.append(f"另有 {omitted_observed_count} 只有可用数据未返回")
+        if cutoff_tied:
+            notes.append("截取处另有相同数值")
         if missing_count:
             notes.append(f"{missing_count} 只缺少该指标，不计入排序摘要")
         if notes:
