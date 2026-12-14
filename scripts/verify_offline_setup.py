@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -144,6 +145,11 @@ def verify_offline_setup(
                         error = "STDIO_LAUNCHER_FAILED"
                     else:
                         check["tool_count"] = count
+                        check["registry_verification"] = expected_profile or "launcher_matches_doctor"
+                        # Keep the report shareable: never echo an arbitrary
+                        # version supplied by the launcher or SDK.
+                        if expected_version is not None and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", expected_version):
+                            check["verified_version"] = expected_version
             elif name == "valid_stdin":
                 if returncode != 0 or data.get("valid") is not True or data.get("tool") != _TOOL:
                     error = "VALID_INPUT_REJECTED"

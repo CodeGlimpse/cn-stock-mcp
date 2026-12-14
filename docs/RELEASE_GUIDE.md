@@ -52,6 +52,8 @@ try {
 
 该参数核对 10 个工具的完整名称集合（不要求顺序），不修改配置，也不查询行情。仅使用 `--expected-tools 10` 仍是数量检查和启动入口一致性检查，不保证工具名称属于零售档。候选版的 `--synthetic-bom-config` 已在零售阶段自动检查完整名称集合；无需、也不能再传入 `--expected-profile`。
 
+候选版 JSON 的启动检查通过后，`registry_verification: "retail_v1_preview"` 表示已核对零售档完整工具名集合；`"launcher_matches_doctor"` 仅表示实际启动入口与自检一致，不证明某个固定工具档。显式提供并匹配 `--expected-version 0.2.3` 这类正式版本号时，才记录 `verified_version`。这两项不代表后续检查或实际 Codex、真实行情验收通过。报告不回传工具清单、路径或原始子进程输出。
+
 ## 标签工作流
 
 `build-and-audit` 在 Linux 校验版本、非 live 测试、许可证附件与依赖审计，只构建一次 wheel/sdist。此阶段的 SBOM 仅描述构建环境，用于过渡制品校验；保存名为 `release-build-<commit-sha>` 的 artifact，保留 90 天。

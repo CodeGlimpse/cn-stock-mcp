@@ -51,6 +51,10 @@ def test_setup_runs_real_contract_steps_in_order_with_fixed_scope(monkeypatch, c
     report = json.loads(output.out)
     assert report["status"] == "PASS"
     assert [stage["name"] for stage in report["checks"]] == ["mcp_stdio", "valid_stdin", "invalid_stdin"]
+    assert report["checks"][0] == {
+        "name": "mcp_stdio", "status": "PASS", "tool_count": 10,
+        "registry_verification": "launcher_matches_doctor", "verified_version": "0.2.3",
+    }
     assert requests[0] == (["local path/cn-stock-mcp", "--doctor-stdio", "--json"], b"")
     assert "local path" not in output.out
     assert "do not echo" not in output.out
@@ -146,6 +150,12 @@ def test_synthetic_bom_config_isolated_and_requires_both_profiles(
     if expected_error:
         failing_check = next(check for check in report["checks"] if check["status"] == "FAIL")
         assert failing_check["error_code"] == expected_error
+    if not expected_error:
+        retail, full = report["checks"][:2]
+        assert retail["name"] == "bom_retail_mcp_stdio"
+        assert retail["registry_verification"] == "retail_v1_preview"
+        assert full["registry_verification"] == "launcher_matches_doctor"
+        assert retail["verified_version"] == full["verified_version"] == "0.2.3"
     if wrong_retail:
         assert report["checks"] == [{
             "name": "bom_retail_mcp_stdio", "status": "FAIL", "error_code": "TOOL_PROFILE_MISMATCH",
@@ -178,7 +188,9 @@ def test_setup_rejects_launcher_that_only_passes_its_module_doctor(monkeypatch):
     monkeypatch.setattr(setup, "_verify_launcher", failed_launcher, raising=False)
     report = setup.verify_offline_setup("configured wrapper")
     assert [step["status"] for step in report["checks"]] == ["FAIL", "NOT_RUN", "NOT_RUN"]
-    assert report["checks"][0]["error_code"] == "STDIO_LAUNCHER_FAILED"
+    assert report["checks"][0] == {
+        "name": "mcp_stdio", "status": "FAIL", "error_code": "STDIO_LAUNCHER_FAILED",
+    }
     assert len(requests) == 1
 
 
@@ -239,6 +251,7 @@ def _same_count_wrong_registry():
     ("profile", False, True),
     ("profile", True, False),
     ("count", True, True),
+    ("count", False, True),
 ])
 def test_exact_retail_mode_distinguishes_equal_size_registries(monkeypatch, capsys, mode, wrong_registry, expect_pass):
     names = _same_count_wrong_registry() if wrong_registry else RETAIL_V1_PREVIEW
@@ -280,6 +293,10 @@ def test_exact_retail_mode_distinguishes_equal_size_registries(monkeypatch, caps
     assert "tool_names" not in output.out
     if expect_pass:
         assert report["status"] == "PASS"
+        assert report["checks"][0]["registry_verification"] == (
+            "retail_v1_preview" if mode == "profile" else "launcher_matches_doctor"
+        )
+        assert report["checks"][0]["verified_version"] == "0.2.3"
         assert calls == ["--doctor-stdio", "launcher", "--validate-tool", "--validate-tool"]
     else:
         assert report["status"] == "FAIL"
@@ -301,3 +318,24 @@ def test_incompatible_retail_mode_arguments_fail_before_any_probe(monkeypatch, c
         setup.main(["--command", "unused", "--expected-profile", "retail_v1_preview", *extra_args])
     assert exc.value.code == 2
     assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("0.2.3", None),
+    ("1.2.3+LOCAL-TEST-PRIVATE-MARKER", "1.2.3+LOCAL-TEST-PRIVATE-MARKER"),
+    ("123456789012345.2.3", "123456789012345.2.3"),
+])
+def test_setup_omits_unasserted_or_unbounded_version_from_successful_evidence(
+    monkeypatch, ok_launcher, version, expected,
+):
+    def run(args, **_kwargs):
+        return _reply(args, 0, _doctor(version=version))
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    report = setup.verify_offline_setup("local launcher", expected_version=expected, stdio_only=True)
+    assert report["status"] == "PASS"
+    assert report["checks"][0] == {
+        "name": "mcp_stdio", "status": "PASS", "tool_count": 10,
+        "registry_verification": "launcher_matches_doctor",
+    }
+    assert version not in json.dumps(report)
