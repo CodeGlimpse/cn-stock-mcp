@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Finite float values stay JSON numbers in MCP stdio and direct CLI output. Non-finite values still become `null`; existing strings and precision-preserving decimal text stay strings. Consumers that relied on the released 0.2.3 numeric strings should review their decoding before upgrading.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed
