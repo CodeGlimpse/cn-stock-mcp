@@ -230,7 +230,7 @@ Last Updated: 2026-09-05
 ## 5. 复盘类工具的关键输出约定（摘要）
 
 - `stock_review`：单股复盘摘要（latest_bar/stats/benchmark/windows/summary）
-- `stock_review_batch`：批量排序与分组（items/rankings/groups/summary）
+- `stock_review_batch`：批量排序与分组（`items`、`groups`、`summary`）。`data.meta.sort_metric_evidence` 标记排序字段、返回项中有／无有限数值的数量、符合筛选但被 `top_n` 截掉的数量。真实零值计入有效数值，缺失或非有限值不计入。相同请求日期不保证实际取数区间相同，`sample_comparability=not_verified` 表示不把列表顺序写成同区间名次；不改变原始指标、筛选、排序或分组。
 - `sector_review`：板块成员聚合（breadth/stats/sentiment/rotation/structure/rankings/buckets）；支持 `sector_type=primary`（一级行业）和 `sector_type=concept`（概念题材）
 - `stock_profile`：公司基本面（profile/dividends/unlocks/quarter_profits/valuation/dividend_summary/unlock_risk）
 - `sector_rotation_review`：跨板块比较（rankings/buckets/rotation）

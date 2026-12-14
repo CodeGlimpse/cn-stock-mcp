@@ -16,7 +16,16 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
 ```
 
-`verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
+已发布的 0.2.3 安装包可以用 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应。单看数量不能确认零售工具名单；单元测试中的固定样本也不能充当真实行情证据。
+
+从包含以下选项的源码版本构建的安装包，可以在填 Token 之前运行这项检查（已发布的 0.2.3 安装包不包含该选项）：
+
+```powershell
+$acceptance = Join-Path $tools "verify_retail_acceptance.py"
+& $python $acceptance --command $mcpExe --expected-version 0.2.3 --offline-registry
+```
+
+这里只启动一个临时的 `retail_v1_preview` 进程，核对服务版本和 10 个工具的确切名称。不传 `--config` 或 `--report`，报告输出到终端。不调用工具、不访问行情，也不检查客户现有配置。报告以 `mode: mcp_stdio_offline_registry` 标记，`provider_acceptance` 与 `host_acceptance` 均为 `NOT_RUN`。退出 0 仅表示版本和名单一致，退出 1 表示不符，退出 3 表示该检查无法完成。
 
 ## 2. 先展示真实查询计划
 

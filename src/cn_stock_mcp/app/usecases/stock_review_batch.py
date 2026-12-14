@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from math import isfinite
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 from cn_stock_mcp.app.services.metric_schema import REVIEW_METRIC_SCHEMA
 from cn_stock_mcp.app.usecases.stock_review import StockReviewUseCase
 from cn_stock_mcp.infra.config import get_settings
+
+
+_SORT_FIELDS = {
+    "relative_strength": "relative_strength",
+    "return": "return",
+    "max_drawdown": "max_drawdown",
+    "volume_ratio": "volume_ratio",
+}
 
 
 class StockReviewBatchUseCase:
@@ -44,6 +53,7 @@ class StockReviewBatchUseCase:
         sorted_items = self._sort_items(filtered_items, request.sort_by, request.descending)
         top_items = sorted_items[: request.top_n]
         groups = self._build_groups(top_items)
+        sort_evidence = self._sort_metric_evidence(top_items, request.sort_by, len(sorted_items) - len(top_items))
 
         return {
             "mode": top_items[0]["mode"] if top_items else ("range_review" if request.start_date and request.end_date else "trade_date_review"),
@@ -65,9 +75,10 @@ class StockReviewBatchUseCase:
             "total_symbols": len(request.symbols),
             "partial_failure": len(errors) > 0,
             "errors": errors,
-            "summary": self._build_summary(top_items, request.sort_by, groups),
+            "summary": self._build_summary(top_items, request.sort_by, groups, sort_evidence),
             "meta": {
                 "metric_schema": REVIEW_METRIC_SCHEMA,
+                "sort_metric_evidence": sort_evidence,
                 "max_workers": max(1, min(len(request.symbols), int(getattr(self.settings, "stock_review_batch_max_workers", 4) or 4))),
                 "completed_count": len(items),
                 "score_fields": {
@@ -178,13 +189,7 @@ class StockReviewBatchUseCase:
         return filtered
 
     def _sort_items(self, items: list[dict], sort_by: str, descending: bool) -> list[dict]:
-        key_map = {
-            "relative_strength": "relative_strength",
-            "return": "return",
-            "max_drawdown": "max_drawdown",
-            "volume_ratio": "volume_ratio",
-        }
-        key_name = key_map[sort_by]
+        key_name = _SORT_FIELDS[sort_by]
         return sorted(
             items,
             key=lambda item: self._sort_value(item.get(key_name), descending),
@@ -204,19 +209,37 @@ class StockReviewBatchUseCase:
             "up_streak_candidates": sum(1 for item in items if "up_streak" in item.get("tags", [])),
         }
 
-    def _build_summary(self, items: list[dict], sort_by: str, groups: dict) -> str:
+    def _sort_metric_evidence(self, items: list[dict], sort_by: str, omitted_by_top_n: int) -> dict:
+        field = _SORT_FIELDS[sort_by]
+        values = (item.get(field) for item in items)
+        numeric = sum(
+            (isinstance(value, int) and not isinstance(value, bool))
+            or (isinstance(value, float) and isfinite(value))
+            for value in values
+        )
+        return {
+            "field": field,
+            "returned_with_numeric_value": numeric,
+            "returned_without_numeric_value": len(items) - numeric,
+            "omitted_by_top_n": omitted_by_top_n,
+            # Common request dates do not prove that each symbol has the same observed interval.
+            "sample_comparability": "not_verified",
+        }
+
+    def _build_summary(self, items: list[dict], sort_by: str, groups: dict, evidence: dict) -> str:
         if not items:
             return "批量复盘无结果。"
-        leader = items[0]
-        trailer = items[-1]
         metric = {
             "relative_strength": "相对强弱",
             "return": "收益",
             "max_drawdown": "回撤",
             "volume_ratio": "量比",
         }.get(sort_by, sort_by)
+        omitted = evidence["omitted_by_top_n"]
+        omitted_note = f"另有 {omitted} 只符合筛选但未返回；" if omitted else ""
         return (
-            f"批量复盘完成：共 {len(items)} 只；"
-            f"按 {metric} 排序，首位 {leader.get('symbol')}，末位 {trailer.get('symbol')}；"
+            f"批量复盘完成：返回 {len(items)} 只；"
+            f"排序字段为 {metric}，其中 {evidence['returned_with_numeric_value']} 只有可用数值；"
+            f"{omitted_note}未核验实际取数区间，列表顺序不等同于同区间排名；"
             f"强势候选 {groups.get('strong_candidates', 0)}，风险候选 {groups.get('risk_candidates', 0)}，放量关注 {groups.get('volume_focus', 0)}。"
         )
