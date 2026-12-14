@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from functools import partial
 import json
@@ -203,3 +204,106 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+
+@pytest.mark.parametrize(
+    "version,names,cursor,result_type,exit_code",
+    [
+        ("0.2.3", TOOLS[::-1], None, "complete", 0),
+        ("0.2.2", TOOLS, None, "complete", 1),
+        ("0.2.3", TOOLS[:-1] + ("unlisted_tool",), None, "complete", 1),
+        ("0.2.3", TOOLS[:-1] + TOOLS[:1], None, "complete", 1),
+        ("0.2.3", TOOLS, "another-page", "complete", 1),
+        ("0.2.3", TOOLS, None, "input_required", 1),
+    ],
+)
+def test_offline_registry_checks_only_version_and_complete_tool_set(
+    version, names, cursor, result_type, exit_code, tmp_path, capsys, monkeypatch,
+):
+    command = tmp_path / "installed-server"
+    command.touch()
+    visited = []
+
+    @asynccontextmanager
+    async def stdio(params, *, errlog):
+        assert params.command == str(command) and params.args == ["--stdio"]
+        assert params.env["TOOL_PROFILE"] == "retail_v1_preview"
+        assert params.env["AKSHARE_ENABLED"] == params.env["ZHITU_ENABLED"] == "false"
+        config = Path(params.env["CN_STOCK_MCP_CONFIG"])
+        assert config.parent == Path(params.cwd)
+        assert not config.exists()
+        assert not (Path(params.cwd) / ".env").exists()
+        visited.append("spawn")
+        yield None, None
+
+    class RegistrySession:
+        def __init__(self, *streams):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def initialize(self):
+            visited.append("initialize")
+            return SimpleNamespace(server_info=SimpleNamespace(version=version))
+
+        async def list_tools(self):
+            visited.append("list_tools")
+            return SimpleNamespace(
+                tools=[SimpleNamespace(name=name) for name in names],
+                next_cursor=cursor, result_type=result_type,
+            )
+
+        async def call_tool(self, *args):
+            visited.append("call_tool")
+            pytest.fail("offline registry must never call a tool")
+
+    monkeypatch.setattr("mcp.client.stdio.stdio_client", stdio)
+    monkeypatch.setattr("mcp.ClientSession", RegistrySession)
+    assert main(["--command", str(command), "--expected-version", "0.2.3", "--offline-registry"]) == exit_code
+    assert visited == ["spawn", "initialize", "list_tools"]
+    raw = capsys.readouterr().out
+    assert "unlisted_tool" not in raw
+    report = json.loads(raw)
+    assert report["mode"] == "mcp_stdio_offline_registry"
+    assert report["provider_acceptance"] == report["host_acceptance"] == "NOT_RUN"
+    assert report["remaining_tools"] == list(TOOLS)
+    assert report["limits"]["max_tool_calls"] == 0
+    assert report["status"] == ("PASS" if exit_code == 0 else "FAIL")
+    assert len(report["checks"]) == 1
+
+
+@pytest.mark.parametrize("extra", [["--run-live"], ["--config", "private.json"], ["--report", "report.json"]])
+def test_offline_registry_rejects_live_or_config_arguments(extra, tmp_path):
+    with pytest.raises(SystemExit) as error:
+        main(["--command", str(tmp_path / "server"), "--expected-version", "0.2.3", "--offline-registry", *extra])
+    assert error.value.code == 2
+
+
+def test_offline_registry_reports_missing_executable_without_private_path(tmp_path, capsys):
+    command = tmp_path / "PRIVATE_PATH"
+    assert main(["--command", str(command), "--expected-version", "0.2.3", "--offline-registry"]) == 3
+    raw = capsys.readouterr().out
+    assert "PRIVATE_PATH" not in raw
+    assert json.loads(raw)["checks"] == [
+        {"tool": "preflight", "status": "BLOCKED", "reason": "EXECUTABLE_MISSING"},
+    ]
+
+
+def test_offline_registry_hides_transport_error(tmp_path, capsys, monkeypatch):
+    command = tmp_path / "installed-server"
+    command.touch()
+
+    @asynccontextmanager
+    async def stdio(*args, **kwargs):
+        raise OSError("PRIVATE_DIAGNOSTIC")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("mcp.client.stdio.stdio_client", stdio)
+    assert main(["--command", str(command), "--expected-version", "0.2.3", "--offline-registry"]) == 3
+    captured = capsys.readouterr()
+    assert "PRIVATE_DIAGNOSTIC" not in captured.out + captured.err
+    assert json.loads(captured.out)["checks"][0]["reason"] == "STDIO_CONNECTION_FAILED"

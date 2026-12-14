@@ -1,8 +1,8 @@
 """Bounded retail acceptance over MCP stdio, with allowlisted evidence only.
 
-Without --run-live the CLI only prints its plan: it does not start the server,
-read the credential file, or access providers. A live report is MCP client
-evidence, not evidence that the Codex application itself has been accepted.
+By default the CLI only prints its plan. --offline-registry starts the
+installed server to check version and tool names without customer config or
+market calls. Neither this check nor --run-live verifies the Codex application.
 """
 
 from __future__ import annotations
@@ -251,8 +251,60 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
     report["status"] = "PASS"
 
 
-async def run_live(command: str, config: Path, report: dict[str, Any], save, scratch: Path) -> None:
+async def check_registry(session: Any, report: dict[str, Any]) -> bool:
     import anyio
+
+    with anyio.fail_after(30):
+        initialized = await session.initialize()
+        listed = await session.list_tools()
+    actual = [tool.name for tool in listed.tools]
+    # The fixed, small retail registry is expected in one complete response.
+    # A matching first page cannot prove the absence of extra tools.
+    matches = (
+        initialized.server_info.version == report["expected_version"]
+        and listed.next_cursor is None
+        and listed.result_type == "complete"
+        and len(actual) == len(TOOLS)
+        and set(actual) == set(TOOLS)
+    )
+    report["checks"].append({
+        "tool": "initialize",
+        "status": "PASS" if matches else "FAIL",
+        "reason": "VERSION_AND_RETAIL_TOOLS_MATCH" if matches else "VERSION_OR_TOOL_SET_MISMATCH",
+    })
+    if not matches:
+        report["status"] = "FAIL"
+    return matches
+
+
+async def run_offline_registry(command: str, report: dict[str, Any]) -> None:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    previous_logging = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        with tempfile.TemporaryDirectory(prefix="retail-offline-") as cwd, open(os.devnull, "w") as sink:
+            env = {
+                "CN_STOCK_MCP_CONFIG": str(Path(cwd) / "no-customer-config.json"),
+                "TOOL_PROFILE": "retail_v1_preview",
+                "AKSHARE_ENABLED": "false", "ZHITU_ENABLED": "false",
+                "PYTHONNOUSERSITE": "1",
+                "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+            }
+            params = StdioServerParameters(command=command, args=["--stdio"], env=env, cwd=cwd)
+            async with stdio_client(params, errlog=sink) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as session:
+                    if await check_registry(session, report):
+                        report["status"] = "PASS"
+    except Exception:
+        report["status"] = "BLOCKED"
+        report["checks"].append({"tool": "transport", "status": "BLOCKED", "reason": "STDIO_CONNECTION_FAILED"})
+    finally:
+        logging.disable(previous_logging)
+
+
+async def run_live(command: str, config: Path, report: dict[str, Any], save, scratch: Path) -> None:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -271,15 +323,7 @@ async def run_live(command: str, config: Path, report: dict[str, Any], save, scr
             params = StdioServerParameters(command=command, args=["--stdio"], env=env, cwd=cwd)
             async with stdio_client(params, errlog=sink) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as session:
-                    with anyio.fail_after(30):
-                        initialized = await session.initialize()
-                        listed = await session.list_tools()
-                    actual = [tool.name for tool in listed.tools]
-                    if initialized.server_info.version != report["expected_version"] or len(actual) != len(TOOLS) or set(actual) != set(TOOLS):
-                        report["checks"].append({"tool": "initialize", "status": "FAIL", "reason": "VERSION_OR_TOOL_SET_MISMATCH"})
-                        report["status"] = "FAIL"
-                    else:
-                        report["checks"].append({"tool": "initialize", "status": "PASS", "reason": "VERSION_AND_RETAIL_TOOLS_MATCH"})
+                    if await check_registry(session, report):
                         await run_cases(session, report, save)
     except Exception:
         report["checks"].append({"tool": "transport", "status": "BLOCKED", "reason": "STDIO_CONNECTION_FAILED"})
@@ -294,18 +338,37 @@ async def run_live(command: str, config: Path, report: dict[str, Any], save, scr
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--command", required=True, type=Path)
-    parser.add_argument("--config", required=True, type=Path, help="Path only; only the server reads it after --run-live")
+    parser.add_argument("--config", type=Path, help="Required for the plan and --run-live; only the live server reads it")
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--timeout", type=int, default=60, choices=range(10, 121), metavar="10..120")
     parser.add_argument("--zhitu-budget", type=int, default=60, choices=range(1, 101), metavar="1..100")
-    parser.add_argument("--run-live", action="store_true", help="Start the server and consume provider requests after user authorization")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--run-live", action="store_true", help="Start the server and consume provider requests after user authorization")
+    mode.add_argument("--offline-registry", action="store_true", help="Check version and exact retail tool names without customer config or tools/call")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.expected_version):
         parser.error("--expected-version must be a stable version number")
-    if not args.command.is_absolute() or not args.config.is_absolute():
-        parser.error("--command and --config must be absolute paths")
+    if not args.command.is_absolute():
+        parser.error("--command must be an absolute path")
     report = new_report(args.expected_version, args.timeout, args.zhitu_budget)
+    if args.offline_registry:
+        if args.config is not None or args.report is not None:
+            parser.error("--offline-registry does not use --config or --report")
+        report.update(
+            mode="mcp_stdio_offline_registry", provider_acceptance="NOT_RUN",
+            limits={"max_tool_calls": 0, "initialize_timeout_seconds": 30},
+        )
+        if args.command.is_file():
+            import anyio
+            anyio.run(partial(run_offline_registry, str(args.command), report))
+        else:
+            report["checks"].append({"tool": "preflight", "status": "BLOCKED", "reason": "EXECUTABLE_MISSING"})
+        report["finished_at"] = _now()
+        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        return {"PASS": 0, "FAIL": 1, "BLOCKED": 3}[report["status"]]
+    if args.config is None or not args.config.is_absolute():
+        parser.error("--config must be an absolute path")
     if not args.run_live:
         report["plan"] = [{"tool": tool, "arguments": request_for(tool, {"trade_date": "<calendar result>", "sector_name": "<theme result>"})} for tool in TOOLS]
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
