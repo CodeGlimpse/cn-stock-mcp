@@ -1,4 +1,7 @@
 import hashlib
+from pathlib import Path
+import re
+import tomllib
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -9,6 +12,24 @@ from scripts.verify_release_artifacts import _read_metadata, compare_releases, l
 VERSION = "0.2.3"
 WHEEL = f"cn_stock_mcp-{VERSION}-py3-none-any.whl"
 SDIST = f"cn_stock_mcp-{VERSION}.tar.gz"
+
+
+@pytest.mark.parametrize("filename", [
+    "README.md",
+    "docs/START_HERE.md",
+    "docs/HANDOFF_MINIMAL.md",
+    "docs/AI_DEPLOY_WINDOWS.md",
+    "docs/CUSTOMER_DEPLOYMENT.md",
+    "docs/COMMERCIAL_DELIVERY_TEMPLATE.md",
+    "docs/FAQ.md",
+])
+def test_customer_install_docs_use_project_version(filename):
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    version = project["project"]["version"]
+    document = (root / filename).read_text(encoding="utf-8")
+    pins = set(re.findall(r"\bcn-stock-mcp==([0-9]+(?:\.[0-9]+){2})\b", document))
+    assert pins == {version}, f"{filename} has inconsistent installation pins: {pins}"
 
 
 @pytest.fixture

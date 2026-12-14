@@ -8,19 +8,20 @@
 
 ## 1) 我已经安装了，为什么还是提示找不到 `cn-stock-mcp`？
 
-先重试：
+先确认是终端找不到命令，还是宿主使用的 Python 里没有装包。全局安装不能修复另一个虚拟环境。
 
-```bash
-python -m pip install cn-stock-mcp==0.2.2
+**Windows 客户交付：** 从[共同准备](WINDOWS_AGENT_SETUP.md#1-安装一次记录两个路径)载入已经核验的启动器 `$mcpExe` 和同一环境的 `$python`，不要从 PATH 猜路径。然后在 PowerShell 本地检查：
+
+```powershell
+& $python -m pip show cn-stock-mcp
+& $mcpExe --version
 ```
 
-如果你是源码开发环境，出现下面这种情况并不一定是坏了：
-- `python -m cn_stock_mcp.main --doctor` 可以运行
-- 但 `cn-stock-mcp` 命令还没进当前 shell 的 PATH
+如果两处版本都是 `0.2.3`、绝对路径能启动，但直接键入 `cn-stock-mcp` 找不到，只需让宿主用这个绝对路径，不用改系统 PATH。若路径缺失、包没装或版本不对，回到[固定 wheel 安装流程](AI_DEPLOY_WINDOWS.md#2-固定版本安装)，核验 `cn-stock-mcp==0.2.3` 的 wheel 与依赖约束；校验失败就停止，不降级，也不覆盖现有已用环境。版本输出只用于定位问题，不能代替安装来源校验。
 
-这时：
-- 最终用户：应优先用包安装方式
-- 开发者：可继续使用 `python -m cn_stock_mcp.main ...`
+**其他平台或源码开发：** 用宿主配置里的 Python 检查 `python -m pip show cn-stock-mcp` 和 `python -m cn_stock_mcp.main --version`（将 `python` 替换为实际解释器路径）。若模块可运行但终端找不到启动器，可继续用模块方式；确需安装时，参照[通用安装](../README.md#安装)。
+
+这些本地检查不会查询行情，也不需要 Token。
 
 ---
 
