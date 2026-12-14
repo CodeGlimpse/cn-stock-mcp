@@ -210,3 +210,55 @@ def test_stock_review_batch_range_uses_returned_stock_observations_for_freshness
     assert evidence["status"] == status and evidence["sample_card_count"] == shown
     if shown:
         assert data["items"][0]["benchmark"]["latest_bar"]["time"] == "2026-05-06"
+
+
+@pytest.mark.parametrize(("evidence", "values", "all_status", "rank_status", "summary"), [
+    (["full", None], [2.0, 0.0], "partial", "partial", "无法核验"),
+    ([None, "reversed"], [2.0, 0.0], "unavailable", "unavailable", "无法核验"),
+    (["full", "full", "short"], [2.0, 0.0, None], "mixed", "agreed", "末位 000001.SZ"),
+    (["short", "short"], [2.0, 0.0], "agreed", "agreed", "未覆盖有效区间边界"),
+])
+def test_batch_range_summary_requires_agreed_bounds_only_among_comparable_cards(
+    monkeypatch, evidence, values, all_status, rank_status, summary,
+):
+    from cn_stock_mcp.server.mcp_server import create_server
+
+    variants = {
+        "full": dict(observed_start_date="2026-05-06", observed_end_date="2026-05-08",
+                     start_observed=True, end_observed=True),
+        "short": dict(observed_start_date="2026-05-06", observed_end_date="2026-05-07",
+                      start_observed=True, end_observed=False),
+        "reversed": dict(observed_start_date="2026-05-08", observed_end_date="2026-05-07"),
+        None: None,
+    }
+    symbols = ["600519.SH", "000001.SZ", "300750.SZ"][:len(values)]
+    replay = {
+        symbol: {
+            "symbol": symbol, "mode": "range_review",
+            "start_date": "2026-05-06", "end_date": "2026-05-08",
+            "stats": {"return_pct": metric},
+            "meta": {"daily_session_evidence": variants[bounds]},
+        }
+        for symbol, metric, bounds in zip(symbols, values, evidence, strict=True)
+    }
+    monkeypatch.setattr(StockReviewBatchUseCase, "_collect_reviews", lambda _self, _req: replay)
+    payload = create_server(profile_override="full").call_tool("stock_review_batch", {
+        "symbols": symbols, "start_date": "2026-05-06", "end_date": "2026-05-08", "sort_by": "return",
+    })
+    assert payload["success"]
+    data = payload["data"]
+    assert [card["return"] for card in data["items"]] == values
+    assert summary in data["summary"], data["summary"]
+    if rank_status != "agreed":
+        assert "首位" not in data["summary"] and "末位" not in data["summary"], data["summary"]
+    else:
+        assert "首位 600519.SH，末位 000001.SZ" in data["summary"]
+    meta = data["meta"]
+    assert meta["range_sample_evidence"]["status"] == all_status
+    bounds = meta["sort_metric_evidence"]["range_boundaries"]
+    assert bounds["status"] == rank_status
+    assert bounds["sample_card_count"] == 2
+    if rank_status == "partial":
+        assert bounds["dated_card_count"] == 1
+    if rank_status == "unavailable":
+        assert bounds["observed_ranges"] == []

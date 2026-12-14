@@ -52,8 +52,20 @@ class StockReviewBatchUseCase:
         mode = top_items[0]["mode"] if top_items else (
             "range_review" if request.start_date and request.end_date else "trade_date_review"
         )
+        sort_evidence = {
+            "basis": "returned_cards",
+            "metric": request.sort_by,
+            "observed_count": len(observed_items),
+            "missing_count": missing_sort_count,
+        }
         range_meta = {}
+        sort_ranges = None
         if mode == "range_review":
+            # The response freshness uses all returned cards. A rank comparison
+            # instead needs dates for the cards that actually have the sort metric.
+            sort_ranges = summarize_range_samples(observed_items)
+            sort_ranges["basis"] = "returned_cards_with_observed_sort_metric"
+            sort_evidence["range_boundaries"] = sort_ranges
             sample = summarize_range_samples(top_items)
             sample["basis"] = "returned_cards_observed_daily_bar_date_bounds"
             range_meta = {
@@ -81,15 +93,10 @@ class StockReviewBatchUseCase:
             "total_symbols": len(request.symbols),
             "partial_failure": len(errors) > 0,
             "errors": errors,
-            "summary": self._build_summary(observed_items, missing_sort_count, request.sort_by, groups),
+            "summary": self._build_summary(observed_items, missing_sort_count, request.sort_by, groups, sort_ranges),
             "meta": {
                 **range_meta,
-                "sort_metric_evidence": {
-                    "basis": "returned_cards",
-                    "metric": request.sort_by,
-                    "observed_count": len(observed_items),
-                    "missing_count": missing_sort_count,
-                },
+                "sort_metric_evidence": sort_evidence,
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "max_workers": max(1, min(len(request.symbols), int(getattr(self.settings, "stock_review_batch_max_workers", 4) or 4))),
                 "completed_count": len(items),
@@ -235,7 +242,8 @@ class StockReviewBatchUseCase:
             "up_streak_candidates": sum(1 for item in items if "up_streak" in item.get("tags", [])),
         }
 
-    def _build_summary(self, observed_items: list[dict], missing_count: int, sort_by: str, groups: dict) -> str:
+    def _build_summary(self, observed_items: list[dict], missing_count: int, sort_by: str,
+                       groups: dict, sort_ranges: dict | None = None) -> str:
         total_count = len(observed_items) + missing_count
         if not total_count:
             return "批量复盘无结果。"
@@ -245,15 +253,25 @@ class StockReviewBatchUseCase:
             "max_drawdown": "回撤",
             "volume_ratio": "量比",
         }.get(sort_by, sort_by)
+        notes = []
         if len(observed_items) > 1:
-            first, last = observed_items[0], observed_items[-1]
-            ordering = f"按 {metric} 排序，首位 {first.get('symbol')}，末位 {last.get('symbol')}"
+            if sort_ranges is not None and sort_ranges["status"] != "agreed":
+                reason = ("实际日线区间不一致" if sort_ranges["status"] == "mixed"
+                          else "有标的的实际日线区间无法核验")
+                ordering = f"仅按 {metric} 数值排序；{reason}，不作同区间比较"
+            else:
+                first, last = observed_items[0], observed_items[-1]
+                ordering = f"按 {metric} 排序，首位 {first.get('symbol')}，末位 {last.get('symbol')}"
+                if sort_ranges is not None and sort_ranges["missing_effective_boundary_count"]:
+                    notes.append("实际日线未覆盖有效区间边界，按返回样本比较")
         elif observed_items:
             ordering = f"按 {metric} 排序，仅 {observed_items[0].get('symbol')} 有可用数据"
         else:
             ordering = f"排序指标 {metric} 无可用数据"
         if missing_count:
-            ordering += f"（{missing_count} 只缺少该指标，不计入排序摘要）"
+            notes.append(f"{missing_count} 只缺少该指标，不计入排序摘要")
+        if notes:
+            ordering += f"（{'；'.join(notes)}）"
         return (
             f"批量复盘完成：共 {total_count} 只；{ordering}；"
             f"强势候选 {groups.get('strong_candidates', 0)}，风险候选 {groups.get('risk_candidates', 0)}，放量关注 {groups.get('volume_focus', 0)}。"

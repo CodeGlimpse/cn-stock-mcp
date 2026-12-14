@@ -21,7 +21,7 @@ def reject_network(*args, **kwargs):
 socket.create_connection = socket.getaddrinfo = reject_network
 socket.socket.connect = socket.socket.connect_ex = reject_network
 
-start, end = "2026-05-06", "2026-05-07"
+start, end, after = "2026-05-06", "2026-05-07", "2026-05-08"
 last_closes = {
     "sh600519": [9, 11],  # Same session, contradictory close.
     "sh600036": [11],
@@ -33,16 +33,21 @@ def bar(day, close):
     return dict(date=day, open=10, high=13, low=8, close=close, volume=100)
 
 def tx(**kwargs):
-    return pd.DataFrame([bar(start, 10), *(bar(end, n) for n in last_closes[kwargs["symbol"]])])
+    symbol = kwargs["symbol"]
+    rows = [bar(start, 10), *(bar(end, n) for n in last_closes[symbol])]
+    latest = {"sh600036": 12, "sh601318": 10}.get(symbol)
+    if latest is not None:
+        rows.append(bar(after, latest))
+    return pd.DataFrame(rows)
 
 def totals(**kwargs):
-    return pd.DataFrame([dict(date=date, amount=1000) for date in (start, end)])
+    return pd.DataFrame([dict(date=date, amount=1000) for date in (start, end, after)])
 
 def calendar():
-    return pd.DataFrame({"trade_date": [start, end]})
+    return pd.DataFrame({"trade_date": [start, end, after]})
 
 def index(**kwargs):
-    return pd.DataFrame([{"日期": date, "收盘": 100} for date in (start, end)])
+    return pd.DataFrame([{"日期": date, "收盘": 100} for date in (start, end, after)])
 
 akp.ak.stock_zh_a_hist_tx = tx
 akp.ak.stock_zh_a_hist_sina = akp.ak.stock_zh_a_daily = totals
@@ -67,6 +72,8 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
     )
     unknown, up, flat, down = "600519.SH", "600036.SH", "601318.SH", "600000.SH"
     basic = {"trade_date": "2026-05-07", "symbols": [unknown, up, flat, down], "sort_by": "return"}
+    extended = {"start_date": "2026-05-06", "end_date": "2026-05-08",
+                "symbols": [unknown, up, flat, down], "sort_by": "return"}
     requests = [
         basic,
         {**basic, "descending": False},
@@ -77,6 +84,8 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
         {**basic, "min_return": 100},
         {"start_date": "2026-05-06", "end_date": "2026-05-07",
          "symbols": [unknown, up, flat, down], "sort_by": "return"},
+        extended,
+        {**extended, "top_n": 2},
     ]
 
     async def run():
@@ -95,7 +104,7 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
                         replies.append(payload["data"])
         return replies
 
-    desc, asc, single, unavailable, truncated, filtered, empty, range_review = anyio.run(run)
+    (desc, asc, single, unavailable, truncated, filtered, empty, range_review, mixed, aligned) = anyio.run(run)
     assert [(i["symbol"], i["return"]) for i in desc["items"]] == [
         (up, 10.0), (flat, 0.0), (down, -20.0), (unknown, None),
     ]
@@ -111,12 +120,36 @@ def test_batch_summary_uses_only_observed_values_on_installed_mcp_stdio(tmp_path
     assert range_review["mode"] == "range_review"
     assert range_review["meta"]["range_sample_evidence"]["status"] == "agreed"
     assert f"首位 {up}，末位 {down}" in range_review["summary"]
+
+    assert [(i["symbol"], i["return"]) for i in mixed["items"]] == [
+        (up, 20.0), (flat, 0.0), (down, -20.0), (unknown, None),
+    ]
+    assert "首位" not in mixed["summary"] and "末位" not in mixed["summary"], mixed["summary"]
+    assert "实际日线区间不一致" in mixed["summary"]
+    mixed_bounds = mixed["meta"]["sort_metric_evidence"]["range_boundaries"]
+    assert mixed_bounds == {
+        "basis": "returned_cards_with_observed_sort_metric",
+        "status": "mixed", "sample_card_count": 3, "dated_card_count": 3,
+        "missing_effective_boundary_count": 1,
+        "observed_ranges": [
+            {"start_date": "2026-05-06", "end_date": "2026-05-07"},
+            {"start_date": "2026-05-06", "end_date": "2026-05-08"},
+        ],
+    }
+    assert mixed["meta"]["range_sample_evidence"]["sample_card_count"] == 4
+    assert mixed["meta"]["source_date"] == "2026-05-08"
+    assert f"首位 {up}，末位 {flat}" in aligned["summary"]
+    assert aligned["meta"]["sort_metric_evidence"]["range_boundaries"]["status"] == "agreed"
     for data, metric, observed, missing in (
         (desc, "return", 3, 1), (asc, "return", 3, 1), (single, "return", 1, 1),
         (unavailable, "volume_ratio", 0, 4), (truncated, "return", 2, 0),
         (filtered, "return", 2, 0), (empty, "return", 0, 0), (range_review, "return", 3, 1),
+        (mixed, "return", 3, 1), (aligned, "return", 2, 0),
     ):
-        assert data["meta"]["sort_metric_evidence"] == {
+        evidence = dict(data["meta"]["sort_metric_evidence"])
+        range_bounds = evidence.pop("range_boundaries", None)
+        assert (range_bounds is not None) == (data["mode"] == "range_review")
+        assert evidence == {
             "basis": "returned_cards",
             "metric": metric,
             "observed_count": observed,
