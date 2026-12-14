@@ -16,6 +16,18 @@ def _to_float(value):
         return None
 
 
+def _observed_quote_number(value) -> float | None:
+    # bool is a subclass of int, but a provider placeholder is not a
+    # measured zero or one. One invalid field must not discard its row.
+    if isinstance(value, bool):
+        return None
+    try:
+        number = _to_float(value)
+    except OverflowError:
+        return None
+    return number if number is not None and isfinite(number) else None
+
+
 def adapt_zhitu_quote(raw: dict, symbol: str, sec_type: str, exchange: str | None = None, board: str | None = None) -> Quote:
     return Quote(
         symbol=symbol,
@@ -24,21 +36,21 @@ def adapt_zhitu_quote(raw: dict, symbol: str, sec_type: str, exchange: str | Non
         exchange=exchange,
         board=board or detect_board(symbol, sec_type),
         sec_type=sec_type,
-        price=_to_float(raw.get("p")),
-        open=_to_float(raw.get("o")),
-        high=_to_float(raw.get("h")),
-        low=_to_float(raw.get("l")),
-        prev_close=_to_float(raw.get("yc")),
-        change=_to_float(raw.get("ud")),
-        change_percent=_to_float(raw.get("pc")),
-        amplitude=_to_float(raw.get("zf")),
-        volume=_to_float(raw.get("v") if raw.get("v") is not None else raw.get("tv")),
-        turnover=_to_float(raw.get("cje")),
-        turnover_rate=_to_float(raw.get("tr") if raw.get("tr") is not None else raw.get("hs")),
-        pe=_to_float(raw.get("pe")),
-        pb=_to_float(raw.get("pb_ratio") if raw.get("pb_ratio") is not None else raw.get("sjl")),
-        market_cap=_to_float(raw.get("sz") if raw.get("sz") is not None else raw.get("zsz")),
-        float_market_cap=_to_float(raw.get("lt")),
+        price=_observed_quote_number(raw.get("p")),
+        open=_observed_quote_number(raw.get("o")),
+        high=_observed_quote_number(raw.get("h")),
+        low=_observed_quote_number(raw.get("l")),
+        prev_close=_observed_quote_number(raw.get("yc")),
+        change=_observed_quote_number(raw.get("ud")),
+        change_percent=_observed_quote_number(raw.get("pc")),
+        amplitude=_observed_quote_number(raw.get("zf")),
+        volume=_observed_quote_number(raw.get("v") if raw.get("v") is not None else raw.get("tv")),
+        turnover=_observed_quote_number(raw.get("cje")),
+        turnover_rate=_observed_quote_number(raw.get("tr") if raw.get("tr") is not None else raw.get("hs")),
+        pe=_observed_quote_number(raw.get("pe")),
+        pb=_observed_quote_number(raw.get("pb_ratio") if raw.get("pb_ratio") is not None else raw.get("sjl")),
+        market_cap=_observed_quote_number(raw.get("sz") if raw.get("sz") is not None else raw.get("zsz")),
+        float_market_cap=_observed_quote_number(raw.get("lt")),
         currency="CNY",
         trading_status=None,
         timestamp=normalize_time_string(raw.get("t")),
@@ -62,21 +74,21 @@ def adapt_zhitu_batch_quote(raw: dict, code: str, exchange: str) -> Quote:
         exchange=exchange,
         board=detect_board(symbol, "stock"),
         sec_type="stock",
-        price=_to_float(raw.get("p")),
-        open=_to_float(raw.get("o")),
-        high=_to_float(raw.get("h")),
-        low=_to_float(raw.get("l")),
+        price=_observed_quote_number(raw.get("p")),
+        open=_observed_quote_number(raw.get("o")),
+        high=_observed_quote_number(raw.get("h")),
+        low=_observed_quote_number(raw.get("l")),
         prev_close=None,  # batch endpoint does not provide yc
         change=None,  # batch endpoint does not provide ud
-        change_percent=_to_float(raw.get("pc")),
-        amplitude=_to_float(raw.get("zf")),
-        volume=_to_float(raw.get("v")),
-        turnover=_to_float(raw.get("cje")),
-        turnover_rate=_to_float(raw.get("hs")),
-        pe=_to_float(raw.get("pe")),
-        pb=_to_float(raw.get("sjl")),
-        market_cap=_to_float(raw.get("sz")),
-        float_market_cap=_to_float(raw.get("lt")),
+        change_percent=_observed_quote_number(raw.get("pc")),
+        amplitude=_observed_quote_number(raw.get("zf")),
+        volume=_observed_quote_number(raw.get("v")),
+        turnover=_observed_quote_number(raw.get("cje")),
+        turnover_rate=_observed_quote_number(raw.get("hs")),
+        pe=_observed_quote_number(raw.get("pe")),
+        pb=_observed_quote_number(raw.get("sjl")),
+        market_cap=_observed_quote_number(raw.get("sz")),
+        float_market_cap=_observed_quote_number(raw.get("lt")),
         currency="CNY",
         trading_status=None,
         timestamp=None,  # batch endpoint does not provide timestamp
