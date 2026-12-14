@@ -207,7 +207,10 @@ def test_bj_quote_distinguishes_numeric_evidence_from_a_listed_name(monkeypatch)
     # Keep AKShare's pagination and EastMoney quote parser real in both SDK
     # generations. Only replace the HTTP response body at the page boundary.
     pager = akshare.stock_bj_a_spot_em.__globals__["fetch_paginated_data"]
-    page_loader = "_get_page" if "_get_page" in pager.__code__.co_names else "request_with_retry"
+    # Recent SDKs call _get_page from a nested function, so the outer
+    # function's co_names need not contain the actual fetch helper.
+    page_loaders = [name for name in ("_get_page", "request_with_retry") if name in pager.__globals__]
+    assert page_loaders, "AKShare paging network boundary changed"
     columns = [f"f{i}" for i in range(1, 19)] + [
         "f20", "f21", "f22", "f23", "f24", "f25", "f26", "f62", "f63", "f115", "f128", "f136", "f152",
     ]
@@ -225,7 +228,8 @@ def test_bj_quote_distinguishes_numeric_evidence_from_a_listed_name(monkeypatch)
         calls.append(url)
         return SimpleNamespace(json=lambda: {"data": {"diff": rows, "total": len(rows)}})
 
-    monkeypatch.setitem(pager.__globals__, page_loader, page)
+    for page_loader in page_loaders:
+        monkeypatch.setitem(pager.__globals__, page_loader, page)
     provider = AKShareProvider()
     for symbol in ("430001.BJ", "430090.BJ"):
         with pytest.raises(ProviderError) as error:

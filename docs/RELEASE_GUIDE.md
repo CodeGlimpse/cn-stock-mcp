@@ -44,6 +44,14 @@ try {
 
 检查报告应为 `synthetic_bom_config` / `PASS`。同一个临时 BOM 文件先选择 `retail_v1_preview`（10 个工具），再选择 `full`（当前 53 个工具）；忽略文件会默认使用 full，解析失败会回退到 retail，两种情况都无法通过。真实 MCP 握手和工具列表、无效工具请求、有效与无效 stdin 参数均在本机验证，不代表真实行情或任何特定 AI 客户端已验收。若候选版本调整了工具数，以候选版本预期的 `full` 工具数替换 53。
 
+**仅适用于包含本变更的未发布候选版，v0.2.3 不支持此参数：** 如需核验已安装的零售档，可以运行候选版自带脚本：
+
+```powershell
+& $python $verify --command $mcp --expected-profile retail_v1_preview
+```
+
+该参数核对 10 个工具的完整名称集合（不要求顺序），不修改配置，也不查询行情。仅使用 `--expected-tools 10` 仍是数量检查和启动入口一致性检查，不保证工具名称属于零售档。候选版的 `--synthetic-bom-config` 已在零售阶段自动检查完整名称集合；无需、也不能再传入 `--expected-profile`。
+
 ## 标签工作流
 
 `build-and-audit` 在 Linux 校验版本、非 live 测试、许可证附件与依赖审计，只构建一次 wheel/sdist。此阶段的 SBOM 仅描述构建环境，用于过渡制品校验；保存名为 `release-build-<commit-sha>` 的 artifact，保留 90 天。

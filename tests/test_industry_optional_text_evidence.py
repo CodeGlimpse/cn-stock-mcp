@@ -54,6 +54,7 @@ def test_industry_chain_html_missing_optional_text_is_null(monkeypatch, akshare_
             return "synthetic-local-only"
 
     def fixture_get(url, **_):
+        assert "/page/1/" in url, "the fixture exposes exactly one page"
         if "/thshy/" in url:
             reads.append("industry")
             return SimpleNamespace(text=_INDUSTRY_HTML)
@@ -80,7 +81,12 @@ def test_industry_chain_html_missing_optional_text_is_null(monkeypatch, akshare_
         "top_n": 4,
     })
     assert result["success"], result
-    assert reads == ["industry", "industry", "concept", "concept"]
+    # Legacy THS fetches concept page 1 again after reading its pagination;
+    # the recent concept SDK reuses the first response.
+    assert reads in (
+        ["industry", "industry", "concept", "concept"],
+        ["industry", "industry", "concept"],
+    )
 
     data = result["data"]
     assert data["industry_count"] == 4 and data["concept_count"] == 2

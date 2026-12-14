@@ -15,13 +15,15 @@ from typing import Any
 
 import anyio
 
+from cn_stock_mcp.app.services.tool_profiles import RETAIL_V1_PREVIEW
 from cn_stock_mcp.server.stdio_check import verify_stdio
 
 
 _TIMEOUT_SECONDS = 25
 _TOOL = "stock_quote"
 _VALID = b'{"symbols":["600519.SH"],"max_quote_age_seconds":180}'
-_RETAIL_TOOL_COUNT = 10
+_RETAIL_PROFILE = "retail_v1_preview"
+_RETAIL_TOOL_COUNT = len(RETAIL_V1_PREVIEW)
 _INVALID = b'{"symbols":["600519.SH"],"max_quote_age_seconds":0}'
 
 
@@ -83,8 +85,11 @@ def _verify_launcher(
 def verify_offline_setup(
     command: str, *, expected_tools: int | None = None, expected_version: str | None = None,
     cwd: Path | None = None, env: dict[str, str] | None = None, stdio_only: bool = False,
+    expected_profile: str | None = None,
 ) -> dict[str, Any]:
     """Return a bounded, machine-readable acceptance record; do not echo process output."""
+    if expected_profile not in (None, _RETAIL_PROFILE):
+        raise ValueError("Unsupported expected tool profile")
     validate_args = ["--validate-tool", _TOOL, "--payload-file", "-"]
     steps = [
         ("mcp_stdio", ["--doctor-stdio", "--json"], b""),
@@ -130,6 +135,8 @@ def verify_offline_setup(
                         or _TOOL not in names
                     ):
                         error = "STDIO_CONTRACT_MISMATCH"
+                    elif expected_profile == _RETAIL_PROFILE and frozenset(names) != RETAIL_V1_PREVIEW:
+                        error = "TOOL_PROFILE_MISMATCH"
                     elif not _verify_launcher(
                         command, expected_tools=count, expected_version=version,
                         expected_tool_names=frozenset(names), cwd=cwd, env=env,
@@ -188,9 +195,10 @@ def verify_bom_config(command: str, *, expected_tools: int, expected_version: st
 
             # A missing file defaults to full, while a parse error falls back to retail.
             # Exercise both values so neither ignoring the file nor misreading the BOM passes.
-            write_fixture("retail_v1_preview")
+            write_fixture(_RETAIL_PROFILE)
             retail = verify_offline_setup(absolute, expected_tools=_RETAIL_TOOL_COUNT,
-                                          expected_version=expected_version, cwd=root, env=env, stdio_only=True)
+                                          expected_version=expected_version, cwd=root, env=env, stdio_only=True,
+                                          expected_profile=_RETAIL_PROFILE)
             retail["checks"][0]["name"] = "bom_retail_mcp_stdio"
             if retail["status"] == "PASS":
                 write_fixture("full")
@@ -211,17 +219,23 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--command", required=True, help="Path to an existing cn-stock-mcp executable")
     parser.add_argument("--expected-tools", type=int)
     parser.add_argument("--expected-version")
-    parser.add_argument("--synthetic-bom-config", action="store_true",
-                        help="Use a disposable UTF-8 BOM config selecting the full profile, not user settings")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--synthetic-bom-config", action="store_true",
+                       help="Use a disposable UTF-8 BOM config to verify retail and full, not user settings")
+    modes.add_argument("--expected-profile", choices=(_RETAIL_PROFILE,),
+                       help="Require the profile's exact tool names without changing the installed configuration")
     args = parser.parse_args(argv)
     if args.expected_tools is not None and args.expected_tools < 1:
         parser.error("--expected-tools must be positive")
+    if args.expected_profile is not None and args.expected_tools not in (None, _RETAIL_TOOL_COUNT):
+        parser.error(f"--expected-profile {_RETAIL_PROFILE} requires --expected-tools {_RETAIL_TOOL_COUNT} if supplied")
     if args.synthetic_bom_config:
         if args.expected_tools is None or args.expected_tools <= _RETAIL_TOOL_COUNT:
-            parser.error("--synthetic-bom-config requires --expected-tools for the full profile (>10)")
+            parser.error(f"--synthetic-bom-config requires --expected-tools for the full profile (>{_RETAIL_TOOL_COUNT})")
         report = verify_bom_config(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version)
     else:
-        report = verify_offline_setup(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version)
+        report = verify_offline_setup(args.command, expected_tools=args.expected_tools, expected_version=args.expected_version,
+                                      expected_profile=args.expected_profile)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] != "PASS":
         raise SystemExit(1)
