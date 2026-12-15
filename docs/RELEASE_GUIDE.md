@@ -18,6 +18,19 @@
 5. 核对软件许可、第三方原文及服务口径。经营者已决定本轮不执行真实行情和实际 AI Host 验收，相关状态明确记录为未执行；客户交付后的验收按订单独立进行。私人授权文件由经营者自行保管。
 6. 完成审核和本地提交；获准后才推送提交、创建/推送新 tag 并发布。不得因本地验证通过而自动推送。
 
+## 依赖更新合并前的离线预检
+
+修改依赖版本、Windows 运行时约束或许可证附件时，先在独立检出目录准备**基于当前主分支的拟合并结果**。不要只在旧 PR 分支上检查。在仓库根目录依次运行：
+
+```sh
+python scripts/verify_runtime_constraints.py
+python scripts/verify_license_bundle.py
+```
+
+这两条命令不安装依赖，不需要 Token 或网络。若许可证检查提示 `constraints SHA256 does not match the license manifest`，先核对 Windows 约束和许可证清单中的包版本、来源及附件。依赖升级时应从对应版本的上游分发包核对原文，再同步更新清单与附件；只改约束哈希不能修复版本不一致。任一检查失败都应先修复，再合并。
+
+普通 PR CI 通过不能替代这两项预检；预检通过也不等于已验证安装包。仍须按下文在原 wheel 上执行 Windows 隔离安装和已安装许可证检查。
+
 ## 标签工作流
 
 `build-and-audit` 在 Linux 校验版本、非 live 测试、许可证附件与依赖审计，只构建一次 wheel/sdist。此阶段的 SBOM 仅描述构建环境，用于过渡制品校验；保存名为 `release-build-<commit-sha>` 的 artifact，保留 90 天。
