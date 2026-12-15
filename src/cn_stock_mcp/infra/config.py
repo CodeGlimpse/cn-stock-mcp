@@ -86,7 +86,7 @@ class Settings(BaseSettings):
             return {}, "missing", "token config file not found"
 
         try:
-            raw_text = path.read_text(encoding="utf-8")
+            raw_text = path.read_text(encoding="utf-8-sig")
             text = "\n".join(line for line in raw_text.splitlines() if not line.strip().startswith("#"))
         except UnicodeDecodeError:
             return {}, "unreadable", "token config is not valid UTF-8"
@@ -109,9 +109,14 @@ class Settings(BaseSettings):
 
     def zhitu_token_config_status(self) -> dict[str, str]:
         path = self._resolve_zhitu_token_config_path()
-        _, status, message = self._read_zhitu_token_config()
+        data, status, message = self._read_zhitu_token_config()
         result = {"path": str(path), "status": status, "message": message}
         if status == "ok":
+            default_name = data.get("zhitu", data).get("default")
+            if default_name is not None and not isinstance(default_name, str):
+                result["status"] = "invalid_default_selector"
+                message = "token config 'default' must be a token name string; ignored that selection"
+                result["message"] = message
             permission_status, permission_message = _config_permission_status(path)
             result["permission_status"] = permission_status
             if permission_status == "insecure":
@@ -146,7 +151,7 @@ class Settings(BaseSettings):
         tokens = source.get("tokens", {}) if isinstance(source, dict) else {}
 
         if isinstance(tokens, dict):
-            if default_name and default_name in tokens:
+            if isinstance(default_name, str) and default_name and default_name in tokens:
                 add_token(tokens.get(default_name))
             for _, value in tokens.items():
                 add_token(value)

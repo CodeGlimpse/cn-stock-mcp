@@ -81,7 +81,7 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 
 ### 手动写入 token
 
-用记事本打开配置文件：
+用记事本打开配置文件。保存时请选择 UTF-8；带或不带 UTF-8 BOM 都可以：
 
 ```powershell
 notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
@@ -100,6 +100,8 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
   }
 }
 ```
+
+`default` 是可选的优先项，填写 `tokens` 中的名称（例如 `primary`），不是 Token 本身。填成列表、对象或其他非字符串值时，程序会忽略该优先项，按原顺序读取可用的命名 Token；本地 `--doctor` 会提示，但不显示字段内容。
 
 上面的文字只是占位说明，不是有效 token。保存后不要把文件内容复制到聊天、截图、日志或 Host 配置中。服务启动时会自动读取该文件。
 
