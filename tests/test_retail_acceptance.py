@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from functools import partial
 import json
 from pathlib import Path
@@ -23,7 +24,16 @@ def envelope(tool="stock_quote"):
         "themes": [{"sector_name": "银行"}, {"sector_name": "保险"}],
     }
     if tool == "stock_snapshot":
-        data["items"] = [{"quote": item, "history": {"items": [{"close": 10.5}]}}]
+        from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+
+        quote = {**item, "timestamp": "2026-09-04T07:00:00Z"}
+        history = {"items": [{"close": 10.5, "trade_date": "2026-09-04"}]}
+        data["items"] = [{"symbol": item["symbol"], "quote": quote, "history": history}]
+        clock = datetime(2026, 9, 4, 7, tzinfo=timezone.utc)
+        data["meta"] = {"section_freshness": {item["symbol"]: {
+            section: build_data_freshness(value, clock)
+            for section, value in (("quote", quote), ("history", history))
+        }}}
     return {
         "success": True, "data": data, "error": None,
         "meta": {
@@ -203,3 +213,44 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+@pytest.mark.parametrize("section", ["quote", "history"])
+def test_snapshot_section_without_own_time_is_partial(section):
+    from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+
+    payload = envelope("stock_snapshot")
+    item = payload["data"]["items"][0]
+    if section == "quote":
+        del item["quote"]["timestamp"]
+    else:
+        del item["history"]["items"][0]["trade_date"]
+    clock = datetime(2026, 9, 4, 7, tzinfo=timezone.utc)
+    payload["data"]["meta"]["section_freshness"][item["symbol"]][section] = build_data_freshness(item[section], clock)
+    payload["meta"]["freshness"] = build_data_freshness(item, clock)
+    assert payload["meta"]["freshness"]["as_of"]
+    result = assess("stock_snapshot", payload, elapsed_ms=1)
+    assert (result["status"], result["reason"]) == ("PARTIAL", "UNVERIFIED_SNAPSHOT_SECTION_TIME")
+
+
+@pytest.mark.parametrize("sections", [None, {}, [], {"000001.SZ": []}])
+def test_snapshot_without_usable_section_metadata_is_partial(sections):
+    payload = envelope("stock_snapshot")
+    payload["data"]["meta"]["section_freshness"] = sections
+    assert assess("stock_snapshot", payload, elapsed_ms=1)["reason"] == "UNVERIFIED_SNAPSHOT_SECTION_TIME"
+
+
+def test_snapshot_missing_section_evidence_stops_remaining_tools():
+    class MissingEvidenceSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "stock_snapshot":
+                del response.structured_content["data"]["meta"]["section_freshness"]["000001.SZ"]["quote"]
+            return response
+
+    session = MissingEvidenceSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == "PARTIAL"
+    assert report["checks"][-1]["reason"] == "UNVERIFIED_SNAPSHOT_SECTION_TIME"
+    assert [tool for tool, _ in session.calls] == list(TOOLS[:5])
+    assert report["remaining_tools"] == list(TOOLS[5:])

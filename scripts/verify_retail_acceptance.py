@@ -115,6 +115,27 @@ def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
     return requests[tool]
 
 
+def _has_snapshot_section_times(data: dict[str, Any]) -> bool:
+    metadata = data.get("meta")
+    by_symbol = metadata.get("section_freshness") if isinstance(metadata, dict) else None
+    if not isinstance(by_symbol, dict):
+        return False
+    for item in data["items"]:
+        symbol = item.get("symbol")
+        sections = by_symbol.get(symbol) if isinstance(symbol, str) and symbol else None
+        if not isinstance(sections, dict):
+            return False
+        for name in ("quote", "history"):
+            observation = sections.get(name)
+            if (
+                not isinstance(observation, dict)
+                or observation.get("status") not in ("realtime", "dated")
+                or not _time_text(observation.get("as_of"))
+            ):
+                return False
+    return True
+
+
 def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False) -> dict[str, Any]:
     """Never retain arbitrary payloads, error messages, paths, URLs or scores."""
     result: dict[str, Any] = {"tool": tool, "status": "FAIL", "latency_ms": elapsed_ms, "reason": "INVALID_ENVELOPE"}
@@ -188,6 +209,8 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
         result.update(status="FAIL", reason="DATA_ANOMALY")
     elif missing or partial_failure or {"partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data"} & set(flags):
         result.update(status="PARTIAL", reason="INCOMPLETE_OR_AGED_DATA")
+    elif tool == "stock_snapshot" and not _has_snapshot_section_times(data):
+        result.update(status="PARTIAL", reason="UNVERIFIED_SNAPSHOT_SECTION_TIME")
     elif not result["observed_at"] or not sources or (tool != "stock_search" and not result["as_of"]):
         result.update(status="PARTIAL", reason="UNVERIFIED_SOURCE_OR_TIME")
     return result
