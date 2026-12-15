@@ -157,3 +157,34 @@ def test_token_source_status_reports_environment_conflict_without_values(tmp_pat
     assert status["environment_token_present"] is True
     assert status["environment_conflict"] is True
     assert "TOKEN" not in str(status)
+
+
+def test_utf8_bom_keeps_full_profile_and_named_token(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        '# comment\n{"tool_profile":"full","zhitu":{"tokens":{"primary":"synthetic-primary"}}}',
+        encoding="utf-8-sig",
+    )
+    settings = Settings(zhitu_token_config_path=str(path), zhitu_token="")
+    assert settings.resolve_tool_profile() == "full"
+    assert settings.resolve_zhitu_tokens() == ["synthetic-primary"]
+
+
+def test_bad_optional_default_preserves_other_settings(tmp_path: Path, monkeypatch):
+    import json
+    from cn_stock_mcp.infra import config
+
+    monkeypatch.setattr(config, "_config_permission_status", lambda _: ("secure", "owner only"))
+    path = tmp_path / "config.json"
+    for nested in (False, True):
+        for selector in (["synthetic-selector"], {"synthetic-selector": 1}, 3, True):
+            source = {"default": selector, "tokens": {"first": "synthetic-first", "second": "synthetic-second"}}
+            data = {"tool_profile": "retail_v1_preview", **({"zhitu": source} if nested else source)}
+            path.write_text(json.dumps(data), encoding="utf-8")
+            settings = Settings(zhitu_token_config_path=str(path), zhitu_token="synthetic-env")
+            assert settings.resolve_tool_profile() == "retail_v1_preview"
+            assert settings.resolve_zhitu_tokens() == ["synthetic-first", "synthetic-second", "synthetic-env"]
+            status = settings.zhitu_token_config_status()
+            assert status["status"] == "invalid_default_selector"
+            assert "default" in status["message"]
+            assert "synthetic-" not in status["message"]

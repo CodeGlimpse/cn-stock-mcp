@@ -57,10 +57,34 @@ CLI 和手动配置任选一种作为初次添加方式。
 
 通用的路径、JSON 转义、Token 文件和多环境问题见 [Windows 共同准备](WINDOWS_AGENT_SETUP.md#5-常见问题)。
 
-## 5. 停用与恢复
+## 5. 自用：从 10 个工具切换到完整工具档
+
+零售预览模板保持 10 个工具。只在你自己的 Codex 环境需要完整工具时再切换，不作为客户的默认设置。
+
+1. 先备份正在生效的 Codex TOML 和 MCP 的 JSON 配置，保留在本机，不要分享含 Token 的文件。
+2. 在 `CN_STOCK_MCP_CONFIG` 指向的 JSON 中，只把顶层 `"tool_profile"` 改为 `"full"`。保留原有 `zhitu` 等字段。保存为 UTF-8；为兼容旧版，优先使用不带 BOM 的 UTF-8。包含配置兼容修复的构建也可直接读取带 BOM 的文件。
+3. 在当前生效的 `[mcp_servers.cn_stock_mcp.env]` 中把 `TOOL_PROFILE` 改为 `"full"`。如果 JSON 仍是零售档，仅把环境值改为 `full` 也不会扩展服务器的清单。
+4. 在 `[mcp_servers.cn_stock_mcp]` 中移除本模板的 10 项 `enabled_tools`。如自行添加过 `disabled_tools`，移除其中你确实需要的限制；不改其他服务器或组织管理的限制。然后按第 3 节重启该连接。
+
+先在独立 PowerShell 窗口核对服务器本身。下例沿用第 2 节的程序和配置路径；如果原 Host 另外指定了 `ZHITU_TOKEN_CONFIG_PATH`，核对实际解析路径是否与预期一致。
+
+```powershell
+$mcpExe = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe'
+$env:CN_STOCK_MCP_CONFIG = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\config.json'
+$env:TOOL_PROFILE = 'full'
+$env:PYTHONUTF8 = '1'
+& $mcpExe --list-tools
+```
+
+- 本地仍是 10 个：先核对装的是哪一个程序、读的是什么 JSON、JSON 是否有效，再查 Host。
+- 本地已是完整档，但重启后的 Codex 仍只显示 10 个：查该 Host 实际生效的同名服务器配置，以及它的允许/禁用清单。用第 3 节的连接视图核对工具；`codex mcp list` 只确认配置项，不证明 Host 实际发现了哪些工具。列出工具也不等于行情可用。
+- 要恢复零售档：将 JSON 与 Host 环境中的工具档改回 `retail_v1_preview`，恢复第 2 节的 10 项 `enabled_tools` 和原有筛选，再重启该服务器。
+
+## 6. 停用与恢复
 
 可在 MCP 设置中禁用服务器，或在 `[mcp_servers.cn_stock_mcp]` 中设 `enabled = false`。移除时只删除本服务器及其 env 表，保存后重载；需要回退时恢复本次备份。
 
 ## 官方依据
 
 - [OpenAI：Model Context Protocol](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+- [OpenAI：Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)

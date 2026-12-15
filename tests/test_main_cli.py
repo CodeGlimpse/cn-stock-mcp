@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from cn_stock_mcp import main as cli
@@ -60,7 +62,8 @@ def test_main_doctor_json_dispatches_json_output(monkeypatch):
     assert called == {"include_network": False, "json_output": True}
 
 
-def test_doctor_network_keeps_hidden_provider_health_available(monkeypatch, capsys):
+@pytest.mark.parametrize("healthy", [True, False], ids=["healthy", "missing-evidence"])
+def test_doctor_network_keeps_hidden_provider_health_available(monkeypatch, capsys, healthy):
     class _Server:
         def __init__(self, full=False):
             self.tools = {"provider_health": object()} if full else {"stock_quote": object()}
@@ -74,11 +77,15 @@ def test_doctor_network_keeps_hidden_provider_health_available(monkeypatch, caps
 
         def call_tool(self, name, payload):
             assert name == "provider_health"
-            return {"success": True, "error": None}
+            response = {"success": True, "error": None}
+            if healthy:
+                response["data"] = {"overall": "ok", "checks": [{"name": "quote", "status": "ok"}]}
+            return response
 
     class _Settings:
         mcp_server_name = "cn-stock-mcp"
         mcp_server_version = "0.2.0"
+        log_level = "INFO"
 
         def resolve_zhitu_tokens(self):
             return ["configured-but-never-printed"]
@@ -89,9 +96,15 @@ def test_doctor_network_keeps_hidden_provider_health_available(monkeypatch, caps
     monkeypatch.setattr(cli, "get_settings", lambda: _Settings())
     monkeypatch.setattr(cli, "TransportApp", _App)
 
-    assert cli._doctor(include_network=True, json_output=True) == 0
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--doctor-network", "--json"])
+    expected_code = 0 if healthy else 1
+    assert exc.value.code == expected_code
     output = capsys.readouterr().out
-    assert '"provider_health"' in output
+    report = json.loads(output)
+    assert report["exit_code"] == expected_code
+    assert [c["status"] for c in report["checks"] if c["name"] == "provider_health"] == ["OK" if healthy else "FAIL"]
+    assert "configured-but-never-printed" not in output
 
 
 def test_main_list_tools_json_requests_detailed_catalog(monkeypatch, capsys):
