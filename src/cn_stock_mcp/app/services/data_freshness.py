@@ -28,7 +28,6 @@ _EVENT_CONTAINERS = {"dividends", "unlocks"}
 _EXPLICIT_SOURCE_FIELDS = ("source_as_of", "source_timestamp", "source_date")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MAX_FUTURE_SKEW_SECONDS = 300
-_MAX_FUTURE_DATE_SKEW_SECONDS = 86400
 _QUOTE_STALE_AFTER_SECONDS = 60
 
 
@@ -160,11 +159,17 @@ def build_data_freshness(data: Any, observed_at: datetime | None = None) -> dict
     observed = observed.astimezone(timezone.utc)
 
     candidates = _collect_explicit_candidates(data) or _collect_candidates(data)
+    observed_shanghai_date = observed.astimezone(_SHANGHAI).date()
     future_count = 0
     valid_candidates: list[_FreshnessCandidate] = []
     for candidate in candidates:
-        max_skew = _MAX_FUTURE_DATE_SKEW_SECONDS if candidate.kind == "date" else _MAX_FUTURE_SKEW_SECONDS
-        if (candidate.parsed - observed).total_seconds() > max_skew:
+        # China-market date-only observations must not be dated after today.
+        # Keep the separate, existing clock-skew allowance for exact timestamps.
+        if candidate.kind == "date":
+            is_future = candidate.parsed.astimezone(_SHANGHAI).date() > observed_shanghai_date
+        else:
+            is_future = (candidate.parsed - observed).total_seconds() > _MAX_FUTURE_SKEW_SECONDS
+        if is_future:
             future_count += 1
             continue
         valid_candidates.append(candidate)
