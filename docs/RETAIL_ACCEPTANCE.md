@@ -18,6 +18,16 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 
 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
 
+### 无 Token 的合成响应演练
+
+此选项仅在包含此功能的源码版本或其构建产物中可用，已发布的 0.2.3 安装包不包含。使用源码中的脚本，或在已安装版本中使用本页上面的工具路径：
+
+```powershell
+& $python (Join-Path $tools "verify_retail_acceptance.py") --offline-replay
+```
+
+必须单独使用 `--offline-replay`。它不启动 MCP 服务、不读取配置、不访问提供方，也不写报告文件；只在终端显示内置的完整、过期、新鲜度未知、提供方超时四个合成案例的判定。退出 0 表示四个判定符合预期，包括超时被正确标记为 BLOCKED；退出 1 表示分类不符合预期。报告中的 `mode: offline_synthetic_replay` 区别于真实查询；`host_acceptance` 与 `provider_acceptance` 均为 `NOT_RUN`。它不能代替上面的版本与协议检查，也不证明真实行情、故障回退或 Codex 已通过。
+
 ## 2. 先展示真实查询计划
 
 ```powershell

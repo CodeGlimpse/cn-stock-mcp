@@ -4,6 +4,8 @@ from copy import deepcopy
 from functools import partial
 import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import anyio
@@ -203,3 +205,52 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+
+def test_offline_replay_standalone_no_network_or_server(tmp_path):
+    verifier = Path(__file__).resolve().parents[1] / "scripts" / "verify_retail_acceptance.py"
+    guard = """
+import runpy
+import sys
+def block_side_effects(event, args):
+    if event.startswith(('socket.', 'subprocess.')) or event in {'os.system', 'os.exec'}:
+        raise AssertionError(event)
+    if event == 'open' and isinstance(args[0], str) and args[0].endswith(('config.json', '.env')):
+        raise AssertionError('configuration access')
+sys.addaudithook(block_side_effects)
+sys.argv = [sys.argv[1], '--offline-replay']
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    (tmp_path / "config.json").write_text("not a valid config", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", guard, str(verifier)],
+        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert not result.stderr
+    report = json.loads(result.stdout)
+    assert report == {
+        "schema": "retail_acceptance_offline_replay_v1",
+        "mode": "offline_synthetic_replay", "status": "PASS",
+        "host_acceptance": "NOT_RUN", "provider_acceptance": "NOT_RUN",
+        "checks": [
+            {"case": "complete", "expected": "PASS", "observed": "PASS", "reason": "COMPLETE_SAMPLE"},
+            {"case": "aged", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "INCOMPLETE_OR_AGED_DATA"},
+            {"case": "unknown_freshness", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "UNVERIFIED_SOURCE_OR_TIME"},
+            {"case": "provider_timeout", "expected": "BLOCKED", "observed": "BLOCKED", "reason": "PROVIDER_TIMEOUT"},
+        ],
+    }
+
+
+@pytest.mark.parametrize("extra", [["--run-live"], ["--command", "/not-used"], ["--report", "/not-written"]])
+def test_offline_replay_refuses_other_options(extra):
+    with pytest.raises(SystemExit) as caught:
+        main(["--offline-replay", *extra])
+    assert caught.value.code == 2
+
+
+def test_offline_replay_exits_nonzero_if_assessor_regresses(monkeypatch, capsys):
+    from scripts import verify_retail_acceptance as verifier
+
+    monkeypatch.setattr(verifier, "assess", lambda *a, **kw: {"status": "PASS", "reason": "COMPLETE_SAMPLE"})
+    assert main(["--offline-replay"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "FAIL"

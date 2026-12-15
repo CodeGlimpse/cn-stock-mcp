@@ -1,8 +1,9 @@
 """Bounded retail acceptance over MCP stdio, with allowlisted evidence only.
 
-Without --run-live the CLI only prints its plan: it does not start the server,
+Without --run-live or --offline-replay the CLI only prints its plan: it does not start the server,
 read the credential file, or access providers. A live report is MCP client
 evidence, not evidence that the Codex application itself has been accepted.
+The standalone --offline-replay option only evaluates built-in synthetic cases.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import sys
 import tempfile
 import time
 from typing import Any
@@ -291,8 +293,49 @@ async def run_live(command: str, config: Path, report: dict[str, Any], save, scr
         save()
 
 
+def replay_synthetic_cases() -> dict[str, Any]:
+    """Exercise the live verifier's classifier without starting a server."""
+    def quote(*, status="dated", as_of="2026-09-04", flags=()):
+        return {
+            "success": True,
+            "data": {"items": [{"source": "akshare"}]},
+            "meta": {
+                "disclaimer": "Synthetic fixture; not market data",
+                "freshness": {
+                    "status": status, "as_of": as_of,
+                    "observed_at": "2026-09-04T07:00:00+00:00", "warnings": [],
+                },
+                "data_quality": {"schema": "data_quality_v1", "flags": list(flags)},
+            },
+        }
+
+    cases = (
+        ("complete", quote(), "PASS"),
+        ("aged", quote(as_of="2026-09-01", flags=("aged_data",)), "PARTIAL"),
+        ("unknown_freshness", quote(status="unknown", as_of=None, flags=("freshness_unknown",)), "PARTIAL"),
+        ("provider_timeout", {"success": False, "error": {"error_code": "PROVIDER_TIMEOUT"}}, "BLOCKED"),
+    )
+    checks = []
+    for name, payload, expected in cases:
+        result = assess("stock_quote", payload, elapsed_ms=0)
+        checks.append({"case": name, "expected": expected, "observed": result["status"], "reason": result["reason"]})
+    return {
+        "schema": "retail_acceptance_offline_replay_v1",
+        "mode": "offline_synthetic_replay",
+        "status": "PASS" if all(check["observed"] == check["expected"] for check in checks) else "FAIL",
+        "host_acceptance": "NOT_RUN", "provider_acceptance": "NOT_RUN",
+        "checks": checks,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--offline-replay"]:
+        replay = replay_synthetic_cases()
+        print(json.dumps(replay, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if replay["status"] == "PASS" else 1
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--offline-replay", action="store_true", help="Run built-in synthetic cases, with no other options or server")
     parser.add_argument("--command", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path, help="Path only; only the server reads it after --run-live")
     parser.add_argument("--expected-version", required=True)
@@ -300,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=60, choices=range(10, 121), metavar="10..120")
     parser.add_argument("--zhitu-budget", type=int, default=60, choices=range(1, 101), metavar="1..100")
     parser.add_argument("--run-live", action="store_true", help="Start the server and consume provider requests after user authorization")
+    if "--offline-replay" in argv:
+        parser.error("--offline-replay must be used alone")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.expected_version):
         parser.error("--expected-version must be a stable version number")
