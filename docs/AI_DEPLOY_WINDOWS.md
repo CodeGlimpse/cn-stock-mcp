@@ -64,6 +64,8 @@ if ($LASTEXITCODE -ne 0) { throw "constrained wheel installation failed" }
 if ($LASTEXITCODE -ne 0) { throw "runtime dependency check failed" }
 ```
 
+> `--only-binary=:all:` 只用于下载主包 wheel，不要加到后面的依赖安装命令，也不要在该步骤全局启用仅 wheel 模式。`akshare==1.18.84` 依赖 `jsonpath==0.82.2`，后者在 PyPI 只发布源码包。若环境禁止从源码包构建，或镜像未收录该版本，请停止并说明缺少哪个依赖；不要取消版本约束或更换未经批准的来源。
+
 记录安装版本、解释器路径、wheel 文件名、依赖约束文件名和校验结果，但不要记录 token。不要使用未固定版本的 `pip install cn-stock-mcp` 作为验收证据。如果 PyPI 包、GitHub Release、wheel、依赖约束文件或校验项任一不存在，或 SHA256 不匹配，停止部署，不要改装 GitHub `main` 分支。
 
 解析并记录 Host 必须使用的绝对命令路径：
