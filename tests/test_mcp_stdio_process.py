@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 from functools import partial
@@ -96,3 +98,42 @@ def test_stdio_verifier_rejects_invalid_timeout_before_starting_child(capsys, ba
         ])
     assert exc.value.code == 2
     assert "--timeout-seconds must be greater than 0 and at most 300" in capsys.readouterr().err
+
+
+def test_stdio_verifier_passes_config_locations_without_forwarding_tokens(monkeypatch):
+    from scripts.verify_mcp_stdio import _server_environment
+
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", "/synthetic/config.json")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/synthetic/xdg")
+    monkeypatch.setenv("LOCALAPPDATA", "/synthetic/local")
+    monkeypatch.setenv("ZHITU_TOKEN", "synthetic-not-a-real-token")
+    env = _server_environment()
+    assert env["CN_STOCK_MCP_CONFIG"] == "/synthetic/config.json"
+    assert env["XDG_CONFIG_HOME"] == "/synthetic/xdg"
+    assert env["LOCALAPPDATA"] == "/synthetic/local"
+    assert "ZHITU_TOKEN" not in env
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="XDG is a POSIX config location")
+def test_stdio_cli_reads_retail_config_under_xdg_instead_of_home(tmp_path, monkeypatch, capsys):
+    repo = Path(__file__).resolve().parents[1]
+    home = tmp_path / "home"
+    home.mkdir()
+    xdg = tmp_path / "custom config"
+    config = xdg / "cn-stock-mcp" / "config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.delenv("CN_STOCK_MCP_CONFIG", raising=False)
+    monkeypatch.delenv("CN_STOCK_MCP_TOOL_PROFILE", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src") if not os.environ.get("STOCK_TEST_USE_INSTALLED") else "")
+    rc = main([
+        "--command", sys.executable, "--cwd", str(tmp_path),
+        "--server-arg=-m", "--server-arg=cn_stock_mcp.main", "--server-arg=--stdio",
+        "--expected-tools", "10", "--expected-version", __import__("cn_stock_mcp").__version__,
+        "--timeout-seconds", "30",
+    ])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["tool_count"] == 10
