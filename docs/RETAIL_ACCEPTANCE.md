@@ -16,7 +16,7 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
 ```
 
-`verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
+`verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。 协议检查的各次 MCP 请求共用 60 秒等待预算；超时会标明停在哪个阶段并返回非零退出码。冷启动较慢时可设置 `--timeout-seconds`，最长 300 秒。子进程清理另计。
 
 ## 2. 先展示真实查询计划
 

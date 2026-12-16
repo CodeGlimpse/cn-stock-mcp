@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from functools import partial
 from pathlib import Path
 
 import anyio
+import pytest
 
-from scripts.verify_mcp_stdio import verify_stdio
+from scripts.verify_mcp_stdio import main, verify_stdio
 
 
 def test_real_stdio_subprocess_initializes_lists_and_returns_error(tmp_path: Path):
@@ -55,3 +57,42 @@ def test_real_stdio_success_preserves_data_and_metadata(tmp_path: Path):
         success_call=("stock_quote", {"symbols": ["000001.SZ"]}),
     ))
     assert result["successful_call"] == "stock_quote"
+
+
+@pytest.mark.parametrize("phase", ["initialize", "tools/list"])
+def test_stdio_verifier_reports_the_stalled_phase_instead_of_waiting_forever(tmp_path, phase):
+    root = Path(__file__).resolve().parents[1]
+    fixture = tmp_path / "stalled.py"
+    fixture.write_text(
+        "import json, sys, time\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        f"    if request.get('method') == {phase!r}:\n"
+        "        time.sleep(20)\n"
+        "    if request.get('method') == 'initialize':\n"
+        "        result = {'protocolVersion': request['params']['protocolVersion'], "
+        "'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '0.2.3'}}\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    args = [
+        sys.executable, str(root / "scripts" / "verify_mcp_stdio.py"),
+        "--command", sys.executable, "--server-arg", str(fixture),
+        "--expected-tools", "1", "--expected-version", "0.2.3", "--timeout-seconds", "1.5",
+        "--cwd", str(tmp_path),
+    ]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=15, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.strip() == f"stdio check timed out during {phase}"
+
+
+@pytest.mark.parametrize("bad_timeout", ["0", "-1", "nan", "inf", "301"])
+def test_stdio_verifier_rejects_invalid_timeout_before_starting_child(capsys, bad_timeout):
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "--command", "should-not-run", "--expected-tools", "1", "--expected-version", "0.2.3",
+            f"--timeout-seconds={bad_timeout}",
+        ])
+    assert exc.value.code == 2
+    assert "--timeout-seconds must be greater than 0 and at most 300" in capsys.readouterr().err

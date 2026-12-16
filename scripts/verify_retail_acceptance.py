@@ -115,6 +115,38 @@ def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
     return requests[tool]
 
 
+def _record_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+
+
+def _valid_data_shape(tool: str, data: dict[str, Any]) -> bool:
+    for key in REQUIRED[tool]:
+        value = data.get(key)
+        if key == "recent_trading_days":
+            # Calendar values themselves are checked when selecting the trading day.
+            valid = isinstance(value, list)
+        elif key in {"items", "index_ranking", "themes"}:
+            valid = _record_list(value)
+        elif key == "summary":
+            valid = value is None or isinstance(value, str)
+        else:  # session_context, latest_bar, overview
+            valid = value is None or isinstance(value, dict)
+        if not valid:
+            return False
+    if tool == "stock_snapshot":
+        for item in data["items"]:
+            quote, history = item.get("quote"), item.get("history")
+            if quote is not None and not isinstance(quote, dict):
+                return False
+            if history is not None:
+                if not isinstance(history, dict):
+                    return False
+                rows = history.get("items")
+                if rows is not None and not _record_list(rows):
+                    return False
+    return True
+
+
 def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False) -> dict[str, Any]:
     """Never retain arbitrary payloads, error messages, paths, URLs or scores."""
     result: dict[str, Any] = {"tool": tool, "status": "FAIL", "latency_ms": elapsed_ms, "reason": "INVALID_ENVELOPE"}
@@ -135,12 +167,7 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
     if quality.get("schema") != "data_quality_v1" or freshness.get("status") not in ("realtime", "dated", "unknown"):
         result["reason"] = "INVALID_RESPONSE_METADATA"
         return result
-    list_fields = {"items", "recent_trading_days", "index_ranking", "themes"}
-    for key in REQUIRED[tool]:
-        if key in list_fields and not isinstance(data.get(key), list):
-            result["reason"] = "INVALID_DATA_SHAPE"
-            return result
-    if tool == "stock_snapshot" and any(not isinstance(item, dict) for item in data["items"]):
+    if not _valid_data_shape(tool, data):
         result["reason"] = "INVALID_DATA_SHAPE"
         return result
     flags = quality.get("flags")
@@ -178,10 +205,13 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
         session = data.get("session_context")
         session = session if isinstance(session, dict) else {}
         result["session_status"] = session.get("session_status") if session.get("session_status") in SESSIONS else "unknown"
-    missing = [key for key in REQUIRED[tool] if not data.get(key)]
+    missing = [
+        key for key in REQUIRED[tool]
+        if not data.get(key) or (key == "summary" and not data[key].strip())
+    ]
     if tool == "stock_snapshot" and not missing:
         for item in data["items"]:
-            if not isinstance(item, dict) or not item.get("quote") or not isinstance(item.get("history"), dict) or not item["history"].get("items"):
+            if not item.get("quote") or not (item.get("history") or {}).get("items"):
                 missing.append("requested_snapshot_sections")
                 break
     if {"anomalous_values", "semantic_anomalies"} & set(flags) or freshness.get("warnings"):
