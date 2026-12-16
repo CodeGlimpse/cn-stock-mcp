@@ -8,6 +8,11 @@ import pytest
 from scripts.verify_license_bundle import main, validate
 
 
+def test_checked_in_bundle_matches_windows_constraints():
+    # Fixture tests alone cannot catch dependency bumps with stale shipped notices.
+    validate(Path(__file__).resolve().parents[1])
+
+
 def _write_manifest(root, manifest):
     (root / "third_party_licenses" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
