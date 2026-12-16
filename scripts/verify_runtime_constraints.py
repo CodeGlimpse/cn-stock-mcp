@@ -83,7 +83,7 @@ def verify_installed_runtime(
     # pre-install syntax check still requires only the standard library.
     from packaging.markers import default_environment
     from packaging.requirements import Requirement
-    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
 
     validate(path, project_path)
     pins = _read_pins(path)
@@ -110,7 +110,9 @@ def verify_installed_runtime(
         current = installed[name]
         if name not in pins:
             errors.add(f"unconstrained runtime dependency: {name} (required by {parent})")
-        elif not SpecifierSet(f"=={pins[name]}").contains(current.version, prereleases=True):
+        # Requirement matching ignores a candidate's local build label for a public pin.
+        # Installed evidence instead compares normalized version identities.
+        elif Version(current.version) != Version(pins[name]):
             errors.add(f"installed {name}=={current.version} differs from pinned {pins[name]}")
         if requirement.url or not requirement.specifier.contains(current.version, prereleases=True):
             errors.add(f"installed {name}=={current.version} does not satisfy dependency from {parent}")

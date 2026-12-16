@@ -140,3 +140,43 @@ def test_preinstall_cli_rejects_conditional_pin_without_site_packages(tmp_path):
     assert not result.stdout
     assert "expected an unconditional exact name==version pin" in result.stderr
     assert "Traceback" not in result.stderr
+
+@pytest.mark.parametrize(("pin", "installed", "passes"), [
+    ("1.0", "1.0+vendor.1", False),
+    ("1.0+vendor.1", "1.0", False),
+    ("1.0+vendor.1", "1.0+vendor.2", False),
+    ("1.0+vendor.1", "1.0+Vendor-01", True),
+    ("1.0", "1.0.0", True),
+])
+def test_runtime_lock_compares_full_normalized_version_identity(tmp_path, pin, installed, passes):
+    constraints, project, lookup = _runtime_fixture(
+        tmp_path, ["root==" + pin], {"root": (installed, [])}, requirements='"root>=1"'
+    )
+    if passes:
+        assert verify_installed_runtime(constraints, project, distribution=lookup) == ["root"]
+    else:
+        with pytest.raises(ValueError, match="differs from pinned"):
+            verify_installed_runtime(constraints, project, distribution=lookup)
+
+
+def test_installed_verifier_cli_rejects_local_rebuild_for_public_pin(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    constraints, project, _ = _runtime_fixture(
+        tmp_path, ["root==1.0"], {}, requirements='"root>=1"'
+    )
+    installed = tmp_path / "root-1.0+vendor.1.dist-info"
+    installed.mkdir()
+    (installed / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: root\nVersion: 1.0+vendor.1\n", encoding="utf-8"
+    )
+    script = Path(__file__).parents[1] / "scripts" / "verify_runtime_constraints.py"
+    result = subprocess.run(
+        [sys.executable, str(script), str(constraints), "--project", str(project), "--installed"],
+        env={**os.environ, "PYTHONPATH": str(tmp_path)}, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "installed root==1.0+vendor.1 differs from pinned 1.0" in result.stderr
