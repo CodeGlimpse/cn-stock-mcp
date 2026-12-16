@@ -203,3 +203,59 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+
+@pytest.mark.parametrize("tool,key,value", [
+    ("trading_calendar", "session_context", "invalid"),
+    ("stock_search", "items", ["invalid"]),
+    ("stock_quote", "items", [True]),
+    ("stock_history", "items", [42]),
+    ("stock_review", "latest_bar", "invalid"),
+    ("watchlist_review", "summary", ["invalid"]),
+    ("market_brief", "overview", "invalid"),
+    ("market_brief", "index_ranking", [None]),
+    ("hot_theme_tracker", "themes", ["invalid"]),
+    ("sector_review", "items", [[{}]]),
+    ("stock_snapshot", "items", [{"quote": "invalid", "history": {"items": [{"close": 10.5}]}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": "invalid"}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": {"close": 10.5}}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": [42]}}]),
+])
+def test_wrong_required_data_types_cannot_pass(tool, key, value):
+    data = envelope(tool)
+    data["data"][key] = value
+    verdict = assess(tool, data, elapsed_ms=1)
+    assert verdict == {
+        "tool": tool, "status": "FAIL", "latency_ms": 1, "reason": "INVALID_DATA_SHAPE",
+    }
+
+
+@pytest.mark.parametrize("tool,key,value", [
+    ("stock_quote", "items", []),
+    ("stock_review", "latest_bar", None),
+    ("watchlist_review", "summary", " \t "),
+    ("stock_snapshot", "items", [{"quote": None, "history": {"items": [{"close": 10.5}]}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": []}}]),
+])
+def test_absent_data_still_classifies_as_partial(tool, key, value):
+    data = envelope(tool)
+    data["data"][key] = value
+    verdict = assess(tool, data, elapsed_ms=1)
+    assert (verdict["status"], verdict["reason"]) == ("PARTIAL", "INCOMPLETE_OR_AGED_DATA")
+
+
+def test_wrong_record_shape_stops_acceptance_without_saving_payload():
+    class MalformedQuoteSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "stock_quote":
+                response.structured_content["data"]["items"] = ["MALFORMED_RAW_CONTENT"]
+            return response
+
+    session = MalformedQuoteSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert [tool for tool, _ in session.calls] == list(TOOLS[:3])
+    assert report["status"] == "FAIL"
+    assert report["checks"][-1]["reason"] == "INVALID_DATA_SHAPE"
+    assert "MALFORMED_RAW_CONTENT" not in json.dumps(report)
