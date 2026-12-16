@@ -27,7 +27,10 @@ def release_files(tmp_path):
 def _remote(manifest):
     pypi = {
         "info": {"version": VERSION},
-        "urls": [{"filename": name, "digests": {"sha256": manifest[name]}} for name in (WHEEL, SDIST)],
+        "urls": [
+            {"filename": name, "digests": {"sha256": manifest[name]}, "yanked": False}
+            for name in (WHEEL, SDIST)
+        ],
     }
     github = {
         "tag_name": f"v{VERSION}", "draft": False,
@@ -122,3 +125,36 @@ def test_network_failure_is_not_an_absent_release(monkeypatch):
     monkeypatch.setattr("scripts.verify_release_artifacts.urlopen", fail)
     with pytest.raises(ValueError, match="could not be verified"):
         _read_metadata("https://example.test", "GitHub")
+
+
+@pytest.mark.parametrize("require_complete", [False, True])
+@pytest.mark.parametrize("artifact_index", [0, 1])
+def test_yanked_pypi_artifact_is_not_a_usable_release(release_files, require_complete, artifact_index):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    pypi["urls"][artifact_index]["yanked"] = True
+    with pytest.raises(ValueError, match=r"PyPI contains a yanked file"):
+        compare_releases(manifest, VERSION, pypi, github, require_complete=require_complete)
+
+
+def test_yanked_pypi_artifact_fails_release_cli_without_a_success_manifest(release_files, monkeypatch, capsys):
+    from scripts import verify_release_artifacts as verifier
+
+    root, manifest = release_files
+    pypi, github = _remote(manifest)
+    pypi["urls"][0]["yanked"] = True
+
+    def metadata(url, source, headers=None):
+        return {"PyPI": pypi, "GitHub": github}[source]
+
+    monkeypatch.setattr(verifier, "_read_metadata", metadata)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr("sys.argv", [
+        "verify_release_artifacts.py", "--version", VERSION, "--root", str(root),
+        "--repository", "example/project", "--require-complete",
+    ])
+    assert verifier.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "PyPI contains a yanked file" in captured.err
+    assert WHEEL in captured.err
