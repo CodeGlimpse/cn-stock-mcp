@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "6057485b2484fd5af824cffaaf56a8f0b17e2b2ef680fe1d39f1ffc65598e07b",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -1081,7 +1081,7 @@
     },
     {
       "name": "orjson",
-      "version": "3.11.9",
+      "version": "3.12.0",
       "declared_license": "MPL-2.0 AND (Apache-2.0 OR MIT)",
       "license_expression": "MPL-2.0 AND (Apache-2.0 OR MIT)",
       "metadata_license": null,
@@ -1090,38 +1090,38 @@
         "License :: OSI Approved :: MIT License",
         "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
       ],
-      "package_url": "https://pypi.org/project/orjson/3.11.9/",
+      "package_url": "https://pypi.org/project/orjson/3.12.0/",
       "licenses": [
         {
-          "file": "orjson-3.11.9-01-LICENSE-APACHE.txt",
+          "file": "orjson-3.12.0-01-LICENSE-APACHE.txt",
           "sha256": "7cfd738c53d61c79f07e348f622bf7707c9084237054d37fbe07788a75f5881c",
           "size_bytes": 11048,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "orjson-3.11.9.dist-info/licenses/LICENSE-APACHE"
+              "distribution_path": "orjson-3.12.0.dist-info/licenses/LICENSE-APACHE"
             }
           ]
         },
         {
-          "file": "orjson-3.11.9-02-LICENSE-MIT.txt",
+          "file": "orjson-3.12.0-02-LICENSE-MIT.txt",
           "sha256": "36516aefdc84c5d5a1e7485425913a22dbda69eb1930c5e84d6ae4972b5194b9",
           "size_bytes": 1046,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "orjson-3.11.9.dist-info/licenses/LICENSE-MIT"
+              "distribution_path": "orjson-3.12.0.dist-info/licenses/LICENSE-MIT"
             }
           ]
         },
         {
-          "file": "orjson-3.11.9-03-LICENSE-MPL-2.0.txt",
+          "file": "orjson-3.12.0-03-LICENSE-MPL-2.0.txt",
           "sha256": "9303ea1cfbf049945652668089d753fb1a7e1f2e52c680615c3d2cea7515c118",
           "size_bytes": 17100,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "orjson-3.11.9.dist-info/licenses/LICENSE-MPL-2.0"
+              "distribution_path": "orjson-3.12.0.dist-info/licenses/LICENSE-MPL-2.0"
             }
           ]
         }
