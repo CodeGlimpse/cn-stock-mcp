@@ -18,6 +18,25 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 
 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
 
+### 客户端接入预演（不访问行情）
+
+[已发布 v0.2.3 的 Windows 作业](https://github.com/CodeGlimpse/cn-stock-mcp/actions/runs/34147728233/job/101906011510) 通过了干净环境装包、依赖/许可核对和 Python MCP SDK smoke。它不是 Windows 11 上真实 Codex 的验收，也不覆盖之后改动的候选分支。
+
+1. 使用 Windows 11 x64 标准用户、普通 CPython 3.13 和隔离的测试客户端配置。记录 Windows、Python、**实际运行的 Codex 客户端类型和版本**、wheel 与约束文件的 SHA256、从开始安装到看到工具清单的耗时。桌面、CLI 与 IDE 扩展的版本分别记录。
+2. 在没有其他项目 `.env` 或继承市场凭据的环境中，为测试子进程指定一个独立的 `CN_STOCK_MCP_CONFIG` 文件，内容仅为 `{"tool_profile":"retail_v1_preview"}`。不要修改日常 Codex 配置。空白凭据不等于禁止访问行情；只有能确认测试 MCP 子进程的外部联网被隔离时，才进行客户端预演。无法隔离则标记 `BLOCKED`，不要用真实请求来替代。Codex 本身需要联网时，不把本次记录称作整机离线。
+3. 连接后在实际 Codex 客户端查看服务状态和工具列表。不以模型文字回复代替客户端证据，也不只数 10 个：逐一核对 `hot_theme_tracker`、`market_brief`、`sector_review`、`stock_history`、`stock_quote`、`stock_review`、`stock_search`、`stock_snapshot`、`trading_calendar`、`watchlist_review`。如果看到 full 工具集，先停止并核对实际加载的配置。
+4. 只有确实能从客户端看到发出了空 `symbols` 的无效请求时，才记录客户端参数校验。应返回 `INVALID_ARGUMENT`，且不执行行情请求。如果客户端没发出该调用，或只看到了模型回复而没有协议证据，就填 `NOT_RUN`；不要改用有效行情请求。
+5. 在同一测试作用域完成两轮「启用测试配置 → 重启并看到准确工具清单 → 恢复原状态 → 重启并确认恢复」，分别记录结果。保留脱敏清单、状态和耗时，不保存完整配置、凭据或原始日志。
+
+| 证据 | 记录方式 |
+| --- | --- |
+| 托管 Windows / Python SDK smoke | 写明实际版本和作业链接，不能替代本次 Codex |
+| Windows 11 上的真实 Codex | 分列连接与工具清单、参数校验、两轮恢复；各填实际结果或 `NOT_RUN` / `BLOCKED` |
+| 固定样本回放 | 单独记录用例与结果，不是实时报价或客户客户端证据 |
+| 真实行情 | 此预演始终 `NOT_RUN`，不运行后文的真实查询 |
+
+客户若另行授权真实行情验收，再按第 2～4 节处理。无数据预演通过不代表完成了客户的真实行情验收。
+
 ## 2. 先展示真实查询计划
 
 ```powershell
