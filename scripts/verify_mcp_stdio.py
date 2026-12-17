@@ -21,6 +21,10 @@ class StdioVerificationTimeout(TimeoutError):
     pass
 
 
+class StdioVerificationMismatch(AssertionError):
+    pass
+
+
 def _server_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     allowed = (
         "CN_STOCK_MCP_CONFIG",
@@ -87,11 +91,23 @@ async def verify_stdio(
         raise AssertionError(f"server version {server_version!r} != {expected_version!r}")
     if len(tools.tools) != expected_tools:
         raise AssertionError(f"tool count {len(tools.tools)} != {expected_tools}")
-    if not invalid.is_error:
-        raise AssertionError("invalid tools/call did not return an MCP error result")
     text = "\n".join(getattr(item, "text", "") for item in invalid.content)
-    if "INVALID_ARGUMENT" not in text:
-        raise AssertionError("invalid tools/call did not preserve INVALID_ARGUMENT")
+    try:
+        body = json.loads(text)
+    except json.JSONDecodeError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    if not (
+        invalid.is_error
+        and isinstance(body, dict)
+        and body == invalid.structured_content
+        and body.get("success") is False
+        and "data" in body
+        and body["data"] is None
+        and isinstance(error, dict)
+        and error.get("error_code") == "INVALID_ARGUMENT"
+    ):
+        raise StdioVerificationMismatch("invalid tools/call did not verify INVALID_ARGUMENT")
 
     if successful is not None:
         if successful.is_error:
@@ -140,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_seconds=ns.timeout_seconds,
             )
         )
-    except StdioVerificationTimeout as error:
+    except (StdioVerificationTimeout, StdioVerificationMismatch) as error:
         print(error, file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

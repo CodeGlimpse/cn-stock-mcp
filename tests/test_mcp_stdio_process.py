@@ -137,3 +137,48 @@ def test_stdio_cli_reads_retail_config_under_xdg_instead_of_home(tmp_path, monke
     ])
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["tool_count"] == 10
+
+
+@pytest.mark.parametrize("variant", ["wrong_code", "divergent_views", "prose_only"])
+def test_stdio_verifier_rejects_unproven_invalid_argument(tmp_path, variant):
+    fixture = tmp_path / "error_fixture.py"
+    claimed = {"success": False, "data": None, "error": {"error_code": "INVALID_ARGUMENT"}}
+    wrong = {"success": False, "data": None, "error": {
+        "error_code": "INTERNAL_ERROR", "message": "expected INVALID_ARGUMENT"
+    }}
+    text_body = json.dumps(wrong if variant == "wrong_code" else claimed)
+    result = {
+        "isError": True,
+        "content": [{"type": "text", "text": text_body}],
+        "structuredContent": wrong if variant != "prose_only" else None,
+    }
+    if variant == "prose_only":
+        result["content"][0]["text"] = "Expected INVALID_ARGUMENT, but failed to validate"
+    fixture.write_text(
+        "import json, sys\n"
+        f"error_result = {result!r}\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        "    if 'id' not in request: continue\n"
+        "    method = request['method']\n"
+        "    if method == 'initialize':\n"
+        "        result = {'protocolVersion': request['params']['protocolVersion'],"
+        " 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '0.2.3'}}\n"
+        "    elif method == 'tools/list':\n"
+        "        result = {'tools': [{'name': 'stock_quote', 'inputSchema': {'type': 'object'}}]}\n"
+        "    elif method == 'tools/call':\n"
+        "        assert request['params']['arguments'] == {'symbols': []}\n"
+        "        result = error_result\n"
+        "    else: raise AssertionError(method)\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    root = Path(__file__).resolve().parents[1]
+    checked = subprocess.run([
+        sys.executable, str(root / "scripts" / "verify_mcp_stdio.py"),
+        "--command", sys.executable, "--server-arg", str(fixture),
+        "--expected-tools", "1", "--expected-version", "0.2.3",
+    ], cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    assert checked.returncode == 1
+    assert checked.stdout == ""
+    assert checked.stderr.strip() == "invalid tools/call did not verify INVALID_ARGUMENT"
