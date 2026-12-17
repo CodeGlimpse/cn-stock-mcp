@@ -148,7 +148,7 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 
 ### `cn-stock-mcp` 找不到
 
-虚拟环境的 Scripts 目录未必在 PATH 中。使用绝对路径：
+虚拟环境的 Scripts 目录不必加入 PATH。若 `--doctor` 提示 PATH 指向另一份程序，仍应使用当前虚拟环境的绝对路径；仅找到启动器文件不代表已验证版本，另用 `--version` 核对：
 
 ```powershell
 & "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --version

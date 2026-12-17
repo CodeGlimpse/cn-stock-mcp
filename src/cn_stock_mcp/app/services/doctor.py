@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import sysconfig
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from cn_stock_mcp.infra.config import Settings
@@ -82,6 +84,31 @@ def _check_provider_evidence(data: Any) -> DoctorCheck:
     return DoctorCheck("OK", name, "provider_health ok")
 
 
+def _check_launcher() -> DoctorCheck:
+    filename = "cn-stock-mcp.exe" if sys.platform == "win32" else "cn-stock-mcp"
+    expected = Path(sysconfig.get_path("scripts")) / filename
+    on_path = shutil.which("cn-stock-mcp")
+    if not expected.is_file():
+        detail = f"launcher not found in this Python environment: {expected}"
+        if on_path:
+            detail += f"; PATH resolves to an unverified launcher: {on_path}"
+        return DoctorCheck("WARN", "command", detail)
+    if on_path:
+        try:
+            matches = expected.resolve(strict=True) == Path(on_path).resolve(strict=True)
+        except (OSError, RuntimeError):
+            matches = False
+        if not matches:
+            return DoctorCheck(
+                "WARN", "command",
+                f"PATH resolves to {on_path}, not this Python environment's launcher: {expected}; use the absolute path",
+            )
+    detail = str(expected)
+    if not on_path:
+        detail += " (not on PATH; use the absolute path)"
+    return DoctorCheck("OK", "command", detail)
+
+
 def collect_doctor_report(
     settings: Settings,
     app: TransportApp,
@@ -93,14 +120,7 @@ def collect_doctor_report(
     checks.append(DoctorCheck("OK", "python", sys.executable))
     checks.append(DoctorCheck("OK", "package", f"{settings.mcp_server_name} {settings.mcp_server_version}"))
 
-    cn_cmd = shutil.which("cn-stock-mcp")
-    checks.append(
-        DoctorCheck(
-            "OK" if cn_cmd else "WARN",
-            "command",
-            cn_cmd or "cn-stock-mcp command not found in PATH (this is normal in some local source/dev environments; installed package users should see OK)",
-        )
-    )
+    checks.append(_check_launcher())
 
     token_count = len(settings.resolve_zhitu_tokens())
     token_status_fn = getattr(settings, "zhitu_token_config_status", None)
@@ -179,7 +199,7 @@ def render_doctor_report(report: DoctorReport) -> str:
 
     if report.has_fail:
         lines.append("Next steps:")
-        lines.append("- If command is missing, reinstall the required fixed version (or use: python -m pip install -e . for local dev)")
+        lines.append("- If command warns, check the launcher in this Python environment and use its absolute path")
         lines.append("- If token is missing, run --init-config and add it manually to the reported user config file")
         lines.append("- If provider_health failed, check network access and upstream token validity")
     elif report.has_warn:

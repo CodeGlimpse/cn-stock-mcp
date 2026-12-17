@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import sys
+import sysconfig
+
 import pytest
 
+from cn_stock_mcp.app.services import doctor
 from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_report
 
 
@@ -181,3 +185,33 @@ def test_doctor_network_does_not_pass_without_positive_evidence(response):
     assert report.exit_code == 1
     assert [c.status for c in report.checks if c.name == "provider_health"] == ["FAIL"]
     assert "provider_health ok" not in render_doctor_report(report)
+
+
+@pytest.mark.parametrize(("installed", "path_target", "status", "message"), [
+    (True, "other", "WARN", "not this Python environment's launcher"),
+    (True, None, "OK", "not on PATH"),
+    (True, "current", "OK", ""),
+    (False, "other", "WARN", "unverified launcher"),
+    (False, None, "WARN", "launcher not found"),
+])
+def test_doctor_uses_current_environment_launcher(monkeypatch, tmp_path, installed, path_target, status, message):
+    name = "cn-stock-mcp.exe" if sys.platform == "win32" else "cn-stock-mcp"
+    current = tmp_path / "target runtime" / name
+    other = tmp_path / "old runtime" / name
+    for item in [other, *([current] if installed else [])]:
+        item.parent.mkdir()
+        # An inert fixture: the diagnostic should never execute it.
+        item.write_bytes(b"launcher")
+    resolved = {"current": str(current), "other": str(other), None: None}
+    original_get_path = sysconfig.get_path
+    monkeypatch.setattr(sysconfig, "get_path",
+                        lambda kind: str(current.parent) if kind == "scripts" else original_get_path(kind))
+    monkeypatch.setattr(doctor.shutil, "which", lambda _name: resolved[path_target])
+
+    report = collect_doctor_report(settings=_Settings(), app=_AppOK())
+    command = next(check for check in report.checks if check.name == "command")
+    assert command.status == status
+    assert message in command.detail
+    assert str(current) in command.detail
+    if path_target == "other":
+        assert str(other) in command.detail
