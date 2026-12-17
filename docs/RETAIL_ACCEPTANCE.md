@@ -16,6 +16,8 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
 ```
 
+`--installed` 会先确认当前解释器安装了随包清单指定版本的 `cn-stock-mcp`，再核对随包清单和已安装包声明的运行时依赖。它不能代替安装前对 wheel 文件的 SHA256 校验。
+
 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。 协议检查的各次 MCP 请求共用 60 秒等待预算；超时会标明停在哪个阶段并返回非零退出码。冷启动较慢时可设置 `--timeout-seconds`，最长 300 秒。子进程清理另计。 协议检查会保留配置文件位置（显式的 CN_STOCK_MCP_CONFIG，或系统的 XDG_CONFIG_HOME / LOCALAPPDATA），不会为此转发 Token 环境变量。
 
 ## 2. 先展示真实查询计划

@@ -30,13 +30,16 @@ def test_runtime_constraints_reject_unpinned_or_duplicate_entries(tmp_path: Path
         validate(path)
 
 
-def _runtime_fixture(tmp_path, pins, packages, requirements='"root[cli]>=1"'):
+def _runtime_fixture(tmp_path, pins, packages, requirements='"root[cli]>=1"', installed_project=("1", ())):
     project = tmp_path / "pyproject.toml"
-    project.write_text(f"[project]\ndependencies = [{requirements}]\n", encoding="utf-8")
+    project.write_text(f'[project]\nname = "fixture-project"\nversion = "1"\ndependencies = [{requirements}]\n', encoding="utf-8")
     constraints = tmp_path / "constraints.txt"
     constraints.write_text("\n".join(pins), encoding="utf-8")
 
     def lookup(name):
+        if name == "fixture-project" and installed_project is not None:
+            version, requires = installed_project
+            return SimpleNamespace(version=version, requires=requires)
         if name not in packages:
             raise metadata.PackageNotFoundError(name)
         version, requires = packages[name]
@@ -167,6 +170,11 @@ def test_installed_verifier_cli_rejects_local_rebuild_for_public_pin(tmp_path):
     constraints, project, _ = _runtime_fixture(
         tmp_path, ["root==1.0"], {}, requirements='"root>=1"'
     )
+    project_info = tmp_path / "fixture_project-1.dist-info"
+    project_info.mkdir()
+    (project_info / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: fixture-project\nVersion: 1\n", encoding="utf-8"
+    )
     installed = tmp_path / "root-1.0+vendor.1.dist-info"
     installed.mkdir()
     (installed / "METADATA").write_text(
@@ -180,3 +188,20 @@ def test_installed_verifier_cli_rejects_local_rebuild_for_public_pin(tmp_path):
     assert result.returncode == 1
     assert not result.stdout
     assert "installed root==1.0+vendor.1 differs from pinned 1.0" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed_project", "error"),
+    [
+        (None, "runtime project is not installed: fixture-project"),
+        (("2", ()), "installed runtime project fixture-project==2 does not match expected 1"),
+        (("1+vendor.1", ()), r"fixture-project==1\+vendor\.1 does not match expected 1"),
+        (("1.0", ("unexpected-extra",)), "runtime dependency is not installed: unexpected-extra"),
+    ],
+)
+def test_runtime_check_verifies_project_itself_and_its_metadata(tmp_path, installed_project, error):
+    constraints, project, lookup = _runtime_fixture(
+        tmp_path, ["root==1"], {"root": ("1", [])}, installed_project=installed_project,
+    )
+    with pytest.raises(ValueError, match=error):
+        verify_installed_runtime(constraints, project, distribution=lookup)

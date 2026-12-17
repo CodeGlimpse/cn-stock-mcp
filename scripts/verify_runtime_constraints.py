@@ -28,9 +28,12 @@ def _canonical_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _requirements(project_path: Path) -> list[str]:
-    project = tomllib.loads(project_path.read_text(encoding="utf-8"))
-    return project["project"].get("dependencies", [])
+def _project_table(project_path: Path) -> dict:
+    manifest = tomllib.loads(project_path.read_text(encoding="utf-8"))
+    project = manifest.get("project")
+    if not isinstance(project, dict):
+        raise ValueError("missing project manifest table")
+    return project
 
 
 def _read_pins(path: Path) -> dict[str, str]:
@@ -61,7 +64,7 @@ def _read_pins(path: Path) -> dict[str, str]:
 def validate(path: Path, project_path: Path = _PROJECT) -> list[str]:
     versions = _read_pins(path)
     required = set()
-    for requirement in _requirements(project_path):
+    for requirement in _project_table(project_path).get("dependencies", []):
         match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)", requirement.strip())
         if not match:
             raise ValueError("invalid project dependency declaration")
@@ -87,13 +90,34 @@ def verify_installed_runtime(
 
     validate(path, project_path)
     pins = _read_pins(path)
+    project = _project_table(project_path)
+    declared_name, declared_version = project.get("name"), project.get("version")
+    if not isinstance(declared_name, str) or not declared_name or not isinstance(declared_version, str):
+        raise ValueError("installed verification requires a project name and version in the manifest")
+    project_name = _canonical_name(declared_name)
+    expected_version = Version(declared_version)
+    try:
+        installed_project = distribution(project_name)
+    except metadata.PackageNotFoundError:
+        raise ValueError(f"runtime project is not installed: {project_name}") from None
+    installed_version = Version(installed_project.version)
+    if installed_version != expected_version:
+        raise ValueError(
+            f"installed runtime project {project_name}=={installed_version} does not match expected {expected_version}"
+        )
+
     marker_environment = default_environment()
     marker_environment.update(environment or {})
     queue = deque()
-    for raw in _requirements(project_path):
-        requirement = Requirement(raw)
-        if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
-            queue.append((requirement, "project"))
+    sources = (
+        ("project manifest", project.get("dependencies", [])),
+        (f"installed {project_name}", installed_project.requires or []),
+    )
+    for source, rules in sources:
+        for raw in rules:
+            requirement = Requirement(raw)
+            if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
+                queue.append((requirement, source))
 
     installed = {}
     expanded_extras: dict[str, set[str]] = {}
