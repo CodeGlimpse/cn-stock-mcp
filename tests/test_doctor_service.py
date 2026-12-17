@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_report
 
 
@@ -8,7 +10,11 @@ class _AppOK:
         return [{"name": "provider_health"}]
 
     def call_tool(self, name, payload):
-        return {"success": True, "error": None}
+        return {
+            "success": True,
+            "error": None,
+            "data": {"overall": "ok", "checks": [{"name": "zhitu_quote_index", "status": "ok"}]},
+        }
 
 
 class _AppFail:
@@ -150,3 +156,28 @@ def test_collect_doctor_report_warns_on_legacy_environment_token():
     assert any(check.name == "zhitu_token_source" and check.status == "WARN" for check in report.checks)
     text = render_doctor_report(report)
     assert "legacy environment token fallback" in text
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"success": True, "error": None},
+        {"success": True, "error": None, "data": {"checks": [{"name": "quote", "status": "ok"}]}},
+        {"success": True, "error": None, "data": {"overall": "ok", "checks": []}},
+        {"success": True, "error": None, "data": {"overall": "ok", "checks": [{"status": "ok"}]}},
+        {"success": True, "error": None, "data": {"overall": "ok", "checks": [{"name": "quote", "status": "error"}]}},
+        {"success": "true", "error": None, "data": {"overall": "ok", "checks": [{"name": "quote", "status": "ok"}]}},
+    ],
+    ids=["no-data", "no-overall", "no-checks", "unnamed-check", "contradictory-check", "non-boolean-success"],
+)
+def test_doctor_network_does_not_pass_without_positive_evidence(response):
+    class _App(_AppOK):
+        def call_tool(self, name, payload):
+            assert name == "provider_health"
+            return response
+
+    report = collect_doctor_report(settings=_Settings(tokens=["synthetic-token"]), app=_App(), include_network=True)
+
+    assert report.exit_code == 1
+    assert [c.status for c in report.checks if c.name == "provider_health"] == ["FAIL"]
+    assert "provider_health ok" not in render_doctor_report(report)

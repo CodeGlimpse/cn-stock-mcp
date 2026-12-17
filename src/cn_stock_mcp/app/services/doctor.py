@@ -57,6 +57,31 @@ class DoctorReport:
         }
 
 
+def _check_provider_evidence(data: Any) -> DoctorCheck:
+    name = "provider_health"
+    if not isinstance(data, dict) or data.get("overall") not in ("ok", "degraded"):
+        return DoctorCheck("FAIL", name, "provider_health missing or invalid overall status")
+
+    items = data.get("checks")
+    if not isinstance(items, list) or not items or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("name"), str)
+        or not item["name"].strip()
+        or not isinstance(item.get("status"), str)
+        or not item["status"].strip()
+        for item in items
+    ):
+        return DoctorCheck("FAIL", name, "provider_health missing or invalid check evidence")
+
+    failed = [item["name"] for item in items if item["status"] not in ("ok", "resolved")]
+    if data["overall"] != "ok" or failed:
+        detail = "provider_health degraded"
+        if failed:
+            detail += f": {', '.join(failed)}"
+        return DoctorCheck("FAIL", name, detail)
+    return DoctorCheck("OK", name, "provider_health ok")
+
+
 def collect_doctor_report(
     settings: Settings,
     app: TransportApp,
@@ -126,27 +151,12 @@ def collect_doctor_report(
             health_app = network_app or app
             try:
                 provider_health = health_app.call_tool("provider_health", {})
-                data = provider_health.get("data") if isinstance(provider_health, dict) else None
-                overall = data.get("overall") if isinstance(data, dict) else None
-                provider_ok = bool(provider_health.get("success")) and provider_health.get("error") is None
-                # A successful envelope can still contain an explicitly
-                # degraded health report. Treat that as a failed network gate
-                # and include the failing check names in the guidance.
-                if provider_ok and overall not in {None, "ok"}:
-                    failed = [
-                        str(item.get("name"))
-                        for item in (data.get("checks") or [])
-                        if isinstance(item, dict) and item.get("status") not in {"ok", "resolved"}
-                    ]
-                    detail = "provider_health degraded"
-                    if failed:
-                        detail += f": {', '.join(failed)}"
-                    checks.append(DoctorCheck("FAIL", "provider_health", detail))
-                elif provider_ok:
-                    checks.append(DoctorCheck("OK", "provider_health", "provider_health ok"))
+                if isinstance(provider_health, dict) and provider_health.get("success") is True and provider_health.get("error") is None:
+                    checks.append(_check_provider_evidence(provider_health.get("data")))
                 else:
-                    err = provider_health.get("error") or {}
-                    checks.append(DoctorCheck("FAIL", "provider_health", err.get("message", "provider_health failed")))
+                    err = provider_health.get("error") if isinstance(provider_health, dict) else None
+                    message = err.get("message") if isinstance(err, dict) else None
+                    checks.append(DoctorCheck("FAIL", "provider_health", message or "provider_health failed"))
             except Exception as exc:
                 err = serialize_exception(exc)
                 checks.append(DoctorCheck("FAIL", "provider_health", err.get("message", "provider_health failed")))
