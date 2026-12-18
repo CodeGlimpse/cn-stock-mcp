@@ -2,6 +2,8 @@
 
 > 适用版本：cn-stock-mcp 0.2.3。安装前核对同版本 PyPI、GitHub Release 与校验文件；缺失时停止，不改装 main。实际公开状态以发布平台为准。
 
+首次接入不需要填写行情 Token。先检查固定版本、本地协议与目标客户端工具目录，真实行情验收另行决定。
+
 本文件是给客户 Agent 的部署合同。Agent 必须按固定版本执行，遇到系统安装、网络、Host 配置覆盖或权限问题时先说明并请求用户确认；不得读取、打印、上传或写入 Zhitu token。
 
 ## 目标版本与安全边界
@@ -81,15 +83,15 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 & $mcpExe --docs-path
 ```
 
-### 3. 创建配置并交给用户填 token
+### 3. 创建空配置（保留已有文件）
 
 ```powershell
 & "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --init-config
 ```
 
-向用户展示配置文件路径，然后暂停：由用户手动打开该文件，在 `zhitu.tokens.primary` 中填写 token。Agent 只可继续执行状态检查，不得读取文件内容。
+只在配置文件不存在时运行上述命令。向用户展示路径，不读取配置内容；首次接入无需填写 Token，直接继续。
 
-### 4. 本地检查与经授权的真实验收
+### 4. 本地安装及协议检查
 
 ```powershell
 & "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --version
@@ -99,7 +101,7 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 `--doctor` 可因跳过网络检查显示 `WARN`，但退出码必须为 0。`--list-tools --json` 会返回 retail 工具目录及其 schema，必须只包含 `retail_v1_preview` 的 10 个工具。输出中允许出现工具名称、schema、版本、脱敏配置路径和状态，但不得出现 token 原文、尾号或带凭据 URL 查询参数。
 
-真实数据验收按 [RETAIL_ACCEPTANCE.md](RETAIL_ACCEPTANCE.md) 先输出计划，获得 Token 使用与网络请求授权后运行限定的 10 工具样本。该脚本和可选的 --doctor-network 都会消耗上游请求；不要默认同时执行。遇到非 PASS 结果停止，保存脱敏报告并处理未完成项。
+使用 [随包 stdio 验收工具](RETAIL_ACCEPTANCE.md) 记录握手、工具目录和无效参数检查。不要选择有效行情请求。本地结果不代替实际客户端验收。
 
 ### 5. 配置 Host
 
@@ -107,15 +109,15 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 修改前备份并合并配置，保留其他字段。环境变量只放配置路径、工具档及编码选项；Token 仍由客户本人保管在 MCP 配置文件中。
 
-### 6. 客户按需重载与首次问答
+### 6. 重载并在实际客户端确认工具目录
 
 本轮配置指南整理按用户要求不执行真实测试。以下是客户需要实际验证时使用的步骤。
 
-按所选软件专页重载，记录实际客户端类型与版本，查看本服务器的 `retail_v1_preview` 10 工具。需要行情查询时再使用以下问题，并分别记录连接与查询结果：
+按所选软件专页重载，记录实际客户端类型与版本，逐名核对本服务器的 `retail_v1_preview` 10 个工具。只看到连接、没看到具体工具名时，记录“连接已确认，工具目录未核验”。原生 Windows/Codex 演练优先采用独立标准用户或一次性 VM，不退出日常账号或改动其模型和会话配置。
 
-> 查询平安银行最新行情，给出数据来源、数据时间、交易时段和数据质量；不要提供投资建议。
+### 7. 真实行情（可选，默认未执行）
 
-验收必须看到 symbol、数据来源（若上游未提供则明确标记 unknown）、freshness/as_of、session_context 或等价信息，并确认回答没有 token、下单指令、收益承诺或荐股结论。`data_quality` 只是数据可用性提示，不是投资置信度。
+只有用户明确要求后才进入 [retail 验收计划](RETAIL_ACCEPTANCE.md)。先确认数据使用权限、请求范围及可能消耗的额度；需要 Token 时由用户在自己的 MCP 配置文件中手动填写，Agent 不读取。不要默认执行 `--doctor-network`、`--run-live` 或任何有效行情查询。实际证据应分别记录本地安装、SDK 协议、实际客户端和真实行情。
 
 ## 回滚
 

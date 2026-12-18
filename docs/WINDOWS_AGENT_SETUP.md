@@ -6,7 +6,7 @@
 
 ## 1. 安装一次，记录两个路径
 
-先按 [Windows 部署说明](AI_DEPLOY_WINDOWS.md) 完成固定 wheel 与约束文件的 SHA256 核验、独立 venv 安装和客户本人填写 Token。已经完成安装时复用经过确认的运行目录。
+先按 [Windows 部署说明](AI_DEPLOY_WINDOWS.md) 完成固定 wheel 与约束文件的 SHA256 核验、独立 venv 安装与空配置准备。首次接入无需填写 Token。已经完成安装时复用经过确认的运行目录。
 
 安装后在 Windows PowerShell 中取得路径：
 

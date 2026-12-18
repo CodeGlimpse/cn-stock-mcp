@@ -4,6 +4,8 @@
 
 如果你是第一次打开这个仓库，先看这页。
 
+**[Windows + Codex：先验收接入（无需行情 Token）](HANDOFF_MINIMAL.md)**。先安装固定版本，在实际 Codex 客户端逐项核对 10 个工具；不执行行情查询。也可以直接 [复制给本地 Agent](AI_DEPLOY_PROMPT.md)。
+
 这不是一个“只有开发者能看懂”的代码仓库；它现在更接近一个 **可安装、可自检、可接入多种 AI agent / MCP host 的工具项目**。
 
 ---
@@ -41,7 +43,7 @@
 ### 1) 你是普通用户，只想先装起来
 按这个顺序看：
 
-1. `HANDOFF_MINIMAL.md`
+1. [先验收接入（无需行情 Token）](HANDOFF_MINIMAL.md)
 2. `HOST_CONFIG_TEMPLATES.md`
 3. `FAQ.md`
 
@@ -102,19 +104,13 @@ python -m pip install cn-stock-mcp==0.2.3
 
 Windows 客户应优先把 `docs/AI_DEPLOY_PROMPT.md` 交给具备本机权限的 AI Agent；该流程会使用固定 wheel 与 Windows CPython 3.13 依赖约束文件。
 
-随后运行 `cn-stock-mcp --init-config`，由用户在 `%LOCALAPPDATA%\cn-stock-mcp\config.json` 手动填写 token。不要把 token 放进 Host 配置。
+缺少配置文件时运行 `cn-stock-mcp --init-config` 创建空模板；保留已有配置。首次接入无需申请、填写或提交 Token。
 
 ### 第 2 步：自检
 
 ```bash
 cn-stock-mcp --version
 cn-stock-mcp --doctor
-```
-
-如果你已经有 token，再继续：
-
-```bash
-cn-stock-mcp --doctor-network
 ```
 
 ### 第 3 步：挂到你的 MCP host
