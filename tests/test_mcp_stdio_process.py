@@ -10,7 +10,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from scripts.verify_mcp_stdio import main, verify_stdio
+from scripts.verify_mcp_stdio import StdioVerificationMismatch, main, verify_stdio
 
 
 def test_real_stdio_subprocess_initializes_lists_and_returns_error(tmp_path: Path):
@@ -234,3 +234,47 @@ def test_stdio_cli_checks_retail_inventory_not_just_count(tmp_path, inventory):
         assert not (tmp_path / "called").exists()
         expected = "tools/list returned an incomplete inventory" if inventory == "incomplete" else "retail_v1_preview tool names do not match"
         assert expected in checked.stderr
+
+
+@pytest.mark.parametrize("wrong_version", [True, False])
+def test_stdio_stops_before_optional_sample_when_a_precheck_fails(tmp_path, wrong_version):
+    fixture = tmp_path / "ordered_prechecks.py"
+    fixture.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"version = {'unexpected-version-fixture' if wrong_version else '0.2.3'!r}\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        "    if 'id' not in request: continue\n"
+        "    method = request['method']\n"
+        "    if method == 'initialize':\n"
+        "        result = {'protocolVersion': request['params']['protocolVersion'], "
+        "'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': version}}\n"
+        "    elif method == 'tools/list':\n"
+        "        Path('listed').touch()\n"
+        "        result = {'tools': [{'name': 'stock_quote', 'inputSchema': {'type': 'object'}}]}\n"
+        "    elif method == 'tools/call':\n"
+        "        target = 'invalid' if request['params']['arguments'] == {'symbols': []} else 'sample'\n"
+        "        Path(target).touch()\n"
+        "        result = {'isError': True, 'content': [{'type': 'text', 'text': 'wrong envelope'}]}\n"
+        "    else: raise AssertionError(method)\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    error = None
+    try:
+        anyio.run(partial(
+            verify_stdio, command=sys.executable, args=[str(fixture)],
+            expected_tools=1, expected_version="0.2.3", cwd=tmp_path,
+            success_call=("stock_quote", {"symbols": ["000001.SZ"]}),
+        ))
+    except AssertionError as exc:
+        error = exc
+    assert not (tmp_path / "sample").exists()
+    assert (tmp_path / "listed").exists() is (not wrong_version)
+    assert (tmp_path / "invalid").exists() is (not wrong_version)
+    assert isinstance(error, StdioVerificationMismatch)
+    assert str(error) == (
+        "initialize: server version did not match the expected version"
+        if wrong_version else "invalid tools/call did not verify INVALID_ARGUMENT"
+    )

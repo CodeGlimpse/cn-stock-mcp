@@ -66,11 +66,15 @@ async def verify_stdio(
     )
     phase = "initialize"
     timed_out = False
+    mismatch: StdioVerificationMismatch | None = None
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             try:
                 with anyio.fail_after(timeout_seconds) as deadline:
                     initialized = await session.initialize()
+                    server_version = initialized.server_info.version
+                    if server_version != expected_version:
+                        raise StdioVerificationMismatch("initialize: server version did not match the expected version")
                     phase = "tools/list"
                     tools = await session.list_tools()
                     if tools.next_cursor is not None:
@@ -84,39 +88,23 @@ async def verify_stdio(
                         raise StdioVerificationMismatch(f"tool count {len(names)} != {expected_tools}")
                     phase = "tools/call (invalid request)"
                     invalid = await session.call_tool("stock_quote", {"symbols": []})
+                    _verify_invalid_call(invalid)
                     successful = None
                     if success_call:
                         phase = "tools/call (sample request)"
                         successful = await session.call_tool(*success_call)
+            except StdioVerificationMismatch as error:
+                mismatch = error
             except TimeoutError:
                 if not deadline.cancel_called:
                     raise
                 timed_out = True
-    # Exit both SDK contexts before reporting the timeout, so transport cleanup
-    # runs outside the expired request deadline.
+    # Report expected failures after both SDK task groups close normally.
+    if mismatch is not None:
+        raise mismatch
     if timed_out:
         raise StdioVerificationTimeout(f"stdio check timed out during {phase}")
 
-    server_version = initialized.server_info.version
-    if server_version != expected_version:
-        raise AssertionError(f"server version {server_version!r} != {expected_version!r}")
-    text = "\n".join(getattr(item, "text", "") for item in invalid.content)
-    try:
-        body = json.loads(text)
-    except json.JSONDecodeError:
-        body = None
-    error = body.get("error") if isinstance(body, dict) else None
-    if not (
-        invalid.is_error
-        and isinstance(body, dict)
-        and body == invalid.structured_content
-        and body.get("success") is False
-        and "data" in body
-        and body["data"] is None
-        and isinstance(error, dict)
-        and error.get("error_code") == "INVALID_ARGUMENT"
-    ):
-        raise StdioVerificationMismatch("invalid tools/call did not verify INVALID_ARGUMENT")
 
     if successful is not None:
         if successful.is_error:
@@ -137,6 +125,26 @@ async def verify_stdio(
         "invalid_call_error": "INVALID_ARGUMENT",
         "successful_call": success_call[0] if successful is not None else None,
     }
+
+
+def _verify_invalid_call(invalid: Any) -> None:
+    text = "\n".join(getattr(item, "text", "") for item in invalid.content)
+    try:
+        body = json.loads(text)
+    except json.JSONDecodeError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    if not (
+        invalid.is_error
+        and isinstance(body, dict)
+        and body == invalid.structured_content
+        and body.get("success") is False
+        and "data" in body
+        and body["data"] is None
+        and isinstance(error, dict)
+        and error.get("error_code") == "INVALID_ARGUMENT"
+    ):
+        raise StdioVerificationMismatch("invalid tools/call did not verify INVALID_ARGUMENT")
 
 
 def main(argv: list[str] | None = None) -> int:
