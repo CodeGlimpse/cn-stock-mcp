@@ -44,6 +44,9 @@ $wheel = Get-ChildItem -LiteralPath $download -Filter "cn_stock_mcp-0.2.3-*.whl"
 if (-not $wheel) { throw "v0.2.3 wheel was not found" }
 $checksums = Join-Path $download "sha256sums.txt"
 Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/CodeGlimpse/cn-stock-mcp/releases/download/v0.2.3/sha256sums.txt" -OutFile $checksums
+$manifestExpected = "784b49bdd91c75793c3bcd2a42a293cc2a24ed176304cb5bd0bddcb3f60b262f"
+$manifestActual = (Get-FileHash -LiteralPath $checksums -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($manifestActual -ne $manifestExpected) { throw "v0.2.3 checksum manifest SHA256 mismatch" }
 $constraints = Join-Path $download "constraints-windows-py313.txt"
 Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/CodeGlimpse/cn-stock-mcp/releases/download/v0.2.3/constraints-windows-py313.txt" -OutFile $constraints
 $line = Get-Content -LiteralPath $checksums | Where-Object { $_ -match [regex]::Escape($wheel.Name) } | Select-Object -First 1
@@ -66,7 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw "constrained wheel installation failed" }
 if ($LASTEXITCODE -ne 0) { throw "runtime dependency check failed" }
 ```
 
-记录安装版本、解释器路径、wheel 文件名、依赖约束文件名和校验结果，但不要记录 token。不要使用未固定版本的 `pip install cn-stock-mcp` 作为验收证据。如果 PyPI 包、GitHub Release、wheel、依赖约束文件或校验项任一不存在，或 SHA256 不匹配，停止部署，不要改装 GitHub `main` 分支。
+脚本先用[固定版本校验信息](AI_DEPLOY_PROMPT.md)中的 SHA256 核验 `sha256sums.txt`，通过后才使用清单里的两个文件摘要。记录安装版本、解释器路径、wheel 文件名、依赖约束文件名和校验结果，但不要记录 token。不要使用未固定版本的 `pip install cn-stock-mcp` 作为验收证据。如果 PyPI 包、GitHub Release、wheel、依赖约束文件或校验项任一不存在，或 SHA256 不匹配，停止部署，不要改装 GitHub `main` 分支。
 
 解析并记录 Host 必须使用的绝对命令路径：
 
