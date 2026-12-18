@@ -13,6 +13,8 @@ import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from cn_stock_mcp.app.services.tool_profiles import RETAIL_V1_PREVIEW
+
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
 
@@ -71,6 +73,15 @@ async def verify_stdio(
                     initialized = await session.initialize()
                     phase = "tools/list"
                     tools = await session.list_tools()
+                    if tools.next_cursor is not None:
+                        raise StdioVerificationMismatch("tools/list returned an incomplete inventory")
+                    names = {tool.name for tool in tools.tools}
+                    if expected_tools == len(RETAIL_V1_PREVIEW) and names != RETAIL_V1_PREVIEW:
+                        raise StdioVerificationMismatch("retail_v1_preview tool names do not match")
+                    if len(names) != len(tools.tools):
+                        raise StdioVerificationMismatch("tools/list returned duplicate tool names")
+                    if len(names) != expected_tools:
+                        raise StdioVerificationMismatch(f"tool count {len(names)} != {expected_tools}")
                     phase = "tools/call (invalid request)"
                     invalid = await session.call_tool("stock_quote", {"symbols": []})
                     successful = None
@@ -89,8 +100,6 @@ async def verify_stdio(
     server_version = initialized.server_info.version
     if server_version != expected_version:
         raise AssertionError(f"server version {server_version!r} != {expected_version!r}")
-    if len(tools.tools) != expected_tools:
-        raise AssertionError(f"tool count {len(tools.tools)} != {expected_tools}")
     text = "\n".join(getattr(item, "text", "") for item in invalid.content)
     try:
         body = json.loads(text)
@@ -133,7 +142,10 @@ async def verify_stdio(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify a real cn-stock-mcp stdio subprocess")
     parser.add_argument("--command", required=True)
-    parser.add_argument("--expected-tools", type=int, required=True)
+    parser.add_argument(
+        "--expected-tools", type=int, required=True,
+        help="Expected tool count; the retail count also requires the exact retail tool names",
+    )
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--cwd")
     parser.add_argument("--server-arg", action="append", dest="server_args")

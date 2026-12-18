@@ -182,3 +182,55 @@ def test_stdio_verifier_rejects_unproven_invalid_argument(tmp_path, variant):
     assert checked.returncode == 1
     assert checked.stdout == ""
     assert checked.stderr.strip() == "invalid tools/call did not verify INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("inventory", ["replaced", "duplicate", "incomplete", "exact"])
+def test_stdio_cli_checks_retail_inventory_not_just_count(tmp_path, inventory):
+    from cn_stock_mcp.app.services.tool_profiles import RETAIL_V1_PREVIEW
+
+    names = sorted(RETAIL_V1_PREVIEW)
+    if inventory == "replaced":
+        names[names.index("hot_theme_tracker")] = "unrelated_tool"
+    elif inventory == "duplicate":
+        names[names.index("hot_theme_tracker")] = "market_brief"
+    fixture = tmp_path / "inventory_fixture.py"
+    fixture.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"names = {names!r}\n"
+        f"has_next_page = {inventory == 'incomplete'!r}\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        "    if 'id' not in request: continue\n"
+        "    method = request['method']\n"
+        "    if method == 'initialize':\n"
+        "        result = {'protocolVersion': request['params']['protocolVersion'], "
+        "'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '0.2.3'}}\n"
+        "    elif method == 'tools/list':\n"
+        "        result = {'tools': [{'name': name, 'inputSchema': {'type': 'object'}} for name in names]}\n"
+        "        if has_next_page: result['nextCursor'] = 'more'\n"
+        "    elif method == 'tools/call':\n"
+        "        Path('called').touch()\n"
+        "        assert request['params']['arguments'] == {'symbols': []}\n"
+        "        body = {'success': False, 'data': None, 'error': {'error_code': 'INVALID_ARGUMENT'}}\n"
+        "        result = {'isError': True, 'content': [{'type': 'text', 'text': json.dumps(body)}], "
+        "'structuredContent': body}\n"
+        "    else: raise AssertionError(method)\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    root = Path(__file__).resolve().parents[1]
+    checked = subprocess.run([
+        sys.executable, str(root / "scripts" / "verify_mcp_stdio.py"),
+        "--command", sys.executable, "--server-arg", str(fixture),
+        "--expected-tools", "10", "--expected-version", "0.2.3",
+    ], cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    if inventory == "exact":
+        assert checked.returncode == 0, checked.stderr
+        assert json.loads(checked.stdout)["tool_count"] == 10
+    else:
+        assert checked.returncode == 1
+        assert checked.stdout == ""
+        assert not (tmp_path / "called").exists()
+        expected = "tools/list returned an incomplete inventory" if inventory == "incomplete" else "retail_v1_preview tool names do not match"
+        assert expected in checked.stderr
