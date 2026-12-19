@@ -290,10 +290,12 @@ class WatchlistReviewUseCase:
         return median(values) if values else None
 
     def _build_breadth(self, items: list[dict]) -> dict:
+        comparisons = self._metric_values(items, "relative_strength")
         return {
             "positive_count": sum(1 for item in items if item.get("return") is not None and item.get("return") > 0),
             "negative_count": sum(1 for item in items if item.get("return") is not None and item.get("return") < 0),
-            "stronger_than_benchmark_count": sum(1 for item in items if item.get("relative_strength") is not None and item.get("relative_strength") > 0),
+            "stronger_than_benchmark_count": sum(value > 0 for value in comparisons),
+            "benchmark_comparison_count": len(comparisons),
             "high_volume_count": sum(1 for item in items if item.get("volume_ratio") is not None and item.get("volume_ratio") >= 1.2),
             "focus_count": sum(1 for item in items if item.get("status_label") == "focus"),
             "monitor_count": sum(1 for item in items if item.get("status_label") == "monitor"),
@@ -414,14 +416,18 @@ class WatchlistReviewUseCase:
         reviewed_count = len(items)
         focus_ratio = (breadth.get("focus_count", 0) / reviewed_count) if reviewed_count else 0.0
         risk_ratio = (breadth.get("risk_alert_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        stronger_ratio = (
+            breadth["stronger_than_benchmark_count"] / reviewed_count
+            if reviewed_count and breadth["benchmark_comparison_count"] == reviewed_count
+            else None
+        )
         tags: list[str] = []
 
         if focus_ratio >= 0.3:
             tags.append("focus_dense")
         if risk_ratio >= 0.3:
             tags.append("risk_dense")
-        if stronger_ratio >= 0.5:
+        if stronger_ratio is not None and stronger_ratio >= 0.5:
             tags.append("benchmark_outperform")
         if stats.get("watchlist_score_stddev") is not None and stats.get("watchlist_score_stddev") >= 3:
             tags.append("high_dispersion")
@@ -441,7 +447,9 @@ class WatchlistReviewUseCase:
     def _build_rankings(self, items: list[dict], top_n: int) -> dict:
         return {
             "leaders_by_watchlist_score": self._rank_by_metric(items, "watchlist_score", True, top_n),
-            "leaders_by_relative_strength": self._rank_by_metric(items, "relative_strength", True, top_n),
+            "leaders_by_relative_strength": self._rank_by_metric(
+                [item for item in items if item.get("relative_strength") is not None], "relative_strength", True, top_n,
+            ),
             "leaders_by_return": self._rank_by_metric(items, "return", True, top_n),
             "leaders_by_volume_ratio": self._rank_by_metric(items, "volume_ratio", True, top_n),
             "risk_by_watchlist_score": self._rank_by_metric(items, "watchlist_score", False, top_n),
@@ -470,7 +478,7 @@ class WatchlistReviewUseCase:
         leader = rankings.get("leaders_by_watchlist_score", [{}])[0].get("symbol") if rankings.get("leaders_by_watchlist_score") else "未知"
         return (
             f"观察池复盘完成：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
-            f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
+            f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，可比样本平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}（{breadth['benchmark_comparison_count']}/{selected_count} 只），平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
             f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只；"
             f"当前最高优先 {leader}。"
         )

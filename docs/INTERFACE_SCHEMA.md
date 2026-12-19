@@ -258,6 +258,7 @@ Last Updated: 2026-09-05
 - `data_quality`：本次响应的数据可用性启发式评分（`data_quality_v1`），不表示投资判断
 - `stock_candidate_scan`：候选评分（candidate_score/candidate_label/reason_tags/risk_flags）
 - `watchlist_review`：观察池评分（watchlist_score/status_label/reason_tags/risk_flags）
+  - `breadth.benchmark_comparison_count` 按实际返回卡片统计有相对强弱值的样本（0 也计入）。`structure.stronger_ratio` 仅在所有返回卡片都可比时提供，否则为 null，且不标注 `benchmark_outperform`。相对强弱榜只列有值的卡片，摘要标出覆盖数；各卡片的比较日期以其来源信息为准。
 - `multi_timeframe_review`：多周期一致性（trend_score/trend_label/signal_tags/conflict_notes；指标获取失败时记录 `partial_failure` + errors 含 interval/indicator）
 - `hot_theme_tracker`：热点主线跟踪（themes/theme_score/theme_label/pool_snapshot）
 
