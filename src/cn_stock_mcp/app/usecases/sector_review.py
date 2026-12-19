@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -242,7 +243,7 @@ class SectorReviewUseCase:
             benchmark = item.get("benchmark") or {}
             symbol = benchmark.get("symbol")
             name = benchmark.get("name")
-            ret = benchmark.get("return")
+            ret = benchmark.get("return_pct", benchmark.get("return"))
             if symbol:
                 benchmark_items.append({"symbol": symbol, "name": name, "return": ret})
 
@@ -252,6 +253,7 @@ class SectorReviewUseCase:
                 "dominant_benchmark_name": None,
                 "dominant_member_count": 0,
                 "avg_benchmark_return": None,
+                "observed_benchmark_return_count": 0,
                 "benchmark_mix": [],
             }
 
@@ -260,8 +262,9 @@ class SectorReviewUseCase:
         for item in benchmark_items:
             key = (item["symbol"], item["name"])
             counts[key] = counts.get(key, 0) + 1
-            if item.get("return") is not None:
-                returns.append(float(item["return"]))
+            value = item.get("return")
+            if type(value) in (int, float) and isfinite(value):
+                returns.append(float(value))
 
         dominant_key = max(counts.items(), key=lambda kv: kv[1])[0]
         mix = [
@@ -273,6 +276,7 @@ class SectorReviewUseCase:
             "dominant_benchmark_name": dominant_key[1],
             "dominant_member_count": counts[dominant_key],
             "avg_benchmark_return": self._avg_or_none(returns),
+            "observed_benchmark_return_count": len(returns),
             "benchmark_mix": mix,
         }
 
