@@ -124,7 +124,7 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 ## 回滚
 
-如果 Host 连接失败，先恢复刚才的配置备份，再运行 `--doctor --json`。不要删除用户配置文件；卸载只允许移除本项目虚拟环境，token 文件由用户自行保留或删除。
+如果 Host 连接失败，先停用本次新增的连接（如客户端支持），再按[备份、合并与恢复](WINDOWS_AGENT_SETUP.md#3-备份合并与恢复)检查当前文件。用本机备份作对照，只撤销本次改动的服务器条目：新建的条目只删除该条目，已有条目只恢复本次修改的字段。若同一条目之后又被修改，先停下确认，不覆盖整份配置。保存后重载 Host，并分别检查本地 `--doctor --json` 与 Host 连接状态。不要删除用户配置文件；卸载只允许移除本项目虚拟环境，token 文件由用户自行保留或删除。
 
 ## Agent 禁止事项
 

@@ -59,7 +59,7 @@ CLI 和手动配置任选一种作为初次添加方式。
 
 ## 5. 停用与恢复
 
-可在 MCP 设置中禁用服务器，或在 `[mcp_servers.cn_stock_mcp]` 中设 `enabled = false`。移除时只删除本服务器及其 env 表，保存后重载；需要回退时恢复本次备份。
+如仅需停用本次接入，可在 MCP 设置中禁用对应服务器，或在 `[mcp_servers.cn_stock_mcp]` 中设 `enabled = false`。回退时用本机备份对照当前配置：本次新建时只移除 `[mcp_servers.cn_stock_mcp]` 及其子表；本次修改已有条目时只还原自己改的字段。若该条目后来也被改过，先停下确认。不要用备份覆盖整份 `config.toml`，保留其他服务器、模型与项目设置；校验 TOML 后重载。
 
 ## 官方依据
 
