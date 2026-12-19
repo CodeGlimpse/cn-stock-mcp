@@ -193,6 +193,7 @@ class SectorReviewUseCase:
             "negative_count": negative,
             "flat_count": flat,
             "stronger_than_benchmark_count": stronger,
+            "benchmark_comparison_count": sum(item.get("relative_strength") is not None for item in items),
             "high_volume_count": high_volume,
             "up_streak_count": up_streak,
             "down_streak_count": down_streak,
@@ -313,10 +314,16 @@ class SectorReviewUseCase:
             "sustained_weakness_count": sustained_weakness,
         }
 
+    @staticmethod
+    def _outperform_ratio(breadth: dict, reviewed_count: int) -> float | None:
+        if not reviewed_count or breadth.get("benchmark_comparison_count") != reviewed_count:
+            return None
+        return breadth["stronger_than_benchmark_count"] / reviewed_count
+
     def _build_structure(self, items: list[dict], member_count: int, breadth: dict, stats: dict, sentiment: dict, rankings: dict, continuity: dict) -> dict:
         reviewed_count = len(items)
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        stronger_ratio = self._outperform_ratio(breadth, reviewed_count)
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
         coverage_ratio = (reviewed_count / member_count) if member_count else 0.0
         tags: list[str] = []
@@ -328,11 +335,11 @@ class SectorReviewUseCase:
         leader = rankings.get("leaders_by_return", [{}])[0]
         leader_return = leader.get("return")
 
-        if positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
+        if stronger_ratio is not None and positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
             tags.append("broad_strength")
         if positive_ratio < 0.5 and leader_return is not None and leader_return >= 5:
             tags.append("concentrated_strength")
-        if stronger_ratio >= 0.6:
+        if stronger_ratio is not None and stronger_ratio >= 0.6:
             tags.append("benchmark_outperform")
         if high_volume_ratio >= 0.3:
             tags.append("active_volume")
@@ -362,7 +369,7 @@ class SectorReviewUseCase:
         reviewed_count = len(items)
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
-        outperform_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        outperform_ratio = self._outperform_ratio(breadth, reviewed_count)
         strong_trend_ratio = (continuity.get("sustained_strength_count", 0) / reviewed_count) if reviewed_count else 0.0
         weak_trend_ratio = (continuity.get("sustained_weakness_count", 0) / reviewed_count) if reviewed_count else 0.0
         positive_returns = sorted([float(item.get("return")) for item in items if item.get("return") is not None and item.get("return") > 0], reverse=True)
@@ -389,7 +396,10 @@ class SectorReviewUseCase:
             label, label_zh = "broad_decline", "普跌走弱"
         elif top1_contribution is not None and top1_contribution >= 0.65 and best_return is not None and best_return >= 5 and positive_ratio <= 0.5:
             label, label_zh = "leader_driven", "龙头驱动"
-        elif positive_ratio >= 0.6 and outperform_ratio >= 0.5 and top3_contribution is not None and top3_contribution <= 0.85:
+        elif (
+            outperform_ratio is not None and outperform_ratio >= 0.5
+            and positive_ratio >= 0.6 and top3_contribution is not None and top3_contribution <= 0.85
+        ):
             label, label_zh = "broad_advance", "普涨轮动"
         elif strong_trend_ratio >= 0.4 and avg_rs is not None and avg_rs > 0:
             label, label_zh = "persistent_uptrend", "持续走强"

@@ -249,6 +249,7 @@ class SectorRotationReviewUseCase:
             "negative_count": 0,
             "flat_count": member_count,
             "stronger_than_benchmark_count": 0,
+            "benchmark_comparison_count": 0,
             "high_volume_count": 0,
         }
 
@@ -300,7 +301,7 @@ class SectorRotationReviewUseCase:
         structure = result.get("structure", {})
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        stronger_ratio = structure.get("stronger_ratio")
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
         sources = sorted({item.get("source") for item in result.get("items", []) if item.get("source")})
         batch_review_source = sources[0] if len(sources) == 1 else sources
@@ -385,6 +386,7 @@ class SectorRotationReviewUseCase:
             "sector_return_stddev": pstdev(sector_returns) if len(sector_returns) >= 2 else None,
             "avg_sector_positive_ratio": self._avg_or_none(sector_positive_ratios),
             "avg_sector_stronger_ratio": self._avg_or_none(sector_stronger_ratios),
+            "sector_stronger_ratio_observed_count": len(sector_stronger_ratios),
             "stock_member_count_total": stock_member_count_total,
             "stock_reviewed_count_total": stock_reviewed_count_total,
             "avg_stock_member_count_per_sector": (stock_member_count_total / len(items)) if items else None,
