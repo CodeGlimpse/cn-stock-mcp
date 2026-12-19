@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from statistics import median, pstdev
 from types import SimpleNamespace
 
@@ -46,7 +47,9 @@ class SectorReviewUseCase:
                 provider="akshare",
                 sort_by=request.sort_by,
                 descending=request.descending,
-                top_n=request.top_n,
+                # Review already fetches every requested member; top_n limits
+                # the displayed cards, not the population used for statistics.
+                top_n=len(symbols),
                 min_relative_strength=request.min_relative_strength,
                 min_return=request.min_return,
                 max_drawdown_limit=request.max_drawdown_limit,
@@ -55,6 +58,8 @@ class SectorReviewUseCase:
         )
 
         items = batch_resp.get("items", [])
+        displayed_items = items[:request.top_n]
+        sources = sorted({item["source"] for item in items if item.get("source")})
         stats = self._build_sector_stats(items)
         breadth = self._build_breadth(items)
         sentiment = self._build_sentiment(stats, breadth)
@@ -106,6 +111,7 @@ class SectorReviewUseCase:
             "end_date": batch_resp.get("requested_end_date"),
             "member_count": len(symbols),
             "reviewed_count": len(items),
+            "displayed_count": len(displayed_items),
             "breadth": breadth,
             "stats": stats,
             "sentiment": sentiment,
@@ -117,7 +123,7 @@ class SectorReviewUseCase:
             "laggards": rankings["laggards_by_return"],
             "rankings": rankings,
             "buckets": buckets,
-            "items": items,
+            "items": displayed_items,
             "summary": summary,
             "partial_failure": batch_resp.get("partial_failure", False),
             "errors": batch_resp.get("errors", []),
@@ -143,6 +149,9 @@ class SectorReviewUseCase:
                     "descending": batch_resp.get("descending"),
                     "filters": batch_resp.get("filters", {}),
                     "filtered_from": batch_resp.get("filtered_from"),
+                    "completed_count": batch_resp.get("meta", {}).get("completed_count"),
+                    "aggregate_scope": "filtered_review_sample",
+                    "sources": sources,
                     "groups": batch_resp.get("groups", {}),
                 },
             },
@@ -193,6 +202,7 @@ class SectorReviewUseCase:
             "negative_count": negative,
             "flat_count": flat,
             "stronger_than_benchmark_count": stronger,
+            "benchmark_comparison_count": sum(item.get("relative_strength") is not None for item in items),
             "high_volume_count": high_volume,
             "up_streak_count": up_streak,
             "down_streak_count": down_streak,
@@ -242,7 +252,7 @@ class SectorReviewUseCase:
             benchmark = item.get("benchmark") or {}
             symbol = benchmark.get("symbol")
             name = benchmark.get("name")
-            ret = benchmark.get("return")
+            ret = benchmark.get("return_pct", benchmark.get("return"))
             if symbol:
                 benchmark_items.append({"symbol": symbol, "name": name, "return": ret})
 
@@ -252,6 +262,7 @@ class SectorReviewUseCase:
                 "dominant_benchmark_name": None,
                 "dominant_member_count": 0,
                 "avg_benchmark_return": None,
+                "observed_benchmark_return_count": 0,
                 "benchmark_mix": [],
             }
 
@@ -260,8 +271,9 @@ class SectorReviewUseCase:
         for item in benchmark_items:
             key = (item["symbol"], item["name"])
             counts[key] = counts.get(key, 0) + 1
-            if item.get("return") is not None:
-                returns.append(float(item["return"]))
+            value = item.get("return")
+            if type(value) in (int, float) and isfinite(value):
+                returns.append(float(value))
 
         dominant_key = max(counts.items(), key=lambda kv: kv[1])[0]
         mix = [
@@ -273,6 +285,7 @@ class SectorReviewUseCase:
             "dominant_benchmark_name": dominant_key[1],
             "dominant_member_count": counts[dominant_key],
             "avg_benchmark_return": self._avg_or_none(returns),
+            "observed_benchmark_return_count": len(returns),
             "benchmark_mix": mix,
         }
 
@@ -313,10 +326,16 @@ class SectorReviewUseCase:
             "sustained_weakness_count": sustained_weakness,
         }
 
+    @staticmethod
+    def _outperform_ratio(breadth: dict, reviewed_count: int) -> float | None:
+        if not reviewed_count or breadth.get("benchmark_comparison_count") != reviewed_count:
+            return None
+        return breadth["stronger_than_benchmark_count"] / reviewed_count
+
     def _build_structure(self, items: list[dict], member_count: int, breadth: dict, stats: dict, sentiment: dict, rankings: dict, continuity: dict) -> dict:
         reviewed_count = len(items)
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        stronger_ratio = self._outperform_ratio(breadth, reviewed_count)
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
         coverage_ratio = (reviewed_count / member_count) if member_count else 0.0
         tags: list[str] = []
@@ -325,14 +344,14 @@ class SectorReviewUseCase:
         avg_rs = stats.get("avg_relative_strength")
         return_spread = stats.get("return_spread")
         return_stddev = stats.get("return_stddev")
-        leader = rankings.get("leaders_by_return", [{}])[0]
+        leader = next(iter(rankings.get("leaders_by_return", [])), {})
         leader_return = leader.get("return")
 
-        if positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
+        if stronger_ratio is not None and positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
             tags.append("broad_strength")
         if positive_ratio < 0.5 and leader_return is not None and leader_return >= 5:
             tags.append("concentrated_strength")
-        if stronger_ratio >= 0.6:
+        if stronger_ratio is not None and stronger_ratio >= 0.6:
             tags.append("benchmark_outperform")
         if high_volume_ratio >= 0.3:
             tags.append("active_volume")
@@ -362,7 +381,7 @@ class SectorReviewUseCase:
         reviewed_count = len(items)
         positive_ratio = (breadth.get("positive_count", 0) / reviewed_count) if reviewed_count else 0.0
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
-        outperform_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        outperform_ratio = self._outperform_ratio(breadth, reviewed_count)
         strong_trend_ratio = (continuity.get("sustained_strength_count", 0) / reviewed_count) if reviewed_count else 0.0
         weak_trend_ratio = (continuity.get("sustained_weakness_count", 0) / reviewed_count) if reviewed_count else 0.0
         positive_returns = sorted([float(item.get("return")) for item in items if item.get("return") is not None and item.get("return") > 0], reverse=True)
@@ -389,7 +408,10 @@ class SectorReviewUseCase:
             label, label_zh = "broad_decline", "普跌走弱"
         elif top1_contribution is not None and top1_contribution >= 0.65 and best_return is not None and best_return >= 5 and positive_ratio <= 0.5:
             label, label_zh = "leader_driven", "龙头驱动"
-        elif positive_ratio >= 0.6 and outperform_ratio >= 0.5 and top3_contribution is not None and top3_contribution <= 0.85:
+        elif (
+            outperform_ratio is not None and outperform_ratio >= 0.5
+            and positive_ratio >= 0.6 and top3_contribution is not None and top3_contribution <= 0.85
+        ):
             label, label_zh = "broad_advance", "普涨轮动"
         elif strong_trend_ratio >= 0.4 and avg_rs is not None and avg_rs > 0:
             label, label_zh = "persistent_uptrend", "持续走强"
