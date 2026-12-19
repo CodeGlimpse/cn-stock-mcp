@@ -108,7 +108,9 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 使用 [随包 stdio 验收工具](RETAIL_ACCEPTANCE.md) 记录握手、工具目录和无效参数检查。不要选择有效行情请求。本地结果不代替实际客户端验收。
 
-对无凭据验收，除退出码外，还要核对 `--doctor --json` 的 `zhitu_token` 检查确实显示未解析到 Token。普通 `WARN` 或空配置文件本身不是证据。若检查缺失、有 Token 或无法确认 Host 同样隔离，分别记录已通过的本地检查和未验证的 Host 环境，不运行真实查询，也不把它写成断网验收。
+对无凭据验收，除退出码外，还要核对 `--doctor --json` 的 `zhitu_token` 检查确实显示未解析到 Token。普通 `WARN` 或空配置文件本身不是证据。若出现名为 `zhitu_token_config` 的警告，配置仍有问题（例如无法解析、结构错误或文件权限异常）；即使 `--doctor --json` 退出码为 0、工具列表恰好有 10 项，也不能算验收通过。先核对实际配置路径，并确认步骤 3 的独立配置文件已经创建；不覆盖原有配置。
+
+本地检查和实际 Host 要使用同一个 `CN_STOCK_MCP_CONFIG` 和 `TOOL_PROFILE=retail_v1_preview`。仅在本次验收的进程或服务器条目内设置，不修改系统环境。未显式选工具档时，空路径或不含 `tool_profile` 的旧配置可能列出完整工具目录；这不能证明已按首发工具档接入。若检查缺失、有 Token 或无法确认 Host 同样隔离，分别记录已通过的本地检查和未验证的 Host 环境，不运行真实查询，也不把它写成断网验收。
 
 ### 5. 配置 Host
 
