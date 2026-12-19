@@ -51,8 +51,12 @@ sha256sums.txt
 四、准备空配置，不等待 Token
 默认配置路径为 %LOCALAPPDATA%\cn-stock-mcp\config.json。文件不存在时，在最终使用人的 Windows 账号下运行已安装程序的 --init-config 创建空模板；如果你与我不是同一执行账号，让我本人执行该命令，避免生成我无法编辑的文件。已有文件保留原样。不要读取、索取、代填、复制、回显、截图或上传 Token，也不要把它放入 Host 配置、命令行、环境变量、日志或报告。首次接入直接继续第五节，不因没有 Token 而暂停。
 
+如果本次目标是证明无行情凭据接入，使用获准的一次性标准用户或测试环境，指定新配置文件和不含 .env 的独立工作目录。确认本地检查进程及目标 Host 不继承 ZHITU_TOKEN_CONFIG_PATH 或 ZHITU_TOKEN，只判断这些设置是否存在，不读值；发现旧设置就停止这次隔离验收，不去修改全局环境或日常配置。前者可能覆盖 CN_STOCK_MCP_CONFIG，后者可在空配置下用作后备。
+
 五、检查安装并配置目标客户端
 运行安装环境的 pip check，以及已安装程序的 --version、--doctor --json、--list-tools --json。--doctor 可以提示未运行网络检查，但退出码应为 0。用 --docs-path 定位包内 docs 及同级 tools，运行打包的 verify_runtime_constraints.py（指定随包约束并加 --installed）和 verify_license_bundle.py（--root 指向 docs 的父目录）。约束文件中的每个版本限定不等于必装依赖，以实际安装依赖闭包检查为准。
+
+无凭据验收还要确认 --doctor --json 的 zhitu_token 检查确实显示未解析到 Token。若检查缺失或解析到 Token，不继续以无凭据名义验收；无法确认 Host 是否同样隔离时，分别记录本机检查结果和 Host 环境未验证，不当成断网证据。
 
 需要验证 stdio 时，使用包内 verify_mcp_stdio.py，指定实际 --command、--expected-version 0.2.3、--expected-tools 10 和独立 --cwd；保留默认离线握手、目录及无效参数检查，不增加有效行情调用。
 

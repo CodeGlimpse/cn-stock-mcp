@@ -88,6 +88,8 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 ### 3. 创建空配置（保留已有文件）
 
+如果本次要证明在没有行情凭据的情况下也能接入，请使用一次性 Windows 标准用户或专用测试环境，指定独立配置文件和不含 `.env` 的工作目录。在启动本地检查和目标 Host 前，只核对各自运行环境是否存在 `ZHITU_TOKEN_CONFIG_PATH` 或 `ZHITU_TOKEN`，不读取或输出值。前者可能覆盖 `CN_STOCK_MCP_CONFIG`，后者可在空配置下用作后备；若发现旧设置，先停止这次隔离验收，不修改全局环境或日常配置。
+
 ```powershell
 & "$env:LOCALAPPDATA\cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe" --init-config
 ```
@@ -105,6 +107,8 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 `--doctor` 可因跳过网络检查显示 `WARN`，但退出码必须为 0。`--list-tools --json` 会返回 retail 工具目录及其 schema，必须只包含 `retail_v1_preview` 的 10 个工具。输出中允许出现工具名称、schema、版本、脱敏配置路径和状态，但不得出现 token 原文、尾号或带凭据 URL 查询参数。
 
 使用 [随包 stdio 验收工具](RETAIL_ACCEPTANCE.md) 记录握手、工具目录和无效参数检查。不要选择有效行情请求。本地结果不代替实际客户端验收。
+
+对无凭据验收，除退出码外，还要核对 `--doctor --json` 的 `zhitu_token` 检查确实显示未解析到 Token。普通 `WARN` 或空配置文件本身不是证据。若检查缺失、有 Token 或无法确认 Host 同样隔离，分别记录已通过的本地检查和未验证的 Host 环境，不运行真实查询，也不把它写成断网验收。
 
 ### 5. 配置 Host
 
