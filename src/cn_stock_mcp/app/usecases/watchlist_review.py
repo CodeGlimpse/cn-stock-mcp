@@ -10,6 +10,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
+from cn_stock_mcp.infra.time_utils import normalize_symbol
 
 
 class WatchlistReviewUseCase:
@@ -17,9 +18,12 @@ class WatchlistReviewUseCase:
         self.batch_review = StockReviewBatchUseCase()
 
     def execute(self, request):
+        # Deduplicate the same code using the single-stock resolver's rules.
+        symbols = list(dict.fromkeys(normalize_symbol(symbol) for symbol in request.symbols))
+        member_count = len(symbols)
         batch_resp = self.batch_review.execute(
             SimpleNamespace(
-                symbols=request.symbols,
+                symbols=symbols,
                 trade_date=request.trade_date,
                 start_date=request.start_date,
                 end_date=request.end_date,
@@ -27,7 +31,7 @@ class WatchlistReviewUseCase:
                 provider=request.provider,
                 sort_by="relative_strength",
                 descending=True,
-                top_n=len(request.symbols),
+                top_n=member_count,
                 min_relative_strength=None,
                 min_return=None,
                 max_drawdown_limit=None,
@@ -46,13 +50,13 @@ class WatchlistReviewUseCase:
         sentiment = self._build_sentiment(stats, breadth)
         benchmark_summary = self._build_benchmark_summary(output_items)
         continuity = self._build_continuity(output_items)
-        structure = self._build_structure(output_items, len(request.symbols), breadth, stats, sentiment)
+        structure = self._build_structure(output_items, member_count, breadth, stats, sentiment)
         rankings = self._build_rankings(output_items, request.top_n)
         buckets = self._build_buckets(output_items, request.top_n)
         summary = self._build_summary(
             watchlist_name=request.watchlist_name or "custom_watchlist",
             mode=batch_resp.get("mode"),
-            member_count=len(request.symbols),
+            member_count=member_count,
             reviewed_count=len(scored_items),
             selected_count=len(output_items),
             stats=stats,
@@ -70,7 +74,7 @@ class WatchlistReviewUseCase:
             "requested_trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
             "start_date": batch_resp.get("requested_start_date") if effective_mode == "range_review" else None,
             "end_date": batch_resp.get("requested_end_date") if effective_mode == "range_review" else None,
-            "member_count": len(request.symbols),
+            "member_count": member_count,
             "reviewed_count": len(scored_items),
             "breadth": breadth,
             "stats": stats,
@@ -108,6 +112,7 @@ class WatchlistReviewUseCase:
                 "watchlist": {
                     "name": request.watchlist_name or "custom_watchlist",
                     "requested_symbols": request.symbols,
+                    "resolved_symbols": symbols,
                 },
                 "filters": {
                     "min_watchlist_score": request.min_watchlist_score,
