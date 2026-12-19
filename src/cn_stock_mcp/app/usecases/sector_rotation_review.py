@@ -27,11 +27,9 @@ class SectorRotationReviewUseCase:
 
         skip_detail = getattr(request, "skip_member_detail", False)
         effective_member_limit = self._effective_member_limit(request)
-        # Tighter inner_top_n: only fetch what we'll actually display
-        # member_top_n is per-sector display count; top_n is ranking count
-        # We need at most member_top_n members per sector for leaders/laggards
+        # This caps selected cards/rankings, not the member sample used for aggregates.
         inner_top_n = request.member_top_n if skip_detail else min(
-            request.member_top_n * 3,  # 3x buffer for filtering/sorting
+            request.member_top_n * 3,  # display buffer
             effective_member_limit,
         )
 
@@ -302,7 +300,9 @@ class SectorRotationReviewUseCase:
         negative_ratio = (breadth.get("negative_count", 0) / reviewed_count) if reviewed_count else 0.0
         stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
         high_volume_ratio = (breadth.get("high_volume_count", 0) / reviewed_count) if reviewed_count else 0.0
-        sources = sorted({item.get("source") for item in result.get("items", []) if item.get("source")})
+        sources = result.get("meta", {}).get("batch_review", {}).get("sources")
+        if sources is None:
+            sources = sorted({item["source"] for item in result.get("items", []) if item.get("source")})
         batch_review_source = sources[0] if len(sources) == 1 else sources
 
         return {

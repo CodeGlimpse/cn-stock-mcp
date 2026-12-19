@@ -46,7 +46,9 @@ class SectorReviewUseCase:
                 provider="akshare",
                 sort_by=request.sort_by,
                 descending=request.descending,
-                top_n=request.top_n,
+                # Review already fetches every requested member; top_n limits
+                # the displayed cards, not the population used for statistics.
+                top_n=len(symbols),
                 min_relative_strength=request.min_relative_strength,
                 min_return=request.min_return,
                 max_drawdown_limit=request.max_drawdown_limit,
@@ -55,6 +57,8 @@ class SectorReviewUseCase:
         )
 
         items = batch_resp.get("items", [])
+        displayed_items = items[:request.top_n]
+        sources = sorted({item["source"] for item in items if item.get("source")})
         stats = self._build_sector_stats(items)
         breadth = self._build_breadth(items)
         sentiment = self._build_sentiment(stats, breadth)
@@ -106,6 +110,7 @@ class SectorReviewUseCase:
             "end_date": batch_resp.get("requested_end_date"),
             "member_count": len(symbols),
             "reviewed_count": len(items),
+            "displayed_count": len(displayed_items),
             "breadth": breadth,
             "stats": stats,
             "sentiment": sentiment,
@@ -117,7 +122,7 @@ class SectorReviewUseCase:
             "laggards": rankings["laggards_by_return"],
             "rankings": rankings,
             "buckets": buckets,
-            "items": items,
+            "items": displayed_items,
             "summary": summary,
             "partial_failure": batch_resp.get("partial_failure", False),
             "errors": batch_resp.get("errors", []),
@@ -143,6 +148,9 @@ class SectorReviewUseCase:
                     "descending": batch_resp.get("descending"),
                     "filters": batch_resp.get("filters", {}),
                     "filtered_from": batch_resp.get("filtered_from"),
+                    "completed_count": batch_resp.get("meta", {}).get("completed_count"),
+                    "aggregate_scope": "filtered_review_sample",
+                    "sources": sources,
                     "groups": batch_resp.get("groups", {}),
                 },
             },
@@ -325,7 +333,7 @@ class SectorReviewUseCase:
         avg_rs = stats.get("avg_relative_strength")
         return_spread = stats.get("return_spread")
         return_stddev = stats.get("return_stddev")
-        leader = rankings.get("leaders_by_return", [{}])[0]
+        leader = next(iter(rankings.get("leaders_by_return", [])), {})
         leader_return = leader.get("return")
 
         if positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
