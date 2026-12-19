@@ -43,6 +43,9 @@ class StockReviewBatchUseCase:
         filtered_items = self._apply_filters(items, request)
         sorted_items = self._sort_items(filtered_items, request.sort_by, request.descending)
         top_items = sorted_items[: request.top_n]
+        # Keep all returned cards, but only rank cards with an observed metric.
+        observed_items = [item for item in top_items if item.get(request.sort_by) is not None]
+        missing_sort_count = len(top_items) - len(observed_items)
         groups = self._build_groups(top_items)
 
         return {
@@ -65,8 +68,14 @@ class StockReviewBatchUseCase:
             "total_symbols": len(request.symbols),
             "partial_failure": len(errors) > 0,
             "errors": errors,
-            "summary": self._build_summary(top_items, request.sort_by, groups),
+            "summary": self._build_summary(observed_items, missing_sort_count, request.sort_by, groups),
             "meta": {
+                "sort_metric_evidence": {
+                    "basis": "returned_cards",
+                    "metric": request.sort_by,
+                    "observed_count": len(observed_items),
+                    "missing_count": missing_sort_count,
+                },
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "max_workers": max(1, min(len(request.symbols), int(getattr(self.settings, "stock_review_batch_max_workers", 4) or 4))),
                 "completed_count": len(items),
@@ -204,19 +213,26 @@ class StockReviewBatchUseCase:
             "up_streak_candidates": sum(1 for item in items if "up_streak" in item.get("tags", [])),
         }
 
-    def _build_summary(self, items: list[dict], sort_by: str, groups: dict) -> str:
-        if not items:
+    def _build_summary(self, observed_items: list[dict], missing_count: int, sort_by: str, groups: dict) -> str:
+        total_count = len(observed_items) + missing_count
+        if not total_count:
             return "批量复盘无结果。"
-        leader = items[0]
-        trailer = items[-1]
         metric = {
             "relative_strength": "相对强弱",
             "return": "收益",
             "max_drawdown": "回撤",
             "volume_ratio": "量比",
         }.get(sort_by, sort_by)
+        if len(observed_items) > 1:
+            first, last = observed_items[0], observed_items[-1]
+            ordering = f"按 {metric} 排序，首位 {first.get('symbol')}，末位 {last.get('symbol')}"
+        elif observed_items:
+            ordering = f"按 {metric} 排序，仅 {observed_items[0].get('symbol')} 有可用数据"
+        else:
+            ordering = f"排序指标 {metric} 无可用数据"
+        if missing_count:
+            ordering += f"（{missing_count} 只缺少该指标，不计入排序摘要）"
         return (
-            f"批量复盘完成：共 {len(items)} 只；"
-            f"按 {metric} 排序，首位 {leader.get('symbol')}，末位 {trailer.get('symbol')}；"
+            f"批量复盘完成：共 {total_count} 只；{ordering}；"
             f"强势候选 {groups.get('strong_candidates', 0)}，风险候选 {groups.get('risk_candidates', 0)}，放量关注 {groups.get('volume_focus', 0)}。"
         )

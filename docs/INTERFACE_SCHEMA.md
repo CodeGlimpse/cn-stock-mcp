@@ -231,6 +231,7 @@ Last Updated: 2026-09-05
 
 - `stock_review`：单股复盘摘要（latest_bar/stats/benchmark/windows/summary）
 - `stock_review_batch`：批量排序与分组（items/rankings/groups/summary）
+  - `meta.sort_metric_evidence` 统计当前返回卡片（筛选和 `top_n` 之后）的排序指标。无数据卡片仍在列表末尾，不参与摘要排名；观测值 0 仍参与排名。
 - `sector_review`：板块成员聚合（breadth/stats/sentiment/rotation/structure/rankings/buckets）；支持 `sector_type=primary`（一级行业）和 `sector_type=concept`（概念题材）
 - `stock_profile`：公司基本面（profile/dividends/unlocks/quarter_profits/valuation/dividend_summary/unlock_risk）
 - `sector_rotation_review`：跨板块比较（rankings/buckets/rotation）
