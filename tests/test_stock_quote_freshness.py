@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from cn_stock_mcp.app.services.data_freshness import build_quote_freshness
 from cn_stock_mcp.app.services.data_quality import build_data_quality
 from cn_stock_mcp.server.mcp_server import create_server
@@ -52,3 +54,34 @@ def test_mcp_quote_envelope_exposes_row_coverage_with_fake_handler():
     assert freshness["coverage"] == "mixed"
     assert freshness["counts"] == {"fresh": 0, "stale": 1, "unknown": 1}
     assert "freshness_unknown" in result["meta"]["data_quality"]["flags"]
+
+
+@pytest.mark.parametrize("timestamp", [
+    "0001-01-01T00:00:00+08:00",
+    "9999-12-31T23:59:59-08:00",
+    "0001-01-01",
+    datetime.min,
+])
+def test_unrepresentable_quote_time_does_not_hide_other_rows(timestamp):
+    payload = {"items": [
+        {"symbol": "600519.SH", "timestamp": timestamp},
+        {"symbol": "000001.SZ", "timestamp": "2026-09-08T14:45:00+08:00"},
+    ]}
+    freshness = build_quote_freshness(payload, NOW)
+    assert freshness["coverage"] == "mixed"
+    assert freshness["as_of"] == "2026-09-08T06:45:00Z"
+    assert freshness["counts"] == {"fresh": 1, "stale": 0, "unknown": 1}
+    assert freshness["per_item"][0]["as_of"] is None
+    assert freshness["per_item"][0]["state"] == "unknown"
+
+
+def test_mcp_keeps_quote_data_when_provider_timestamp_overflows():
+    server = create_server()
+    tool = server.tools["stock_quote"]
+    tool.handler = lambda request: {"items": [
+        {"symbol": request.symbols[0], "price": 11, "timestamp": "0001-01-01T00:00:00+08:00"}
+    ]}
+    result = server.call_tool("stock_quote", {"symbols": ["600519.SH"]})
+    assert result["data"]["items"][0]["price"] == 11
+    assert result["meta"]["freshness"]["coverage"] == "unknown"
+    assert result["meta"]["freshness"]["as_of"] is None

@@ -47,6 +47,15 @@ def _as_mapping(value: Any) -> Mapping[str, Any] | None:
 
 
 def _parse_datetime(value: Any) -> tuple[datetime, bool] | None:
+    try:
+        return _parse_datetime_utc(value)
+    except OverflowError:
+        # A syntactically valid offset can roll past Python's year bounds.
+        # Ignore that provider time rather than losing the rest of the response.
+        return None
+
+
+def _parse_datetime_utc(value: Any) -> tuple[datetime, bool] | None:
     if isinstance(value, datetime):
         parsed = value if value.tzinfo else value.replace(tzinfo=_SHANGHAI)
         return parsed.astimezone(timezone.utc), False
