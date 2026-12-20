@@ -10,6 +10,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     build_sentiment_payload,
 )
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
+from cn_stock_mcp.infra.time_utils import normalize_symbol
 
 
 class WatchlistReviewUseCase:
@@ -17,9 +18,12 @@ class WatchlistReviewUseCase:
         self.batch_review = StockReviewBatchUseCase()
 
     def execute(self, request):
+        # Deduplicate the same code using the single-stock resolver's rules.
+        symbols = list(dict.fromkeys(normalize_symbol(symbol) for symbol in request.symbols))
+        member_count = len(symbols)
         batch_resp = self.batch_review.execute(
             SimpleNamespace(
-                symbols=request.symbols,
+                symbols=symbols,
                 trade_date=request.trade_date,
                 start_date=request.start_date,
                 end_date=request.end_date,
@@ -27,7 +31,7 @@ class WatchlistReviewUseCase:
                 provider=request.provider,
                 sort_by="relative_strength",
                 descending=True,
-                top_n=len(request.symbols),
+                top_n=member_count,
                 min_relative_strength=None,
                 min_return=None,
                 max_drawdown_limit=None,
@@ -46,13 +50,13 @@ class WatchlistReviewUseCase:
         sentiment = self._build_sentiment(stats, breadth)
         benchmark_summary = self._build_benchmark_summary(output_items)
         continuity = self._build_continuity(output_items)
-        structure = self._build_structure(output_items, len(request.symbols), breadth, stats, sentiment)
+        structure = self._build_structure(output_items, member_count, breadth, stats, sentiment)
         rankings = self._build_rankings(output_items, request.top_n)
         buckets = self._build_buckets(output_items, request.top_n)
         summary = self._build_summary(
             watchlist_name=request.watchlist_name or "custom_watchlist",
             mode=batch_resp.get("mode"),
-            member_count=len(request.symbols),
+            member_count=member_count,
             reviewed_count=len(scored_items),
             selected_count=len(output_items),
             stats=stats,
@@ -70,7 +74,7 @@ class WatchlistReviewUseCase:
             "requested_trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
             "start_date": batch_resp.get("requested_start_date") if effective_mode == "range_review" else None,
             "end_date": batch_resp.get("requested_end_date") if effective_mode == "range_review" else None,
-            "member_count": len(request.symbols),
+            "member_count": member_count,
             "reviewed_count": len(scored_items),
             "breadth": breadth,
             "stats": stats,
@@ -108,6 +112,7 @@ class WatchlistReviewUseCase:
                 "watchlist": {
                     "name": request.watchlist_name or "custom_watchlist",
                     "requested_symbols": request.symbols,
+                    "resolved_symbols": symbols,
                 },
                 "filters": {
                     "min_watchlist_score": request.min_watchlist_score,
@@ -290,10 +295,12 @@ class WatchlistReviewUseCase:
         return median(values) if values else None
 
     def _build_breadth(self, items: list[dict]) -> dict:
+        comparisons = self._metric_values(items, "relative_strength")
         return {
             "positive_count": sum(1 for item in items if item.get("return") is not None and item.get("return") > 0),
             "negative_count": sum(1 for item in items if item.get("return") is not None and item.get("return") < 0),
-            "stronger_than_benchmark_count": sum(1 for item in items if item.get("relative_strength") is not None and item.get("relative_strength") > 0),
+            "stronger_than_benchmark_count": sum(value > 0 for value in comparisons),
+            "benchmark_comparison_count": len(comparisons),
             "high_volume_count": sum(1 for item in items if item.get("volume_ratio") is not None and item.get("volume_ratio") >= 1.2),
             "focus_count": sum(1 for item in items if item.get("status_label") == "focus"),
             "monitor_count": sum(1 for item in items if item.get("status_label") == "monitor"),
@@ -414,14 +421,18 @@ class WatchlistReviewUseCase:
         reviewed_count = len(items)
         focus_ratio = (breadth.get("focus_count", 0) / reviewed_count) if reviewed_count else 0.0
         risk_ratio = (breadth.get("risk_alert_count", 0) / reviewed_count) if reviewed_count else 0.0
-        stronger_ratio = (breadth.get("stronger_than_benchmark_count", 0) / reviewed_count) if reviewed_count else 0.0
+        stronger_ratio = (
+            breadth["stronger_than_benchmark_count"] / reviewed_count
+            if reviewed_count and breadth["benchmark_comparison_count"] == reviewed_count
+            else None
+        )
         tags: list[str] = []
 
         if focus_ratio >= 0.3:
             tags.append("focus_dense")
         if risk_ratio >= 0.3:
             tags.append("risk_dense")
-        if stronger_ratio >= 0.5:
+        if stronger_ratio is not None and stronger_ratio >= 0.5:
             tags.append("benchmark_outperform")
         if stats.get("watchlist_score_stddev") is not None and stats.get("watchlist_score_stddev") >= 3:
             tags.append("high_dispersion")
@@ -441,7 +452,9 @@ class WatchlistReviewUseCase:
     def _build_rankings(self, items: list[dict], top_n: int) -> dict:
         return {
             "leaders_by_watchlist_score": self._rank_by_metric(items, "watchlist_score", True, top_n),
-            "leaders_by_relative_strength": self._rank_by_metric(items, "relative_strength", True, top_n),
+            "leaders_by_relative_strength": self._rank_by_metric(
+                [item for item in items if item.get("relative_strength") is not None], "relative_strength", True, top_n,
+            ),
             "leaders_by_return": self._rank_by_metric(items, "return", True, top_n),
             "leaders_by_volume_ratio": self._rank_by_metric(items, "volume_ratio", True, top_n),
             "risk_by_watchlist_score": self._rank_by_metric(items, "watchlist_score", False, top_n),
@@ -470,7 +483,7 @@ class WatchlistReviewUseCase:
         leader = rankings.get("leaders_by_watchlist_score", [{}])[0].get("symbol") if rankings.get("leaders_by_watchlist_score") else "未知"
         return (
             f"观察池复盘完成：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
-            f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
+            f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，可比样本平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}（{breadth['benchmark_comparison_count']}/{selected_count} 只），平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
             f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只；"
             f"当前最高优先 {leader}。"
         )
