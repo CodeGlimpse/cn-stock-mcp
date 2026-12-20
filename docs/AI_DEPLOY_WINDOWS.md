@@ -23,13 +23,18 @@
 
 确认 Windows x64、Python 3.13（普通 CPython，不是 free-threaded 版本）和网络可用。项目代码兼容 Python 3.11–3.13，但本首发 Windows 自动部署合同固定验收 3.13；若没有受支持的 Python，先向用户说明将进行用户级安装，再执行官方 Python 安装流程；不要修改系统 PATH 或全局执行策略。
 
-### 2. 固定版本安装
+### 2. 在独立环境中安装固定版本
+
+下面用于验收全新安装。若目标 venv 已存在，脚本在创建 venv 或安装前停止，不删除、不覆盖，也不会修改客户端配置。同版本的 `pip install` 可能跳过重装，不能用它证明已装文件来自本次校验的 wheel。若只复核现有环境，可单独记录现有安装的自检结果；重新做全新安装验收时，请使用独立 Windows 标准用户或一次性 VM。
 
 ```powershell
 $ErrorActionPreference = "Stop"
 $root = Join-Path $env:LOCALAPPDATA "cn-stock-mcp"
 $venv = Join-Path $root "runtime\venv"
 $download = Join-Path $root "downloads\0.2.3"
+if (Test-Path -LiteralPath $venv) {
+    throw "An existing venv was found. Leave it unchanged; use a fresh Windows profile or VM for clean-install acceptance."
+}
 New-Item -ItemType Directory -Force -Path $download | Out-Null
 
 py -3.13 -m venv $venv
@@ -40,8 +45,9 @@ if ($LASTEXITCODE -ne 0) { throw "pip setup failed" }
 & $python -m pip download --only-binary=:all: --no-deps --dest $download cn-stock-mcp==0.2.3
 if ($LASTEXITCODE -ne 0) { throw "fixed wheel download failed" }
 
-$wheel = Get-ChildItem -LiteralPath $download -Filter "cn_stock_mcp-0.2.3-*.whl" | Select-Object -First 1
-if (-not $wheel) { throw "v0.2.3 wheel was not found" }
+$wheelPath = Join-Path $download "cn_stock_mcp-0.2.3-py3-none-any.whl"
+if (-not (Test-Path -LiteralPath $wheelPath -PathType Leaf)) { throw "The exact v0.2.3 release wheel was not found" }
+$wheel = Get-Item -LiteralPath $wheelPath
 $checksums = Join-Path $download "sha256sums.txt"
 Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/CodeGlimpse/cn-stock-mcp/releases/download/v0.2.3/sha256sums.txt" -OutFile $checksums
 $manifestExpected = "784b49bdd91c75793c3bcd2a42a293cc2a24ed176304cb5bd0bddcb3f60b262f"
