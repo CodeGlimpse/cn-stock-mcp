@@ -51,7 +51,7 @@ $acceptance = Join-Path $tools "verify_retail_acceptance.py"
 | 9 | hot_theme_tracker | 自动取 2 个一级行业，每行业最多 2 个成员，不包含股池 |
 | 10 | sector_review | 使用步骤 9 的一个真实行业名，最多 2 个成员 |
 
-总共最多 10 次顺序 MCP 工具调用；任何非 PASS 结果停止后续调用，不自动重试。不暴露 full 档工具，也不预设行业名。单次 MCP 等待默认 60 秒；超时关闭本次子进程。第三方同步调用在取消前可能仍消耗请求。
+总共最多 10 次顺序 MCP 工具调用；任何非 PASS 结果停止后续调用，不自动重试。同时收到文本和结构化结果时，两者必须表达同一份 JSON；内容冲突记为 `MCP_RESPONSE_CHANNEL_MISMATCH`，文本无法解析记为 `INVALID_MCP_RESPONSE`。只有一种结果时仍按原有规则验收。报告不保存两份原文。不暴露 full 档工具，也不预设行业名。单次 MCP 等待默认 60 秒；超时关闭本次子进程。第三方同步调用在取消前可能仍消耗请求。
 
 ## 3. 执行与保存报告
 

@@ -206,6 +206,23 @@ def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
     }
 
 
+class _ResponseChannelMismatch(ValueError):
+    pass
+
+
+def _response_payload(response: Any) -> Any:
+    structured = getattr(response, "structured_content", None)
+    text_parts = [item.text for item in response.content if getattr(item, "type", None) == "text"]
+    if structured is not None and not text_parts:
+        return structured
+    decoded = json.loads("\n".join(text_parts))
+    if structured is None:
+        return decoded
+    if json.dumps(decoded, sort_keys=True) != json.dumps(structured, sort_keys=True):
+        raise _ResponseChannelMismatch
+    return structured
+
+
 async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> None:
     import anyio
 
@@ -215,10 +232,7 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
         try:
             with anyio.fail_after(report["limits"]["call_timeout_seconds"]):
                 response = await session.call_tool(tool, request_for(tool, context))
-            payload = getattr(response, "structured_content", None)
-            if payload is None:
-                content = "\n".join(getattr(item, "text", "") for item in response.content)
-                payload = json.loads(content)
+            payload = _response_payload(response)
             entry = assess(tool, payload, elapsed_ms=round((time.monotonic() - started) * 1000), mcp_error=bool(response.is_error))
             if entry["status"] == "PASS" and context.get("trade_date") and tool != "stock_search":
                 as_of_date = _date_text((entry.get("as_of") or "")[:10])
@@ -241,6 +255,9 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
                     context["sector_name"] = names[0]
         except TimeoutError:
             entry = {"tool": tool, "status": "BLOCKED", "reason": "MCP_CALL_TIMEOUT", "latency_ms": round((time.monotonic() - started) * 1000)}
+        except _ResponseChannelMismatch:
+            entry = {"tool": tool, "status": "FAIL", "reason": "MCP_RESPONSE_CHANNEL_MISMATCH",
+                     "latency_ms": round((time.monotonic() - started) * 1000)}
         except Exception:
             # Provider / SDK exceptions may include credential-bearing URLs.
             entry = {"tool": tool, "status": "FAIL", "reason": "INVALID_MCP_RESPONSE", "latency_ms": round((time.monotonic() - started) * 1000)}

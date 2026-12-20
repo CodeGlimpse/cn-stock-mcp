@@ -254,3 +254,36 @@ def test_offline_replay_exits_nonzero_if_assessor_regresses(monkeypatch, capsys)
     monkeypatch.setattr(verifier, "assess", lambda *a, **kw: {"status": "PASS", "reason": "COMPLETE_SAMPLE"})
     assert main(["--offline-replay"]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(("wire", "status", "reason"), [
+    ("matching", "PASS", "COMPLETE_SAMPLE"),
+    ("text_only", "PASS", "COMPLETE_SAMPLE"),
+    ("contradictory", "FAIL", "MCP_RESPONSE_CHANNEL_MISMATCH"),
+    ("malformed", "FAIL", "INVALID_MCP_RESPONSE"),
+])
+def test_wire_response_channels_must_agree_when_both_are_present(wire, status, reason):
+    from mcp.types import CallToolResult, TextContent
+
+    class WireSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            value = response.structured_content
+            if wire == "contradictory":
+                text_value = json.dumps({"success": False, "error": {"error_code": "PROVIDER_TIMEOUT",
+                                                                   "message": "DO_NOT_REPORT_WIRE_PAYLOAD"}})
+            elif wire == "malformed":
+                text_value = "DO_NOT_REPORT_WIRE_PAYLOAD"
+            else:
+                text_value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            return CallToolResult(content=[TextContent(type="text", text=text_value)],
+                                  structuredContent=None if wire == "text_only" else value, isError=False)
+
+    session = WireSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == status
+    assert report["checks"][0]["reason"] == reason
+    assert len(session.calls) == (10 if status == "PASS" else 1)
+    assert "DO_NOT_REPORT_WIRE_PAYLOAD" not in json.dumps(report)
+    assert report["host_acceptance"] == "NOT_RUN"
