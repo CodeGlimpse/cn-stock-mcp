@@ -190,7 +190,9 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
         result.update(status="FAIL", reason="DATA_ANOMALY")
     elif missing or partial_failure or {"partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data"} & set(flags):
         result.update(status="PARTIAL", reason="INCOMPLETE_OR_AGED_DATA")
-    elif not result["observed_at"] or not sources or (tool != "stock_search" and not result["as_of"]):
+    elif not result["observed_at"] or not sources or (
+        tool != "stock_search" and (not result["as_of"] or status == "unknown" or "freshness_unknown" in flags)
+    ):
         result.update(status="PARTIAL", reason="UNVERIFIED_SOURCE_OR_TIME")
     return result
 
@@ -330,6 +332,8 @@ def replay_synthetic_cases() -> dict[str, Any]:
         ("complete", quote(), "PASS"),
         ("aged", quote(as_of="2026-09-01", flags=("aged_data",)), "PARTIAL"),
         ("unknown_freshness", quote(status="unknown", as_of=None, flags=("freshness_unknown",)), "PARTIAL"),
+        ("dated_but_unknown_status", quote(status="unknown"), "PARTIAL"),
+        ("dated_but_unknown_flag", quote(flags=("freshness_unknown",)), "PARTIAL"),
         ("provider_timeout", {"success": False, "error": {"error_code": "PROVIDER_TIMEOUT"}}, "BLOCKED"),
     )
     checks = []

@@ -236,6 +236,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             {"case": "complete", "expected": "PASS", "observed": "PASS", "reason": "COMPLETE_SAMPLE"},
             {"case": "aged", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "INCOMPLETE_OR_AGED_DATA"},
             {"case": "unknown_freshness", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "UNVERIFIED_SOURCE_OR_TIME"},
+            {"case": "dated_but_unknown_status", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "UNVERIFIED_SOURCE_OR_TIME"},
+            {"case": "dated_but_unknown_flag", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "UNVERIFIED_SOURCE_OR_TIME"},
             {"case": "provider_timeout", "expected": "BLOCKED", "observed": "BLOCKED", "reason": "PROVIDER_TIMEOUT"},
         ],
     }
@@ -287,3 +289,13 @@ def test_wire_response_channels_must_agree_when_both_are_present(wire, status, r
     assert len(session.calls) == (10 if status == "PASS" else 1)
     assert "DO_NOT_REPORT_WIRE_PAYLOAD" not in json.dumps(report)
     assert report["host_acceptance"] == "NOT_RUN"
+
+@pytest.mark.parametrize(("status", "flags"), [("unknown", []), ("dated", ["freshness_unknown"])])
+def test_timestamp_labeled_unknown_is_not_accepted_as_market_data(status, flags):
+    data = envelope()
+    data["meta"]["freshness"]["status"] = status
+    data["meta"]["data_quality"]["flags"] = flags
+    result = assess("stock_quote", data, elapsed_ms=1)
+    assert result["status"] == "PARTIAL" and result["reason"] == "UNVERIFIED_SOURCE_OR_TIME"
+    assert result["as_of"] == "2026-09-04"  # Retain the upstream claim for review.
+    assert assess("stock_search", data, elapsed_ms=1)["status"] == "PASS"  # Symbol lookup isn't a dated price.

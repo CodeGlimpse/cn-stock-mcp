@@ -26,7 +26,7 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_retail_acceptance.py") --offline-replay
 ```
 
-必须单独使用 `--offline-replay`。它不启动 MCP 服务、不读取配置、不访问提供方，也不写报告文件；只在终端显示内置的完整、过期、新鲜度未知、提供方超时四个合成案例的判定。退出 0 表示四个判定符合预期，包括超时被正确标记为 BLOCKED；退出 1 表示分类不符合预期。报告中的 `mode: offline_synthetic_replay` 区别于真实查询；`host_acceptance` 与 `provider_acceptance` 均为 `NOT_RUN`。它不能代替上面的版本与协议检查，也不证明真实行情、故障回退或 Codex 已通过。
+必须单独使用 `--offline-replay`。它不启动 MCP 服务、不读取配置、不访问提供方，也不写报告文件；只在终端显示六个合成案例的判定，包括完整、过期、新鲜度未知、带日期但新鲜度未知（状态与质量标记两例）、提供方超时。退出 0 表示六个判定符合预期，包括超时被正确标记为 BLOCKED；退出 1 表示分类不符合预期。报告中的 `mode: offline_synthetic_replay` 区别于真实查询；`host_acceptance` 与 `provider_acceptance` 均为 `NOT_RUN`。它不能代替上面的版本与协议检查，也不证明真实行情、故障回退或 Codex 已通过。
 
 ## 2. 先展示真实查询计划
 
@@ -76,7 +76,7 @@ $report = Join-Path $reports "retail-0.2.3-$stamp.json"
 | FAIL | 1 | 协议、版本、工具集或数据契约不符；停止并定位 |
 | BLOCKED | 3 | 配置/程序缺失、连接、Token、额度、上游或超时阻塞；记录未执行项，处理后另开一份报告 |
 
-计划模式本身退出 0 只表示计划生成成功，其报告状态仍是 BLOCKED。周末、节假日的 `aged_data` 也会保守标成 PARTIAL；结合最近交易日、数据时间和交易时段人工核验，不把服务端观察时间当作行情时间。部分成功不是自动通过，不循环重试以凑够成功次数。
+计划模式本身退出 0 只表示计划生成成功，其报告状态仍是 BLOCKED。周末、节假日的 `aged_data` 也会保守标成 PARTIAL；结合最近交易日、数据时间和交易时段人工核验，不把服务端观察时间当作行情时间。即使有日期，只要新鲜度状态或质量标记注明未知，行情类样本仍记为 PARTIAL；不要求行情日期的证券搜索除外。部分成功不是自动通过，不循环重试以凑够成功次数。
 
 ## 4. 真实 Codex 客户端记录
 
