@@ -20,17 +20,18 @@ class OrderbookUseCase:
 
     def execute(self, request):
         resolved = self.resolver.resolve(request.symbol, request.sec_type)
-        cache_key = f"orderbook:{resolved.symbol}:{resolved.sec_type}"
-        cached = self.orderbook_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
         selection = self.router.choose_provider(
             tool_name="stock_orderbook",
             symbol=resolved.symbol,
             sec_type=resolved.sec_type,
             preferred=getattr(request, "provider", None),
         )
+        # A cached book does not bypass the current provider policy.
+        cache_key = f"orderbook:{resolved.symbol}:{resolved.sec_type}"
+        cached = self.orderbook_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         result, fallback_meta = run_with_fallback_meta(
             self.router,
             selection,
