@@ -22,16 +22,82 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 
 [已发布 v0.2.3 的 Windows 作业](https://github.com/CodeGlimpse/cn-stock-mcp/actions/runs/34147728233/job/101906011510) 通过了干净环境装包、依赖/许可核对和 Python MCP SDK smoke。它不是 Windows 11 上真实 Codex 的验收，也不覆盖之后改动的候选分支。
 
-1. 使用 Windows 11 x64 标准用户、普通 CPython 3.13 和隔离的测试客户端配置。记录 Windows、Python、**实际运行的 Codex 客户端类型和版本**、wheel 与约束文件的 SHA256、从开始安装到看到工具清单的耗时。桌面、CLI 与 IDE 扩展的版本分别记录。
-2. 在没有其他项目 `.env` 或继承市场凭据的环境中，为测试子进程指定一个独立的 `CN_STOCK_MCP_CONFIG` 文件，内容仅为 `{"tool_profile":"retail_v1_preview"}`。不要修改日常 Codex 配置。空白凭据不等于禁止访问行情；只有能确认测试 MCP 子进程的外部联网被隔离时，才进行客户端预演。无法隔离则标记 `BLOCKED`，不要用真实请求来替代。Codex 本身需要联网时，不把本次记录称作整机离线。
-3. 连接后在实际 Codex 客户端查看服务状态和工具列表。不以模型文字回复代替客户端证据，也不只数 10 个：逐一核对 `hot_theme_tracker`、`market_brief`、`sector_review`、`stock_history`、`stock_quote`、`stock_review`、`stock_search`、`stock_snapshot`、`trading_calendar`、`watchlist_review`。如果看到 full 工具集，先停止并核对实际加载的配置。
-4. 只有确实能从客户端看到发出了空 `symbols` 的无效请求时，才记录客户端参数校验。应返回 `INVALID_ARGUMENT`，且不执行行情请求。如果客户端没发出该调用，或只看到了模型回复而没有协议证据，就填 `NOT_RUN`；不要改用有效行情请求。
-5. 在同一测试作用域完成两轮「启用测试配置 → 重启并看到准确工具清单 → 恢复原状态 → 重启并确认恢复」，分别记录结果。保留脱敏清单、状态和耗时，不保存完整配置、凭据或原始日志。
+1. 使用 Windows 11 x64 标准用户、普通 CPython 3.13 和隔离的测试客户端配置。记录 Windows、Python、**实际运行的 Codex 客户端类型和版本**、wheel 与约束文件的 SHA256、从开始安装到看到工具清单的耗时。桌面、CLI 与 IDE 扩展的版本分别记录。Desktop 还须记录设置中 Agent environment（Windows 原生或 WSL）；集成终端的 PowerShell 不能证明 Agent 运行于原生 Windows。不是原生 Windows 时，Windows 11 Desktop 项记未验收。参见 [Windows 官方说明](https://learn.chatgpt.com/docs/windows/windows-app#windows-subsystem-for-linux-wsl)。
+2. 在没有其他项目 `.env` 或继承市场凭据的环境中，在独立空测试目录（绝对路径 `$testCwd`）中为测试子进程指定一个独立的 `CN_STOCK_MCP_CONFIG` 文件（绝对路径 `$testConfig`），内容仅为 `{"tool_profile":"retail_v1_preview"}`。不要修改日常 Codex 配置。空白凭据不等于禁止访问行情；只有能确认测试 MCP 子进程的外部联网被隔离时，才进行客户端预演。无法隔离则标记 `BLOCKED`，不要用真实请求来替代。Codex 本身需要联网时，不把本次记录称作整机离线。
+3. 先使用下方“原始 stdio 工具目录”命令，独立连接同一安装包中的绝对入口、同一空测试目录与无 Token 配置，核对未经 Host 过滤的 10 个工具名。不符合则停止，不继续 Desktop 验收。仅核对工具数量或静态 `--list-tools` 不足以确认实际入口的协议目录。
+4. 再在实际 Codex Desktop 会话中查看服务状态及工具列表，逐名核对同样的 10 个工具。保留正常的 `enabled_tools` 白名单；它可能遮住服务端的多余工具，所以 Desktop 可见目录与原始目录分别记账。只看到连接、没有工具名时，目录记 `NOT_RUN`。不要用模型文字回复、独立 CLI 或另行启动的 app-server 代替 Desktop 会话证据。
+5. 只有确实能从客户端看到发出了空 `symbols` 的无效请求时，才记录客户端参数校验。应返回 `INVALID_ARGUMENT`，且不执行行情请求。如果客户端没发出该调用，或只看到了模型回复而没有协议证据，就填 `NOT_RUN`；不要改用有效行情请求。
+6. 在同一测试作用域完成两轮「启用测试配置 → 重启并看到准确工具清单 → 恢复原状态 → 重启并确认恢复」，分别记录结果。保留脱敏清单、状态和耗时，不保存完整配置、凭据或原始日志。
+
+#### 原始 stdio 工具目录
+
+首发 v0.2.3 随包的 `verify_mcp_stdio.py` 只核对工具数量，不能证明准确名称。使用已校验、已安装版本的 Python MCP SDK 补做下面的协议目录检查；不安装开发版本，不调用任何工具。下面三个路径变量应已指向本次隔离测试的绝对入口、无 Token 配置和空工作目录；实际 Desktop 模板也须使用相同的入口、`--stdio`、配置路径、`cwd`、`TOOL_PROFILE=retail_v1_preview` 与 `PYTHONUTF8=1`。先确认测试 MCP 子进程外部联网隔离，不把该脚本视为联网隔离措施。
+
+```powershell
+@'
+import json
+import os
+import sys
+from pathlib import Path
+
+import anyio
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+EXPECTED = {
+    "hot_theme_tracker", "market_brief", "sector_review", "stock_history",
+    "stock_quote", "stock_review", "stock_search", "stock_snapshot",
+    "trading_calendar", "watchlist_review",
+}
+
+async def check():
+    command, config, cwd = (str(Path(p).resolve(strict=True)) for p in sys.argv[1:])
+    params = StdioServerParameters(
+        command=command, args=["--stdio"], cwd=cwd,
+        env={
+            "CN_STOCK_MCP_CONFIG": config,
+            "TOOL_PROFILE": "retail_v1_preview",
+            "PYTHONUTF8": "1",
+        },
+    )
+    with open(os.devnull, 'w', encoding='utf-8') as errlog, anyio.fail_after(60):
+        async with stdio_client(params, errlog=errlog) as (reader, writer):
+            async with ClientSession(reader, writer) as session:
+                info = await session.initialize()
+                inventory = await session.list_tools()
+                names = [tool.name for tool in inventory.tools]
+    ok = (
+        info.server_info.name == "cn-stock-mcp"
+        and info.server_info.version == "0.2.3"
+        and inventory.next_cursor is None
+        and len(names) == len(EXPECTED)
+        and set(names) == EXPECTED
+    )
+    print(json.dumps({
+        "raw_inventory": "PASS" if ok else "FAIL",
+        "tools": sorted(EXPECTED) if ok else [],
+        "count": len(names),
+    }))
+    return ok
+
+if __name__ == "__main__":
+    try:
+        passed = anyio.run(check)
+    except Exception:
+        print('{"raw_inventory":"BLOCKED"}')
+        sys.exit(3)
+    sys.exit(0 if passed else 1)
+'@ | & $python - $mcpExe $testConfig $testCwd
+if ($LASTEXITCODE -ne 0) { throw "Raw MCP inventory was not verified; stop acceptance." }
+```
+
+标准输出仅记录脱敏状态、数量和通过时的确定工具名；不保存服务端原始诊断日志。脚本只做 initialize / tools/list，非零退出不继续，不证明无效参数、客户端或行情验收。连接和清理另行观察。若使用已发布版本之后的独立候选包，按该包的已验证版本和约定工具目录重新确认，不用同名开发 wheel 代替正式发行包。
 
 | 证据 | 记录方式 |
 | --- | --- |
 | 托管 Windows / Python SDK smoke | 写明实际版本和作业链接，不能替代本次 Codex |
-| Windows 11 上的真实 Codex | 分列连接与工具清单、参数校验、两轮恢复；各填实际结果或 `NOT_RUN` / `BLOCKED` |
+| 已装入口原始 stdio 目录 | 独立核对实际 tool names、数量、版本和是否完整；记录 PASS / FAIL / BLOCKED |
+| Windows 11 上的真实 Codex Desktop | 记录 Agent environment；分列连接、可见工具目录、参数校验、两轮恢复；各填实际结果或 `NOT_RUN` / `BLOCKED` |
 | 固定样本回放 | 单独记录用例与结果，不是实时报价或客户客户端证据 |
 | 真实行情 | 此预演始终 `NOT_RUN`，不运行后文的真实查询 |
 

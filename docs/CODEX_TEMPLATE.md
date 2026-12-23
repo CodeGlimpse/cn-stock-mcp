@@ -46,7 +46,7 @@ CLI 和手动配置任选一种作为初次添加方式。
 
 保存后在桌面 MCP 设置中选择 `Restart`；IDE 扩展使用其重启入口；CLI 重新启动会话。CLI 可用 `codex mcp list` 查看配置，在交互界面用 `/mcp` 查看连接和工具。
 
-查看本服务器的工具列表，默认应包含 [共同准备中列出的 10 个工具](WINDOWS_AGENT_SETUP.md#4-查看工具与客户自查)。连接、发现工具与取得真实行情分别记录；本页没有预先认定任何客户端已实测通过。
+查看本服务器的工具列表，默认应包含 [共同准备中列出的 10 个工具](WINDOWS_AGENT_SETUP.md#4-查看工具与客户自查)。连接、发现工具与取得真实行情分别记录；本页没有预先认定任何客户端已实测通过。客户端 `enabled_tools` 是 [可见工具白名单](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#other-configuration-options)，看到十个工具不能证明服务端只公开了这十个。做验收时先执行 [原始 stdio 工具目录](RETAIL_ACCEPTANCE.md#原始-stdio-工具目录)，再核对实际 Desktop 会话的可见目录，并确认 Agent environment 为 Windows 原生（非 WSL）；只看到 PowerShell 终端不够。
 
 ## 4. 常见问题
 
