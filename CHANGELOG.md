@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Removed the unused direct orjson dependency and synchronized the source constraints and license notices; the previously published 0.2.3 is unchanged. This change alone does not clear the complete dependency audit.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

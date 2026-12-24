@@ -1,6 +1,6 @@
 # 第三方依赖版权与许可证说明
 
-核对日期：2026-09-07。适用 cn-stock-mcp 0.2.3 的 Windows CPython 3.13 固定运行时。
+基线核对日期：2026-09-07。适用当前源码的 Windows CPython 3.13 固定运行时。已发布 0.2.3 的原核对记录保持不变；本源码候选移除未使用的 orjson，原生 Windows 发行验收尚未执行。
 
 本项目核心代码采用 MIT。下面的依赖分别受各自许可证约束；它们的代码许可不授予股票、行情或其他数据内容的使用权。数据用途限制见 [数据权限核对](DATA_RIGHTS_REGISTER.md)。
 
@@ -8,13 +8,13 @@
 
 wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页的许可证附件，不打包第三方依赖实现或市场数据集。依赖由客户按固定约束从 PyPI 分别安装，原安装包的许可证和通知随各依赖保留。
 
-本页整理 69 项实际 Windows 运行依赖。包版本与原文来源记录在 [机器可读清单](../third_party_licenses/manifest.json)，附件保留原字节及 SHA256；同一个包内相同文本去重并保留所有来源路径。发行工具、pip 本身和未进入实际运行依赖图的约束项不列为产品运行依赖。
+本页整理当前源码候选的 68 项 Windows 运行依赖许可记录（待原生 Windows 验收）。包版本与原文来源记录在 [机器可读清单](../third_party_licenses/manifest.json)，附件保留原字节及 SHA256；同一个包内相同文本去重并保留所有来源路径。发行工具、pip 本身和未进入实际运行依赖图的约束项不列为产品运行依赖。
 
 ## 分发义务与审阅重点
 
 - MIT、BSD、ISC、PSF 等组件应保留其版权、许可和免责声明；禁止擅自使用作者姓名为产品背书的条件以原文为准。
 - Apache 2.0 组件应保留许可证与适用通知，修改其代码时标明修改。对应 NOTICE 和附带文本一并保留在附件中。
-- certifi、orjson、tqdm 涉及 MPL 2.0。相关通知和完整 MPL 文本已随附件提供；若以后分发或修改这些组件，需满足其适用源代码形式及获取要求。
+- certifi、tqdm 涉及 MPL 2.0。相关通知和完整 MPL 文本已随附件提供；若以后分发或修改这些组件，需满足其适用源代码形式及获取要求。
 - numpy、pywin32 等包还附有内部组件许可证、例外与版权声明。不能把包级元数据的单个名称视为所有内含文件都使用同一许可证；附件保留这些原始文本，包括 pywin32 内 adodbapi 的 LGPL 及 numpy 所附运行库条款。
 - 本次没有重新分发或修改依赖实现。今后若增加离线依赖包、便携运行时、合并可执行文件或供应商代码修改，应按实际分发内容重审源代码、重链接及通知等义务。
 
@@ -59,7 +59,6 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [numpy](https://pypi.org/project/numpy/2.5.2/) | 2.5.2 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | [1](../third_party_licenses/numpy-2.5.2-01-LICENSE.txt.txt)、[2](../third_party_licenses/numpy-2.5.2-02-LICENSE.txt.txt)、[3](../third_party_licenses/numpy-2.5.2-03-COPYING.txt)、[4](../third_party_licenses/numpy-2.5.2-04-LICENSE.txt)、[5](../third_party_licenses/numpy-2.5.2-05-dragon4_LICENSE.txt.txt)、[6](../third_party_licenses/numpy-2.5.2-06-LICENSE.md.txt)、[7](../third_party_licenses/numpy-2.5.2-07-LICENSE.txt)、[8](../third_party_licenses/numpy-2.5.2-08-LICENSE.md.txt)、[9](../third_party_licenses/numpy-2.5.2-09-LICENSE.txt.txt)、[10](../third_party_licenses/numpy-2.5.2-10-LICENSE.txt)、[11](../third_party_licenses/numpy-2.5.2-11-LICENSE.md.txt)、[12](../third_party_licenses/numpy-2.5.2-12-LICENSE.md.txt)、[13](../third_party_licenses/numpy-2.5.2-13-LICENSE.md.txt)、[14](../third_party_licenses/numpy-2.5.2-14-LICENSE.md.txt)、[15](../third_party_licenses/numpy-2.5.2-15-LICENSE.md.txt)、[16](../third_party_licenses/numpy-2.5.2-16-LICENSE.md.txt)、[17](../third_party_licenses/numpy-2.5.2-17-LICENSE.md.txt) |
 | [openpyxl](https://pypi.org/project/openpyxl/3.1.5/) | 3.1.5 | MIT | [1](../third_party_licenses/openpyxl-3.1.5-01-LICENCE.rst.txt) |
 | [opentelemetry-api](https://pypi.org/project/opentelemetry-api/1.44.0/) | 1.44.0 | Apache-2.0 | [1](../third_party_licenses/opentelemetry-api-1.44.0-01-LICENSE.txt) |
-| [orjson](https://pypi.org/project/orjson/3.11.9/) | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) | [1](../third_party_licenses/orjson-3.11.9-01-LICENSE-APACHE.txt)、[2](../third_party_licenses/orjson-3.11.9-02-LICENSE-MIT.txt)、[3](../third_party_licenses/orjson-3.11.9-03-LICENSE-MPL-2.0.txt) |
 | [packaging](https://pypi.org/project/packaging/26.3/) | 26.3 | Apache-2.0 OR BSD-2-Clause | [1](../third_party_licenses/packaging-26.3-01-LICENSE.txt)、[2](../third_party_licenses/packaging-26.3-02-LICENSE.APACHE.txt)、[3](../third_party_licenses/packaging-26.3-03-LICENSE.BSD.txt) |
 | [pandas](https://pypi.org/project/pandas/3.0.5/) | 3.0.5 | BSD 3-Clause License | [1](../third_party_licenses/pandas-3.0.5-01-LICENSE.txt) |
 | [pycparser](https://pypi.org/project/pycparser/3.0/) | 3.0 | BSD-3-Clause | [1](../third_party_licenses/pycparser-3.0-01-LICENSE.txt) |
