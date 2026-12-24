@@ -89,7 +89,7 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [typing-extensions](https://pypi.org/project/typing-extensions/4.16.0/) | 4.16.0 | PSF-2.0 | [1](../third_party_licenses/typing-extensions-4.16.0-01-LICENSE.txt) |
 | [typing-inspection](https://pypi.org/project/typing-inspection/0.4.4/) | 0.4.4 | MIT | [1](../third_party_licenses/typing-inspection-0.4.4-01-LICENSE.txt) |
 | [tzdata](https://pypi.org/project/tzdata/2026.3/) | 2026.3 | Apache-2.0 | [1](../third_party_licenses/tzdata-2026.3-01-LICENSE.txt)、[2](../third_party_licenses/tzdata-2026.3-02-LICENSE_APACHE.txt) |
-| [urllib3](https://pypi.org/project/urllib3/2.7.0/) | 2.7.0 | MIT | [1](../third_party_licenses/urllib3-2.7.0-01-LICENSE.txt.txt) |
+| [urllib3](https://pypi.org/project/urllib3/2.8.1/) | 2.8.1 | MIT | [1](../third_party_licenses/urllib3-2.8.1-01-LICENSE.txt.txt) |
 | [uvicorn](https://pypi.org/project/uvicorn/0.52.1/) | 0.52.1 | BSD-3-Clause | [1](../third_party_licenses/uvicorn-0.52.1-01-LICENSE.md.txt) |
 | [webencodings](https://pypi.org/project/webencodings/0.5.1/) | 0.5.1 | BSD | [1](../third_party_licenses/webencodings-0.5.1-01-LICENSE.txt) |
 | [xlrd](https://pypi.org/project/xlrd/2.0.2/) | 2.0.2 | BSD | [1](../third_party_licenses/xlrd-2.0.2-01-LICENSE.txt) |

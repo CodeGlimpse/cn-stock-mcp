@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "85e65db1593e6570a031116fca993b8ab546a6cea3bd02e21023a7652a6626e4",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -1983,21 +1983,21 @@
     },
     {
       "name": "urllib3",
-      "version": "2.7.0",
+      "version": "2.8.1",
       "declared_license": "MIT",
       "license_expression": "MIT",
       "metadata_license": null,
       "license_classifiers": [],
-      "package_url": "https://pypi.org/project/urllib3/2.7.0/",
+      "package_url": "https://pypi.org/project/urllib3/2.8.1/",
       "licenses": [
         {
-          "file": "urllib3-2.7.0-01-LICENSE.txt.txt",
+          "file": "urllib3-2.8.1-01-LICENSE.txt.txt",
           "sha256": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
           "size_bytes": 1093,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "urllib3-2.7.0.dist-info/licenses/LICENSE.txt"
+              "distribution_path": "urllib3-2.8.1.dist-info/licenses/LICENSE.txt"
             }
           ]
         }
