@@ -18,6 +18,27 @@
 5. 核对软件许可、第三方原文及服务口径。经营者已决定本轮不执行真实行情和实际 AI Host 验收，相关状态明确记录为未执行；客户交付后的验收按订单独立进行。私人授权文件由经营者自行保管。
 6. 完成审核和本地提交；获准后才推送提交、创建/推送新 tag 并发布。不得因本地验证通过而自动推送。
 
+## 依赖审计覆盖核验
+
+解析式审计成功不等于每一条固定版本都被查询过。2026-12-24 在 pip-audit 2.10.1 的本地 Linux 复核中，解析式发行约束报告返回 99 个依赖，但未列出文件中明确固定的 `packaging`、`setuptools` 和 `wheel`；原始与修正后的报告甚至完全相同。逐条查询则发现原 `setuptools==84.0.0` 的 [GHSA-xmj3-9gf7-h52w](https://github.com/pypa/setuptools/security/advisories/GHSA-xmj3-9gf7-h52w)。这并不证明项目中已发生攻击。
+
+在最终源码提交的隔离环境中，保留现有解析式依赖审计、真实平台安装与运行时闭包检查；再执行以下**额外的、只针对固定版本的审计**，检查每一条约束是否获得无漏洞报告。后者不探索传递依赖，不能替代前者；两个约束文件都须核对。示例为 Bash，在源码仓库根目录运行（核验脚本仅供维护者使用，不属于客户 wheel 的四个验收工具）：
+
+```bash
+set -e
+report_dir="$(mktemp -d)"
+for constraints in constraints-release.txt constraints-windows-py313.txt; do
+    report="$report_dir/${constraints%.txt}.json"
+    audit_status=0
+    python -m pip_audit --strict --no-deps --disable-pip \
+        -r "$constraints" --format=json > "$report" || audit_status=$?
+    python -m scripts.verify_audit_coverage "$constraints" "$report" \
+        --audit-exit-code "$audit_status"
+done
+```
+
+核验器只验证这一份刚生成的 JSON 是否与指定约束的包名和确切版本一一对应；缺失、额外、重复、错版本、跳过、漏洞、无效 JSON 或审计非零退出均不得记为通过。保留报告、退出码、约束与报告 SHA256、pip-audit 版本和源码提交；不要复用旧报告或把网络错误当成无漏洞。查询结果只代表当时被查询的公告库；新版本还需核对上游公告与实际运行环境。此检查没有改变标签工作流，也不代表 Windows、Codex 客户端或正式发行验收通过。
+
 ## 标签工作流
 
 `build-and-audit` 在 Linux 校验版本、非 live 测试、许可证附件与依赖审计，只构建一次 wheel/sdist。此阶段的 SBOM 仅描述构建环境，用于过渡制品校验；保存名为 `release-build-<commit-sha>` 的 artifact，保留 90 天。
