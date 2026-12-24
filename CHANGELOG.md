@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Updated the pinned OpenTelemetry API to 1.45.2 for trace-context parsing advisories [GHSA-mf5v-w3w3-f6cg](https://github.com/open-telemetry/opentelemetry-python/security/advisories/GHSA-mf5v-w3w3-f6cg) and [GHSA-xcq7-p3pf-p88h](https://github.com/open-telemetry/opentelemetry-python/security/advisories/GHSA-xcq7-p3pf-p88h), with synchronized original license evidence. This does not update the previously published 0.2.3 package or other dependency pins.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

@@ -1,6 +1,6 @@
 # 第三方依赖版权与许可证说明
 
-核对日期：2026-09-07。适用 cn-stock-mcp 0.2.3 的 Windows CPython 3.13 固定运行时。
+基线核对日期：2026-09-07。适用当前源码的 Windows CPython 3.13 固定运行时；已发布 0.2.3 的原核对记录保持不变。当前候选仅更新 opentelemetry-api 至 1.45.2，原生 Windows 发行验收尚未执行。
 
 本项目核心代码采用 MIT。下面的依赖分别受各自许可证约束；它们的代码许可不授予股票、行情或其他数据内容的使用权。数据用途限制见 [数据权限核对](DATA_RIGHTS_REGISTER.md)。
 
@@ -58,7 +58,7 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [mini-racer](https://pypi.org/project/mini-racer/0.14.1/) | 0.14.1 | ISC | [1](../third_party_licenses/mini-racer-0.14.1-01-AUTHORS.md.txt)、[2](../third_party_licenses/mini-racer-0.14.1-02-LICENSE.txt) |
 | [numpy](https://pypi.org/project/numpy/2.5.2/) | 2.5.2 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | [1](../third_party_licenses/numpy-2.5.2-01-LICENSE.txt.txt)、[2](../third_party_licenses/numpy-2.5.2-02-LICENSE.txt.txt)、[3](../third_party_licenses/numpy-2.5.2-03-COPYING.txt)、[4](../third_party_licenses/numpy-2.5.2-04-LICENSE.txt)、[5](../third_party_licenses/numpy-2.5.2-05-dragon4_LICENSE.txt.txt)、[6](../third_party_licenses/numpy-2.5.2-06-LICENSE.md.txt)、[7](../third_party_licenses/numpy-2.5.2-07-LICENSE.txt)、[8](../third_party_licenses/numpy-2.5.2-08-LICENSE.md.txt)、[9](../third_party_licenses/numpy-2.5.2-09-LICENSE.txt.txt)、[10](../third_party_licenses/numpy-2.5.2-10-LICENSE.txt)、[11](../third_party_licenses/numpy-2.5.2-11-LICENSE.md.txt)、[12](../third_party_licenses/numpy-2.5.2-12-LICENSE.md.txt)、[13](../third_party_licenses/numpy-2.5.2-13-LICENSE.md.txt)、[14](../third_party_licenses/numpy-2.5.2-14-LICENSE.md.txt)、[15](../third_party_licenses/numpy-2.5.2-15-LICENSE.md.txt)、[16](../third_party_licenses/numpy-2.5.2-16-LICENSE.md.txt)、[17](../third_party_licenses/numpy-2.5.2-17-LICENSE.md.txt) |
 | [openpyxl](https://pypi.org/project/openpyxl/3.1.5/) | 3.1.5 | MIT | [1](../third_party_licenses/openpyxl-3.1.5-01-LICENCE.rst.txt) |
-| [opentelemetry-api](https://pypi.org/project/opentelemetry-api/1.44.0/) | 1.44.0 | Apache-2.0 | [1](../third_party_licenses/opentelemetry-api-1.44.0-01-LICENSE.txt) |
+| [opentelemetry-api](https://pypi.org/project/opentelemetry-api/1.45.2/) | 1.45.2 | Apache-2.0 | [1](../third_party_licenses/opentelemetry-api-1.45.2-01-LICENSE.txt) |
 | [orjson](https://pypi.org/project/orjson/3.11.9/) | 3.11.9 | MPL-2.0 AND (Apache-2.0 OR MIT) | [1](../third_party_licenses/orjson-3.11.9-01-LICENSE-APACHE.txt)、[2](../third_party_licenses/orjson-3.11.9-02-LICENSE-MIT.txt)、[3](../third_party_licenses/orjson-3.11.9-03-LICENSE-MPL-2.0.txt) |
 | [packaging](https://pypi.org/project/packaging/26.3/) | 26.3 | Apache-2.0 OR BSD-2-Clause | [1](../third_party_licenses/packaging-26.3-01-LICENSE.txt)、[2](../third_party_licenses/packaging-26.3-02-LICENSE.APACHE.txt)、[3](../third_party_licenses/packaging-26.3-03-LICENSE.BSD.txt) |
 | [pandas](https://pypi.org/project/pandas/3.0.5/) | 3.0.5 | BSD 3-Clause License | [1](../third_party_licenses/pandas-3.0.5-01-LICENSE.txt) |

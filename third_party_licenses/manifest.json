@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "55ec1a278178112b778c2c41be97f55cd6cfcc6b9d634fca1f7d9b7412fe433e",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -1059,21 +1059,21 @@
     },
     {
       "name": "opentelemetry-api",
-      "version": "1.44.0",
+      "version": "1.45.2",
       "declared_license": "Apache-2.0",
       "license_expression": "Apache-2.0",
       "metadata_license": null,
       "license_classifiers": [],
-      "package_url": "https://pypi.org/project/opentelemetry-api/1.44.0/",
+      "package_url": "https://pypi.org/project/opentelemetry-api/1.45.2/",
       "licenses": [
         {
-          "file": "opentelemetry-api-1.44.0-01-LICENSE.txt",
+          "file": "opentelemetry-api-1.45.2-01-LICENSE.txt",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
           "size_bytes": 11357,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "opentelemetry_api-1.44.0.dist-info/licenses/LICENSE"
+              "distribution_path": "opentelemetry_api-1.45.2.dist-info/licenses/LICENSE"
             }
           ]
         }
