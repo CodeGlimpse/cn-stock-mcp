@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "8147d277a35edd4a410946468313f94824301440d362b43d5e9dafe428313366",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -1320,32 +1320,32 @@
     },
     {
       "name": "pyjwt",
-      "version": "2.13.0",
+      "version": "2.15.0",
       "declared_license": "MIT",
       "license_expression": "MIT",
       "metadata_license": null,
       "license_classifiers": [],
-      "package_url": "https://pypi.org/project/pyjwt/2.13.0/",
+      "package_url": "https://pypi.org/project/pyjwt/2.15.0/",
       "licenses": [
         {
-          "file": "pyjwt-2.13.0-01-AUTHORS.rst.txt",
+          "file": "pyjwt-2.15.0-01-AUTHORS.rst.txt",
           "sha256": "925ce43461029eedbf558ec0b7cf7fc4b045def5120ebb97937c70814071cf07",
           "size_bytes": 322,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "pyjwt-2.13.0.dist-info/licenses/AUTHORS.rst"
+              "distribution_path": "pyjwt-2.15.0.dist-info/licenses/AUTHORS.rst"
             }
           ]
         },
         {
-          "file": "pyjwt-2.13.0-02-LICENSE.txt",
+          "file": "pyjwt-2.15.0-02-LICENSE.txt",
           "sha256": "797a7a20231d4c433e9f1911db1731d06b5828b98f499819a034f7c0f56f5ce5",
           "size_bytes": 1085,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "pyjwt-2.13.0.dist-info/licenses/LICENSE"
+              "distribution_path": "pyjwt-2.15.0.dist-info/licenses/LICENSE"
             }
           ]
         }

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Updated the pinned PyJWT dependency to 2.15.0 for the upstream [2.14.0 and 2.15.0 security fixes](https://pyjwt.readthedocs.io/en/stable/changelog.html), including [GHSA-42vr-xj54-vc7v](https://github.com/jpadilla/pyjwt/security/advisories/GHSA-42vr-xj54-vc7v) and [GHSA-x33g-cr3x-6449](https://github.com/jpadilla/pyjwt/security/advisories/GHSA-x33g-cr3x-6449). Original license and authorship notices are synchronized. Previously published artifacts and the stdio authentication boundary are unchanged.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

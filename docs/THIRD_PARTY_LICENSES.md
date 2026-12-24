@@ -67,7 +67,7 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [pydantic-core](https://pypi.org/project/pydantic-core/2.46.4/) | 2.46.4 | MIT | [1](../third_party_licenses/pydantic-core-2.46.4-01-LICENSE.txt) |
 | [pydantic-settings](https://pypi.org/project/pydantic-settings/2.15.0/) | 2.15.0 | MIT | [1](../third_party_licenses/pydantic-settings-2.15.0-01-LICENSE.txt) |
 | [pygments](https://pypi.org/project/pygments/2.20.0/) | 2.20.0 | BSD-2-Clause | [1](../third_party_licenses/pygments-2.20.0-01-AUTHORS.txt)、[2](../third_party_licenses/pygments-2.20.0-02-LICENSE.txt) |
-| [pyjwt](https://pypi.org/project/pyjwt/2.13.0/) | 2.13.0 | MIT | [1](../third_party_licenses/pyjwt-2.13.0-01-AUTHORS.rst.txt)、[2](../third_party_licenses/pyjwt-2.13.0-02-LICENSE.txt) |
+| [pyjwt](https://pypi.org/project/pyjwt/2.15.0/) | 2.15.0 | MIT | [1](../third_party_licenses/pyjwt-2.15.0-01-AUTHORS.rst.txt)、[2](../third_party_licenses/pyjwt-2.15.0-02-LICENSE.txt) |
 | [python-dateutil](https://pypi.org/project/python-dateutil/2.9.0.post0/) | 2.9.0.post0 | Dual License | [1](../third_party_licenses/python-dateutil-2.9.0.post0-01-LICENSE.txt) |
 | [python-dotenv](https://pypi.org/project/python-dotenv/1.2.2/) | 1.2.2 | BSD-3-Clause | [1](../third_party_licenses/python-dotenv-1.2.2-01-LICENSE.txt) |
 | [python-multipart](https://pypi.org/project/python-multipart/0.0.32/) | 0.0.32 | Apache-2.0 | [1](../third_party_licenses/python-multipart-0.0.32-01-LICENSE.txt.txt) |
