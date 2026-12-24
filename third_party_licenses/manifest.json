@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "85af0d2c53cee542065230e948a03bfdcb6867dfc77f2aeadee5ee2210fd79af",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -488,23 +488,23 @@
     },
     {
       "name": "httpcore2",
-      "version": "2.10.0",
+      "version": "2.18.0",
       "declared_license": "BSD-3-Clause",
       "license_expression": "BSD-3-Clause",
       "metadata_license": null,
       "license_classifiers": [
         "License :: OSI Approved :: BSD License"
       ],
-      "package_url": "https://pypi.org/project/httpcore2/2.10.0/",
+      "package_url": "https://pypi.org/project/httpcore2/2.18.0/",
       "licenses": [
         {
-          "file": "httpcore2-2.10.0-01-LICENSE.md.txt",
+          "file": "httpcore2-2.18.0-01-LICENSE.md.txt",
           "sha256": "c4df125c807b0613501e943a5c92496dd11d2c16604ce396097a8dde396304d9",
           "size_bytes": 1599,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "httpcore2-2.10.0.dist-info/licenses/LICENSE.md"
+              "distribution_path": "httpcore2-2.18.0.dist-info/licenses/LICENSE.md"
             }
           ]
         }
@@ -536,23 +536,23 @@
     },
     {
       "name": "httpx2",
-      "version": "2.10.0",
+      "version": "2.18.0",
       "declared_license": "BSD-3-Clause",
       "license_expression": "BSD-3-Clause",
       "metadata_license": null,
       "license_classifiers": [
         "License :: OSI Approved :: BSD License"
       ],
-      "package_url": "https://pypi.org/project/httpx2/2.10.0/",
+      "package_url": "https://pypi.org/project/httpx2/2.18.0/",
       "licenses": [
         {
-          "file": "httpx2-2.10.0-01-LICENSE.md.txt",
+          "file": "httpx2-2.18.0-01-LICENSE.md.txt",
           "sha256": "7e7d6dbaf7fe160d39fd6e84fd02c33cab96bcbea34d36998d545bceb4a19c30",
           "size_bytes": 1589,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "httpx2-2.10.0.dist-info/licenses/LICENSE.md"
+              "distribution_path": "httpx2-2.18.0.dist-info/licenses/LICENSE.md"
             }
           ]
         }

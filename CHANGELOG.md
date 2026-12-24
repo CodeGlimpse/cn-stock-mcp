@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Updated the pinned HTTPX2 and its exactly matched HTTPcore2 dependency to 2.18.0 for HTTPX2 advisories [GHSA-8xx6-hgc6-gc2m](https://github.com/pydantic/httpx2/security/advisories/GHSA-8xx6-hgc6-gc2m), [GHSA-h4x7-gw46-3wm6](https://github.com/pydantic/httpx2/security/advisories/GHSA-h4x7-gw46-3wm6), [GHSA-pf96-p4fj-6566](https://github.com/pydantic/httpx2/security/advisories/GHSA-pf96-p4fj-6566), [GHSA-5r6f-m46c-mphm](https://github.com/pydantic/httpx2/security/advisories/GHSA-5r6f-m46c-mphm), [GHSA-3w8q-h8jv-vvhw](https://github.com/pydantic/httpx2/security/advisories/GHSA-3w8q-h8jv-vvhw), and [GHSA-9333-m6rv-gmq9](https://github.com/pydantic/httpx2/security/advisories/GHSA-9333-m6rv-gmq9), with synchronized original license evidence. The separate HTTPX package and previously published artifacts are unchanged.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

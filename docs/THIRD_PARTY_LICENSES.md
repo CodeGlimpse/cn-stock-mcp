@@ -43,9 +43,9 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [h11](https://pypi.org/project/h11/0.16.0/) | 0.16.0 | MIT | [1](../third_party_licenses/h11-0.16.0-01-LICENSE.txt.txt) |
 | [html5lib](https://pypi.org/project/html5lib/1.1/) | 1.1 | MIT License | [1](../third_party_licenses/html5lib-1.1-01-LICENSE.txt) |
 | [httpcore](https://pypi.org/project/httpcore/1.0.9/) | 1.0.9 | BSD-3-Clause | [1](../third_party_licenses/httpcore-1.0.9-01-LICENSE.md.txt) |
-| [httpcore2](https://pypi.org/project/httpcore2/2.10.0/) | 2.10.0 | BSD-3-Clause | [1](../third_party_licenses/httpcore2-2.10.0-01-LICENSE.md.txt) |
+| [httpcore2](https://pypi.org/project/httpcore2/2.18.0/) | 2.18.0 | BSD-3-Clause | [1](../third_party_licenses/httpcore2-2.18.0-01-LICENSE.md.txt) |
 | [httpx](https://pypi.org/project/httpx/0.28.1/) | 0.28.1 | BSD-3-Clause | [1](../third_party_licenses/httpx-0.28.1-01-LICENSE.md.txt) |
-| [httpx2](https://pypi.org/project/httpx2/2.10.0/) | 2.10.0 | BSD-3-Clause | [1](../third_party_licenses/httpx2-2.10.0-01-LICENSE.md.txt) |
+| [httpx2](https://pypi.org/project/httpx2/2.18.0/) | 2.18.0 | BSD-3-Clause | [1](../third_party_licenses/httpx2-2.18.0-01-LICENSE.md.txt) |
 | [idna](https://pypi.org/project/idna/3.18/) | 3.18 | BSD-3-Clause | [1](../third_party_licenses/idna-3.18-01-LICENSE.md.txt) |
 | [jsonpath](https://pypi.org/project/jsonpath/0.82.2/) | 0.82.2 | MIT | [1](../third_party_licenses/jsonpath-0.82.2-01-jsonpath.py-license-header.txt) |
 | [jsonschema](https://pypi.org/project/jsonschema/4.26.0/) | 4.26.0 | MIT | [1](../third_party_licenses/jsonschema-4.26.0-01-COPYING.txt) |
