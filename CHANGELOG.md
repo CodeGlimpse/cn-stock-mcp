@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Updated the pinned Windows CA bundle (certifi 2026.10.19) for [GHSA-6q48-6c7w-9gw2](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2) and synchronized the original license notice. The published 0.2.3 package and other dependency pins are unchanged.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

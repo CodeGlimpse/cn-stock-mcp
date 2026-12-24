@@ -1,6 +1,6 @@
 # 第三方依赖版权与许可证说明
 
-核对日期：2026-09-07。适用 cn-stock-mcp 0.2.3 的 Windows CPython 3.13 固定运行时。
+基线核对日期：2026-09-07。适用当前源码的 Windows CPython 3.13 固定运行时；已发布 0.2.3 的原核对记录保持不变。当前候选仅更新 certifi 至 2026.10.19，原生 Windows 发行验收尚未执行。
 
 本项目核心代码采用 MIT。下面的依赖分别受各自许可证约束；它们的代码许可不授予股票、行情或其他数据内容的使用权。数据用途限制见 [数据权限核对](DATA_RIGHTS_REGISTER.md)。
 
@@ -31,7 +31,7 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [attrs](https://pypi.org/project/attrs/26.1.0/) | 26.1.0 | MIT | [1](../third_party_licenses/attrs-26.1.0-01-LICENSE.txt) |
 | [beautifulsoup4](https://pypi.org/project/beautifulsoup4/4.15.0/) | 4.15.0 | MIT License | [1](../third_party_licenses/beautifulsoup4-4.15.0-01-AUTHORS.txt)、[2](../third_party_licenses/beautifulsoup4-4.15.0-02-LICENSE.txt) |
 | [cachetools](https://pypi.org/project/cachetools/7.1.7/) | 7.1.7 | MIT | [1](../third_party_licenses/cachetools-7.1.7-01-LICENSE.txt) |
-| [certifi](https://pypi.org/project/certifi/2026.7.22/) | 2026.7.22 | MPL-2.0 | [1](../third_party_licenses/certifi-2026.7.22-01-LICENSE.txt) |
+| [certifi](https://pypi.org/project/certifi/2026.10.19/) | 2026.10.19 | MPL-2.0 | [1](../third_party_licenses/certifi-2026.10.19-01-LICENSE.txt) |
 | [cffi](https://pypi.org/project/cffi/2.1.1/) | 2.1.1 | MIT-0 | [1](../third_party_licenses/cffi-2.1.1-01-LICENSE.txt) |
 | [charset-normalizer](https://pypi.org/project/charset-normalizer/3.5.0/) | 3.5.0 | MIT | [1](../third_party_licenses/charset-normalizer-3.5.0-01-LICENSE.txt) |
 | [click](https://pypi.org/project/click/8.4.2/) | 8.4.2 | BSD-3-Clause | [1](../third_party_licenses/click-8.4.2-01-LICENSE.txt.txt) |
