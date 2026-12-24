@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Updated Soup Sieve in the Windows CPython 3.13 constraints to 4.1.6 (Python 3.11.5+ required by that dependency) for upstream selector and document-handling advisories ([GHSA-5c98-gc4v-vm2w](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-5c98-gc4v-vm2w), [GHSA-6c29-59v4-26r3](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-6c29-59v4-26r3), [GHSA-3f94-v2f2-4x3g](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-3f94-v2f2-4x3g), [GHSA-624v-2mmw-6jvq](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-624v-2mmw-6jvq), [GHSA-gcq2-p324-qj2v](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-gcq2-p324-qj2v), [GHSA-crc3-r666-fwc8](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-crc3-r666-fwc8), [GHSA-98qm-p6jx-5wj2](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-98qm-p6jx-5wj2), [GHSA-f3mv-fm3p-593v](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-f3mv-fm3p-593v), [GHSA-mmhr-3c5m-f64f](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-mmhr-3c5m-f64f), [GHSA-7g44-g9rc-x53w](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-7g44-g9rc-x53w), [GHSA-4j63-6c4x-wfg4](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-4j63-6c4x-wfg4), [GHSA-6655-6qjp-jx7x](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-6655-6qjp-jx7x)), with synchronized original license evidence. This does not update previously published artifacts or other dependency pins.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

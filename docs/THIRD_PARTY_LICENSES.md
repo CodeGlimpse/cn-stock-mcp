@@ -78,7 +78,7 @@ wheel / sdist 包含 cn-stock-mcp 自身代码、文档、可选 Skill 和本页
 | [rpds-py](https://pypi.org/project/rpds-py/2026.6.3/) | 2026.6.3 | MIT | [1](../third_party_licenses/rpds-py-2026.6.3-01-LICENSE.txt) |
 | [shellingham](https://pypi.org/project/shellingham/1.5.4/) | 1.5.4 | ISC License | [1](../third_party_licenses/shellingham-1.5.4-01-LICENSE.txt) |
 | [six](https://pypi.org/project/six/1.17.0/) | 1.17.0 | MIT | [1](../third_party_licenses/six-1.17.0-01-LICENSE.txt) |
-| [soupsieve](https://pypi.org/project/soupsieve/2.9.2/) | 2.9.2 | MIT | [1](../third_party_licenses/soupsieve-2.9.2-01-LICENSE.md.txt) |
+| [soupsieve](https://pypi.org/project/soupsieve/4.1.6/) | 4.1.6 | MIT | [1](../third_party_licenses/soupsieve-4.1.6-01-LICENSE.md.txt) |
 | [sse-starlette](https://pypi.org/project/sse-starlette/3.4.8/) | 3.4.8 | BSD-3-Clause | [1](../third_party_licenses/sse-starlette-3.4.8-01-AUTHORS.txt)、[2](../third_party_licenses/sse-starlette-3.4.8-02-LICENSE.txt) |
 | [starlette](https://pypi.org/project/starlette/1.6.0/) | 1.6.0 | BSD-3-Clause | [1](../third_party_licenses/starlette-1.6.0-01-LICENSE.md.txt) |
 | [tabulate](https://pypi.org/project/tabulate/0.10.0/) | 0.10.0 | MIT | [1](../third_party_licenses/tabulate-0.10.0-01-LICENSE.txt) |

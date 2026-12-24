@@ -73,7 +73,7 @@ rich==15.0.0
 rpds-py==2026.6.3
 shellingham==1.5.4
 six==1.17.0
-soupsieve==2.9.2
+soupsieve==4.1.6
 sse-starlette==3.4.8
 starlette==1.6.0
 tabulate==0.10.0

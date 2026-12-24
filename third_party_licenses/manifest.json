@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "01a1160d34bf40b325136f8b1b2aa6058ffbc3c5ab9cc768b164bcd0f3ca99f9",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
@@ -1704,23 +1704,23 @@
     },
     {
       "name": "soupsieve",
-      "version": "2.9.2",
+      "version": "4.1.6",
       "declared_license": "MIT",
       "license_expression": "MIT",
       "metadata_license": null,
       "license_classifiers": [
         "License :: OSI Approved :: MIT License"
       ],
-      "package_url": "https://pypi.org/project/soupsieve/2.9.2/",
+      "package_url": "https://pypi.org/project/soupsieve/4.1.6/",
       "licenses": [
         {
-          "file": "soupsieve-2.9.2-01-LICENSE.md.txt",
+          "file": "soupsieve-4.1.6-01-LICENSE.md.txt",
           "sha256": "76a0acdb98c3a63681e20b6f096699ef8cad5fb35d56eef8387e0fa71d797a9a",
           "size_bytes": 1096,
           "origins": [
             {
               "type": "installed_distribution",
-              "distribution_path": "soupsieve-2.9.2.dist-info/licenses/LICENSE.md"
+              "distribution_path": "soupsieve-4.1.6.dist-info/licenses/LICENSE.md"
             }
           ]
         }
