@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Removed the unused filelock and msgpack Windows constraints: neither is in the supported runtime dependency graph. Actual runtime pins and license notices are unchanged; release dependency auditing remains enabled.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed

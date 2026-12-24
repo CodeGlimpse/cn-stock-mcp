@@ -2,7 +2,7 @@
   "schema": "cn_stock_third_party_licenses_v1",
   "review_date": "2026-09-07",
   "scope": "Pinned Windows CPython 3.13 runtime; original notices only, no dependency implementations",
-  "constraints_sha256": "99bdb1f0ae4c89b36569147e62aaaa72ef35ba9dcee71160e7356fdabce40cf7",
+  "constraints_sha256": "73a194830bab61a8cd4148c08c72cff603f2b4170e59fb1cef532d59b803bb59",
   "package_count": 69,
   "notice_file_count": 109,
   "packages": [
