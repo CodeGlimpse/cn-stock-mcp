@@ -37,11 +37,11 @@ class StockScreenUseCase:
         descending = request.descending
         top_n = request.top_n
 
-        # Fetch full spot data (cached)
+        # Apply the same provider policy to both cached and fresh spot data.
+        provider = self.router.get_provider("akshare")
         cache_key = "screen:spot_all"
         raw_rows = self.spot_cache.get(cache_key)
         if raw_rows is None:
-            provider = self.router.get_provider("akshare")
             raw_rows = provider.get_a_share_spot_all()
             self.spot_cache.set(cache_key, raw_rows)
 

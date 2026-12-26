@@ -25,7 +25,7 @@
 | 真实 Codex 验收 | 本轮按用户决定不执行，未形成实际客户端结果 | 版本、标准用户环境、10 工具、实际问答、恢复步骤记录 |
 | 0.2.3 制品与公开安装 | 已发布；最终 CI 与 Windows 公开包新建虚拟环境安装检查通过 | `pip check`、69 项依赖闭包、10 工具目录及离线 stdio 通过；未包含真实行情或实际 Host 测试 |
 | 售后与退款规则 | 已按用户决定同步 | [COMMERCIAL_DELIVERY_TEMPLATE.md](COMMERCIAL_DELIVERY_TEMPLATE.md) |
-| 软件与依赖许可 | 核心 MIT、69 项运行依赖的 109 份原文及完整性验证已整理 | [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) |
+| 软件与依赖许可 | 已发布 0.2.3：核心 MIT、69 项运行依赖的 109 份原文及完整性验证已整理；候选变更另验收 | [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) |
 | 数据使用边界 | 已核对公开资料；经营者自行保管其授权文件，项目不收录私人协议 | [DATA_RIGHTS_REGISTER.md](DATA_RIGHTS_REGISTER.md)，不将本次工作表述为代审私人授权范围 |
 
 本轮按用户决定不执行真实行情和实际 AI Host 验收，不以此阻塞免费代码发行，也不记录为通过。客户验收在每笔服务交付后按订单进行；配置文档、离线检查和实际查询结果分别记录。

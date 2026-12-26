@@ -5255,6 +5255,8 @@ Input schema：
 
 Generate a review summary for a stock on a trade date or over a date range.
 
+Relative strength is the difference between close-to-close percentage returns over matching observed dates. If either endpoint is missing, conflicting or unusable, relative strength is null and is omitted from the summary. The standalone stock and benchmark returns are separate from the comparison basis; use `benchmark.comparison` for the endpoint dates, status, and close-to-close returns. Matching endpoints do not imply complete data between them.
+
 Provider mode: `composite`; providers: `akshare, zhitu`
 
 最小示例：

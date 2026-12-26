@@ -16,7 +16,28 @@ $constraints = Join-Path (Split-Path $docs -Parent) "constraints-windows-py313.t
 & $python (Join-Path $tools "verify_runtime_constraints.py") $constraints --installed
 ```
 
-`verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应，不访问行情，不能证明有效数据可用。单元测试中的成功响应使用固定样本，也不能充当真实数据证据。
+已发布的 0.2.3 安装包可以用 `verify_mcp_stdio.py` 检查 initialize、工具数量与 INVALID_ARGUMENT 错误响应。单看数量不能确认零售工具名单；单元测试中的固定样本也不能充当真实行情证据。
+
+### 无 Token 的实际工具目录检查
+
+从包含以下选项的源码版本构建的安装包，可以在填 Token 之前运行这项检查（已发布的 0.2.3 安装包不包含该选项）：
+
+```powershell
+$acceptance = Join-Path $tools "verify_retail_acceptance.py"
+& $python $acceptance --command $mcpExe --expected-version 0.2.3 --offline-registry
+```
+
+这里只启动一个临时的 `retail_v1_preview` 进程，关闭两种提供方，核对版本和一个完整、无后续分页的 10 工具名单。拒绝 `--config`、`--report`、`--timeout`、`--zhitu-budget` 及其他模式，报告输出到终端。不调用工具、不访问行情，也不检查客户现有配置。报告以 `mode: mcp_stdio_offline_registry` 标记，`provider_acceptance` 与 `host_acceptance` 均为 `NOT_RUN`。退出 0 仅表示版本和名单一致，退出 1 表示不符，退出 3 表示该检查无法完成。
+
+### 无 Token 的合成响应演练
+
+此选项仅在包含此功能的源码版本或其构建产物中可用，已发布的 0.2.3 安装包不包含。使用源码中的脚本，或在已安装版本中使用本页上面的工具路径：
+
+```powershell
+& $python (Join-Path $tools "verify_retail_acceptance.py") --offline-replay
+```
+
+必须单独使用 `--offline-replay`。它不启动 MCP 服务、不读取配置、不访问提供方，也不写报告文件；只在终端显示七个合成案例的判定，包括完整、过期、新鲜度未知（无日期或仍带日期）、错误证券和提供方超时。退出 0 表示七个判定符合预期，包括错误样本被标记为 FAIL、超时被标记为 BLOCKED；退出 1 表示分类不符合预期。报告中的 `mode: offline_synthetic_replay` 区别于真实查询；`host_acceptance` 与 `provider_acceptance` 均为 `NOT_RUN`。它不能代替上面的版本与协议检查，也不证明真实行情、故障回退或 Codex 已通过。
 
 ## 2. 先展示真实查询计划
 
@@ -26,22 +47,22 @@ $acceptance = Join-Path $tools "verify_retail_acceptance.py"
 & $python $acceptance --command $mcpExe --config $configPath --expected-version 0.2.3
 ```
 
-不加 `--run-live` 时只输出计划，不启动服务、不读取配置、不访问上游。确认客户自己的 Token 已手动配置，并获得本次真实请求授权后才能执行下一节。
+不选择任何验收模式时只输出计划，不启动服务、不读取配置、不访问上游。确认客户自己的 Token 已手动配置，并获得本次真实请求授权后才能执行下一节。
 
 | 顺序 | 工具 | 样本与限制 |
 | --- | --- | --- |
-| 1 | trading_calendar | 最近 5 个交易日，取得真实查询日期与交易时段 |
+| 1 | trading_calendar | 按上海时区当前日期查询最近 5 个交易日，核对交易时段与已完成交易日 |
 | 2 | stock_search | 平安银行，最多 5 项 |
 | 3 | stock_quote | 000001.SZ，一只股票 |
 | 4 | stock_history | 000001.SZ，日线 5 条，AKShare |
 | 5 | stock_snapshot | 一只股票，仅行情和 5 条日线，30 秒等待预算 |
-| 6 | stock_review | 一只股票，使用步骤 1 的最近交易日 |
+| 6 | stock_review | 一只股票，使用步骤 1 核验的最近已完成交易日 |
 | 7 | watchlist_review | 一只股票，top_n=1 |
 | 8 | market_brief | close 简报，top_n=3，不包含股池 |
 | 9 | hot_theme_tracker | 自动取 2 个一级行业，每行业最多 2 个成员，不包含股池 |
 | 10 | sector_review | 使用步骤 9 的一个真实行业名，最多 2 个成员 |
 
-总共最多 10 次顺序 MCP 工具调用；任何非 PASS 结果停止后续调用，不自动重试。不暴露 full 档工具，也不预设行业名。单次 MCP 等待默认 60 秒；超时关闭本次子进程。第三方同步调用在取消前可能仍消耗请求。
+总共最多 10 次顺序 MCP 工具调用；任何非 PASS 结果停止后续调用，不自动重试。同时收到文本和结构化结果时，两者必须表达同一份 JSON；内容冲突记为 `MCP_RESPONSE_CHANNEL_MISMATCH`，文本无法解析、文本 JSON 对象键重复或任一响应通道存在非有限数值记为 `INVALID_MCP_RESPONSE`。只有一种结果时仍按原有规则验收；结构化结果已由 SDK 解码，无法凭它恢复原始 JSON 重复键。列表记录必须为对象，摘要必须为字符串；空白摘要或缺少必要数据仍判为 PARTIAL。固定证券样本必须与请求身份一致（包括明确的交易所；不能仅凭六位代码推断）。搜索结果至少包含目标股票，单股查询不能返回其他股票或多条证券记录；否则记为 `SAMPLE_IDENTITY_MISMATCH`。除证券搜索外，即使有日期，未知新鲜度或 `freshness_unknown` 也只能判为 PARTIAL。报告不保存两份原文。不暴露 full 档工具，也不预设行业名。单次 MCP 等待默认 60 秒；超时关闭本次子进程。第三方同步调用在取消前可能仍消耗请求。
 
 ## 3. 执行与保存报告
 
@@ -65,6 +86,8 @@ $report = Join-Path $reports "retail-0.2.3-$stamp.json"
 | PARTIAL | 2 | 部分缺失、空数据、旧数据、来源或时间无法核验；保留报告，人工复核后决定补测 |
 | FAIL | 1 | 协议、版本、工具集或数据契约不符；停止并定位 |
 | BLOCKED | 3 | 配置/程序缺失、连接、Token、额度、上游或超时阻塞；记录未执行项，处理后另开一份报告 |
+
+首个日历调用必须明确查询上海时区的当前日期，并核对返回的当前日期、查询日期、交易时段及最近已完成交易日。开盘前、盘中和午休不将当日视为已完成；日期不一致、跨日或缺少可信时段证据时停止验收，不继续调用其他工具。
 
 计划模式本身退出 0 只表示计划生成成功，其报告状态仍是 BLOCKED。周末、节假日的 `aged_data` 也会保守标成 PARTIAL；结合最近交易日、数据时间和交易时段人工核验，不把服务端观察时间当作行情时间。部分成功不是自动通过，不循环重试以凑够成功次数。
 
