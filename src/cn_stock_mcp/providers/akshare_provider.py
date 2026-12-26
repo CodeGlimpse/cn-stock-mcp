@@ -100,7 +100,17 @@ class AKShareProvider:
             failure_threshold=getattr(self.settings, "capital_flow_circuit_failure_threshold", 3),
             reset_seconds=getattr(self.settings, "capital_flow_circuit_reset_seconds", 60),
         )
-        self.last_capital_flow_meta: dict[str, object] = {}
+        # A provider is shared across MCP workers; each worker reads the
+        # provenance of the synchronous capital-flow call it just completed.
+        self._capital_flow_state = local()
+
+    @property
+    def last_capital_flow_meta(self) -> dict[str, object]:
+        return dict(getattr(self._capital_flow_state, "last_meta", {}))
+
+    @last_capital_flow_meta.setter
+    def last_capital_flow_meta(self, metadata: dict[str, object]) -> None:
+        self._capital_flow_state.last_meta = dict(metadata)
 
     def _require_ak(self):
         if ak is None:
@@ -797,6 +807,7 @@ class AKShareProvider:
         return code, "sz"
 
     def get_market_capital_flow(self, limit: int | None = None) -> tuple[list[CapitalFlowRecord], MarketFundFlowSummary]:
+        self.last_capital_flow_meta = {}
         lib = self._require_ak()
         endpoint = "stock_market_fund_flow"
         self.last_capital_flow_meta = {"endpoint_used": endpoint, "used_fallback_endpoint": False}
@@ -817,6 +828,7 @@ class AKShareProvider:
         return records, summary
 
     def get_individual_capital_flow(self, symbol: str, limit: int | None = None) -> list[CapitalFlowRecord]:
+        self.last_capital_flow_meta = {}
         lib = self._require_ak()
         normalized = normalize_symbol(symbol)
         code, market = self._resolve_market_code(normalized)
@@ -843,6 +855,7 @@ class AKShareProvider:
         return records
 
     def get_sector_capital_flow(self, flow_type: str = "industry") -> list[SectorFundFlowItem]:
+        self.last_capital_flow_meta = {}
         lib = self._require_ak()
         primary_endpoint = "stock_fund_flow_concept" if flow_type == "concept" else "stock_fund_flow_industry"
         fallback_endpoint = "stock_sector_fund_flow_rank"
