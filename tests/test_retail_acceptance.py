@@ -4,6 +4,8 @@ from copy import deepcopy
 from functools import partial
 import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import anyio
@@ -12,12 +14,24 @@ import pytest
 from scripts.verify_retail_acceptance import TOOLS, assess, main, new_report, request_for, run_cases
 
 
+@pytest.fixture(autouse=True)
+def fixed_market_date(monkeypatch):
+    monkeypatch.setattr("scripts.verify_retail_acceptance._current_market_date",
+                        lambda: "2026-09-06", raising=False)
+
+
 def envelope(tool="stock_quote"):
     item = {"symbol": "000001.SZ", "price": 10.5, "source": "akshare"}
     data = {
         "source": "akshare", "items": [item], "summary": "Fixture summary",
         "recent_trading_days": ["2026-09-03", "2026-09-04"],
-        "session_context": {"session_status": "post_close"},
+        "date": "2026-09-06", "is_trading_day": False,
+        "session_context": {
+            "schema": "market_session_context_v1", "timezone": "Asia/Shanghai",
+            "current_date": "2026-09-06", "query_date": "2026-09-06",
+            "is_current_date": True, "is_trading_day": False, "target_is_trading_day": False,
+            "session_status": "non_trading_day", "last_completed_trading_date": "2026-09-04",
+        },
         "latest_bar": {"close": 10.5}, "overview": {"indices": [item]},
         "index_ranking": [item],
         "themes": [{"sector_name": "银行"}, {"sector_name": "保险"}],
@@ -129,6 +143,7 @@ def test_ten_calls_resolve_calendar_and_theme_without_full_tools():
     assert report["remaining_tools"] == []
     calls = dict(session.calls)
     assert len(calls) == 10
+    assert calls["trading_calendar"]["date"] == "2026-09-06"
     assert calls["stock_review"]["trade_date"] == "2026-09-04"
     assert calls["sector_review"]["sector_name"] == "银行"
     assert report["host_acceptance"] == "NOT_RUN"
@@ -203,3 +218,314 @@ def test_live_report_cannot_overwrite_config_or_existing_evidence(tmp_path: Path
     with pytest.raises(SystemExit):
         main(["--command", str(tmp_path / "server.exe"), "--config", str(config), "--expected-version", "0.2.3", "--report", str(config), "--run-live"])
     assert config.read_text(encoding="utf-8") == "must remain unchanged"
+
+
+@pytest.mark.parametrize("status,completed", [
+    ("pre_open", "2026-09-03"), ("morning_session", "2026-09-03"),
+    ("lunch_break", "2026-09-03"), ("afternoon_session", "2026-09-03"),
+    ("post_close", "2026-09-04"),
+])
+def test_completed_session_not_merely_latest_listed_day(monkeypatch, status, completed):
+    monkeypatch.setattr("scripts.verify_retail_acceptance._current_market_date",
+                        lambda: "2026-09-04", raising=False)
+
+    class TradingDaySession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "trading_calendar":
+                data = response.structured_content["data"]
+                data.update(date="2026-09-04", is_trading_day=True)
+                data["session_context"].update(
+                    current_date="2026-09-04", query_date="2026-09-04",
+                    is_trading_day=True, target_is_trading_day=True, session_status=status,
+                    last_completed_trading_date=completed,
+                )
+            return response
+
+    session = TradingDaySession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == "PASS"
+    assert report["trade_date"] == completed
+    assert dict(session.calls)["stock_review"]["trade_date"] == completed
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("stale", "CALENDAR_NOT_CURRENT"),
+    ("no_context", "UNVERIFIED_COMPLETED_SESSION"),
+    ("inconsistent", "INCONSISTENT_COMPLETED_SESSION"),
+    ("future", "INVALID_CALENDAR_DATES"),
+    ("rollover", "CALENDAR_NOT_CURRENT"),
+])
+def test_unverified_calendar_stops_before_any_other_tool(monkeypatch, case, reason):
+    class BadCalendarSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "trading_calendar":
+                data = response.structured_content["data"]
+                if case == "stale":
+                    data["date"] = "2026-09-05"
+                    data["session_context"].update(current_date="2026-09-05", query_date="2026-09-05")
+                elif case == "no_context":
+                    data["session_context"] = {"session_status": "non_trading_day"}
+                elif case == "inconsistent":
+                    data["session_context"]["last_completed_trading_date"] = "2026-09-03"
+                elif case == "future":
+                    data["recent_trading_days"].append("2026-09-07")
+                else:
+                    monkeypatch.setattr("scripts.verify_retail_acceptance._current_market_date",
+                                        lambda: "2026-09-07", raising=False)
+            return response
+
+    session = BadCalendarSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert len(session.calls) == 1
+    assert report["status"] in {"PARTIAL", "FAIL"}
+    assert report["checks"][0]["reason"] == reason
+    assert "trade_date" not in report
+
+
+@pytest.mark.parametrize("tool,key,value", [
+    ("trading_calendar", "session_context", "invalid"),
+    ("stock_search", "items", ["invalid"]),
+    ("stock_quote", "items", [True]),
+    ("stock_history", "items", [42]),
+    ("stock_review", "latest_bar", "invalid"),
+    ("watchlist_review", "summary", ["invalid"]),
+    ("market_brief", "overview", "invalid"),
+    ("market_brief", "index_ranking", [None]),
+    ("hot_theme_tracker", "themes", ["invalid"]),
+    ("sector_review", "items", [[{}]]),
+    ("stock_snapshot", "items", [{"quote": "invalid", "history": {"items": [{"close": 10.5}]}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": "invalid"}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": {"close": 10.5}}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": [42]}}]),
+])
+def test_wrong_required_data_types_cannot_pass(tool, key, value):
+    data = envelope(tool)
+    data["data"][key] = value
+    verdict = assess(tool, data, elapsed_ms=1)
+    assert verdict == {
+        "tool": tool, "status": "FAIL", "latency_ms": 1, "reason": "INVALID_DATA_SHAPE",
+    }
+
+
+@pytest.mark.parametrize("tool,key,value", [
+    ("stock_quote", "items", []),
+    ("stock_review", "latest_bar", None),
+    ("watchlist_review", "summary", " \t "),
+    ("stock_snapshot", "items", [{"quote": None, "history": {"items": [{"close": 10.5}]}}]),
+    ("stock_snapshot", "items", [{"quote": {"price": 10.5}, "history": {"items": []}}]),
+])
+def test_absent_data_still_classifies_as_partial(tool, key, value):
+    data = envelope(tool)
+    data["data"][key] = value
+    verdict = assess(tool, data, elapsed_ms=1)
+    assert (verdict["status"], verdict["reason"]) == ("PARTIAL", "INCOMPLETE_OR_AGED_DATA")
+
+
+def test_wrong_record_shape_stops_acceptance_without_saving_payload():
+    class MalformedQuoteSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "stock_quote":
+                response.structured_content["data"]["items"] = ["MALFORMED_RAW_CONTENT"]
+            return response
+
+    session = MalformedQuoteSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert [tool for tool, _ in session.calls] == list(TOOLS[:3])
+    assert report["status"] == "FAIL"
+    assert report["checks"][-1]["reason"] == "INVALID_DATA_SHAPE"
+    assert "MALFORMED_RAW_CONTENT" not in json.dumps(report)
+
+
+def test_offline_replay_standalone_no_network_or_server(tmp_path):
+    verifier = Path(__file__).resolve().parents[1] / "scripts" / "verify_retail_acceptance.py"
+    guard = """
+import runpy
+import sys
+def block_side_effects(event, args):
+    if event.startswith(('socket.', 'subprocess.')) or event in {'os.system', 'os.exec'}:
+        raise AssertionError(event)
+    if event == 'open' and isinstance(args[0], str) and args[0].endswith(('config.json', '.env')):
+        raise AssertionError('configuration access')
+sys.addaudithook(block_side_effects)
+sys.argv = [sys.argv[1], '--offline-replay']
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    (tmp_path / "config.json").write_text("not a valid config", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", guard, str(verifier)],
+        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert not result.stderr
+    report = json.loads(result.stdout)
+    assert report == {
+        "schema": "retail_acceptance_offline_replay_v1",
+        "mode": "offline_synthetic_replay", "status": "PASS",
+        "host_acceptance": "NOT_RUN", "provider_acceptance": "NOT_RUN",
+        "checks": [
+            {"case": "complete", "expected": "PASS", "observed": "PASS", "reason": "COMPLETE_SAMPLE"},
+            {"case": "aged", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "INCOMPLETE_OR_AGED_DATA"},
+            {"case": "unknown_freshness", "expected": "PARTIAL", "observed": "PARTIAL", "reason": "UNVERIFIED_SOURCE_OR_TIME"},
+            {"case": "provider_timeout", "expected": "BLOCKED", "observed": "BLOCKED", "reason": "PROVIDER_TIMEOUT"},
+        ],
+    }
+
+
+@pytest.mark.parametrize("extra", [["--run-live"], ["--command", "/not-used"], ["--report", "/not-written"]])
+def test_offline_replay_refuses_other_options(extra):
+    with pytest.raises(SystemExit) as caught:
+        main(["--offline-replay", *extra])
+    assert caught.value.code == 2
+
+
+def test_offline_replay_exits_nonzero_if_assessor_regresses(monkeypatch, capsys):
+    from scripts import verify_retail_acceptance as verifier
+
+    monkeypatch.setattr(verifier, "assess", lambda *a, **kw: {"status": "PASS", "reason": "COMPLETE_SAMPLE"})
+    assert main(["--offline-replay"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(("wire", "status", "reason"), [
+    ("matching", "PASS", "COMPLETE_SAMPLE"),
+    ("text_only", "PASS", "COMPLETE_SAMPLE"),
+    ("contradictory", "FAIL", "MCP_RESPONSE_CHANNEL_MISMATCH"),
+    ("malformed", "FAIL", "INVALID_MCP_RESPONSE"),
+])
+def test_wire_response_channels_must_agree_when_both_are_present(wire, status, reason):
+    from mcp.types import CallToolResult, TextContent
+
+    class WireSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            value = response.structured_content
+            if wire == "contradictory":
+                text_value = json.dumps({"success": False, "error": {"error_code": "PROVIDER_TIMEOUT",
+                                                                   "message": "DO_NOT_REPORT_WIRE_PAYLOAD"}})
+            elif wire == "malformed":
+                text_value = "DO_NOT_REPORT_WIRE_PAYLOAD"
+            else:
+                text_value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            return CallToolResult(content=[TextContent(type="text", text=text_value)],
+                                  structuredContent=None if wire == "text_only" else value, isError=False)
+
+    session = WireSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == status
+    assert report["checks"][0]["reason"] == reason
+    assert len(session.calls) == (10 if status == "PASS" else 1)
+    assert "DO_NOT_REPORT_WIRE_PAYLOAD" not in json.dumps(report)
+    assert report["host_acceptance"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize(("wire", "reason"), [
+    ("duplicate_key", "INVALID_MCP_RESPONSE"),
+    ("nested_duplicate_key", "INVALID_MCP_RESPONSE"),
+    ("text_nan", "INVALID_MCP_RESPONSE"),
+    ("text_overflow", "INVALID_MCP_RESPONSE"),
+    ("structured_nan", "INVALID_MCP_RESPONSE"),
+    ("both_nan", "INVALID_MCP_RESPONSE"),
+    ("boolean_number", "MCP_RESPONSE_CHANNEL_MISMATCH"),
+])
+def test_ambiguous_or_nonfinite_json_stops_before_later_calls(wire, reason):
+    from mcp.types import CallToolResult, TextContent
+
+    class WireSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            value = response.structured_content
+            value["data"]["fixture_number"] = 1
+            text = json.dumps(value)
+            structured = value
+            if wire == "duplicate_key":
+                text = text.replace('"success": true', '"success": false, "success": true')
+            elif wire == "nested_duplicate_key":
+                text = text.replace('"fixture_number": 1', '"fixture_number": 2, "fixture_number": 1')
+            elif wire in {"text_nan", "text_overflow"}:
+                text = text.replace('"fixture_number": 1', '"fixture_number": ' + ("NaN" if wire == "text_nan" else "1e999"))
+                structured = None
+            elif wire in {"structured_nan", "both_nan"}:
+                value["meta"]["fixture_number"] = float("nan")
+                text = None if wire == "structured_nan" else json.dumps(value)
+            elif wire == "boolean_number":
+                text = text.replace('"fixture_number": 1', '"fixture_number": true')
+            return CallToolResult(content=[] if text is None else [TextContent(type="text", text=text)],
+                                  structuredContent=structured, isError=False)
+
+    session = WireSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert len(session.calls) == 1
+    assert report["status"] == "FAIL"
+    assert report["checks"][0]["reason"] == reason
+    assert report["remaining_tools"] == list(TOOLS[1:])
+    json.dumps(report, allow_nan=False)
+
+
+@pytest.mark.parametrize(("wire", "expected", "reason"), [
+    ("matching", "PASS", "COMPLETE_SAMPLE"),
+    ("text_only", "PASS", "COMPLETE_SAMPLE"),
+    ("mismatch", "FAIL", "MCP_RESPONSE_CHANNEL_MISMATCH"),
+    ("duplicate", "FAIL", "INVALID_MCP_RESPONSE"),
+])
+def test_real_sdk_stdio_acceptance_on_synthetic_jsonrpc(tmp_path, wire, expected, reason):
+    """Use the actual SDK transport, not a mocked call_tool method."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    fixture = tmp_path / "synthetic_server.py"
+    values = {tool: envelope(tool) for tool in TOOLS}
+    fixture.write_text(
+        "import json, sys\n"
+        "def guard(event, args):\n"
+        "    if event.startswith(('socket.', 'subprocess.')):\n"
+        "        raise AssertionError(event)\n"
+        "sys.addaudithook(guard)\n"
+        f"values = {values!r}\n"
+        f"wire = {wire!r}\n"
+        "for line in sys.stdin:\n"
+        "    req = json.loads(line)\n"
+        "    if 'id' not in req: continue\n"
+        "    method = req['method']\n"
+        "    if method == 'initialize':\n"
+        "        result = {'protocolVersion': req['params']['protocolVersion'], 'capabilities': {'tools': {}}, "
+        "'serverInfo': {'name': 'synthetic', 'version': '0.2.3'}}\n"
+        "    elif method == 'tools/list':\n"
+        "        result = {'tools': [{'name': name, 'inputSchema': {'type': 'object'}} for name in values]}\n"
+        "    elif method == 'tools/call':\n"
+        "        name = req['params']['name']\n"
+        "        value = values[name]\n"
+        "        text = json.dumps(value, ensure_ascii=False)\n"
+        "        if name == 'trading_calendar' and wire == 'mismatch':\n"
+        "            text = '{\"success\":false}'\n"
+        "        if name == 'trading_calendar' and wire == 'duplicate':\n"
+        "            text = text.replace('\"success\": true', '\"success\": false, \"success\": true')\n"
+        "        result = {'content': [{'type': 'text', 'text': text}], 'isError': False}\n"
+        "        if wire != 'text_only': result['structuredContent'] = value\n"
+        "    else: raise AssertionError(method)\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    report = new_report("0.2.3", 10, 60)
+
+    async def run():
+        params = StdioServerParameters(command=sys.executable, args=["-I", "-S", str(fixture)],
+                                       cwd=str(tmp_path), env={"PYTHONIOENCODING": "utf-8"})
+        with anyio.fail_after(20):
+            async with stdio_client(params) as (reader, writer):
+                async with ClientSession(reader, writer) as session:
+                    assert (await session.initialize()).server_info.version == "0.2.3"
+                    listed = await session.list_tools()
+                    assert {tool.name for tool in listed.tools} == set(TOOLS)
+                    await run_cases(session, report)
+
+    anyio.run(run)
+    assert (report["status"], report["checks"][0]["reason"]) == (expected, reason)
+    assert len(report["checks"]) == (10 if expected == "PASS" else 1)
+    assert report["host_acceptance"] == "NOT_RUN"
