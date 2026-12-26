@@ -1,8 +1,9 @@
 """Bounded retail acceptance over MCP stdio, with allowlisted evidence only.
 
-Without --run-live the CLI only prints its plan: it does not start the server,
+Without --run-live or --offline-replay the CLI only prints its plan: it does not start the server,
 read the credential file, or access providers. A live report is MCP client
 evidence, not evidence that the Codex application itself has been accepted.
+The standalone --offline-replay option only evaluates built-in synthetic cases.
 """
 
 from __future__ import annotations
@@ -17,10 +18,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import sys
 import tempfile
 import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
+
+SAMPLE_SYMBOL = "000001.SZ"
 
 TOOLS = (
     "trading_calendar", "stock_search", "stock_quote", "stock_history",
@@ -96,12 +101,16 @@ def _error_code(value: Any) -> str:
     return value if isinstance(value, str) and value in ERRORS else "UNKNOWN_ERROR"
 
 
+def _current_market_date() -> str:
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
+
 def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
     """Small fixed samples; theme discovery uses only the retail tool surface."""
-    symbol = "000001.SZ"
+    symbol = SAMPLE_SYMBOL
     trade_date = context.get("trade_date")
     requests = {
-        "trading_calendar": {"market": "CN", "recent_limit": 5},
+        "trading_calendar": {"market": "CN", "date": _current_market_date(), "recent_limit": 5},
         "stock_search": {"query": "平安银行", "limit": 5},
         "stock_quote": {"symbols": [symbol], "sec_type": "stock"},
         "stock_history": {"symbol": symbol, "sec_type": "stock", "interval": "1d", "limit": 5, "provider": "akshare"},
@@ -113,6 +122,68 @@ def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
         "sector_review": {"sector_name": context.get("sector_name"), "sector_type": "primary", "trade_date": trade_date, "top_n": 1, "limit": 2},
     }
     return requests[tool]
+
+
+def _record_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+
+
+def _valid_data_shape(tool: str, data: dict[str, Any]) -> bool:
+    for key in REQUIRED[tool]:
+        value = data.get(key)
+        if key == "recent_trading_days":
+            # Calendar values themselves are checked when selecting the trading day.
+            valid = isinstance(value, list)
+        elif key in {"items", "index_ranking", "themes"}:
+            valid = _record_list(value)
+        elif key == "summary":
+            valid = value is None or isinstance(value, str)
+        else:  # session_context, latest_bar, overview
+            valid = value is None or isinstance(value, dict)
+        if not valid:
+            return False
+    if tool == "stock_snapshot":
+        for item in data["items"]:
+            quote, history = item.get("quote"), item.get("history")
+            if quote is not None and not isinstance(quote, dict):
+                return False
+            if history is not None:
+                if not isinstance(history, dict):
+                    return False
+                rows = history.get("items")
+                if rows is not None and not _record_list(rows):
+                    return False
+    return True
+
+
+def _matches_sample_identity(tool: str, data: dict[str, Any]) -> bool:
+    """Verify fixed-security identity without guessing an exchange from a bare code."""
+    def is_sample(value: Any) -> bool:
+        return isinstance(value, str) and value.strip().upper() in {SAMPLE_SYMBOL, "SZ000001"}
+
+    def is_sample_stock(row: dict[str, Any]) -> bool:
+        return is_sample(row.get("symbol")) and row.get("sec_type") == "stock"
+
+    if tool == "stock_search":
+        # The name search may legitimately contain additional candidates.
+        return any(is_sample_stock(row) for row in data["items"])
+    if tool == "stock_history":
+        return is_sample_stock(data)
+    if tool == "stock_review":
+        return is_sample(data.get("symbol"))
+    if tool in {"stock_quote", "stock_snapshot", "watchlist_review"}:
+        rows = data["items"]
+        if len(rows) != 1:
+            return False
+        row = rows[0]
+        if tool == "stock_snapshot":
+            quote = row.get("quote")
+            return (is_sample(row.get("symbol")) and is_sample(row.get("resolved_symbol"))
+                    and isinstance(quote, dict) and is_sample_stock(quote))
+        if tool == "stock_quote":
+            return is_sample_stock(row)
+        return is_sample(row.get("symbol"))
+    return True
 
 
 def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False) -> dict[str, Any]:
@@ -135,12 +206,7 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
     if quality.get("schema") != "data_quality_v1" or freshness.get("status") not in ("realtime", "dated", "unknown"):
         result["reason"] = "INVALID_RESPONSE_METADATA"
         return result
-    list_fields = {"items", "recent_trading_days", "index_ranking", "themes"}
-    for key in REQUIRED[tool]:
-        if key in list_fields and not isinstance(data.get(key), list):
-            result["reason"] = "INVALID_DATA_SHAPE"
-            return result
-    if tool == "stock_snapshot" and any(not isinstance(item, dict) for item in data["items"]):
+    if not _valid_data_shape(tool, data):
         result["reason"] = "INVALID_DATA_SHAPE"
         return result
     flags = quality.get("flags")
@@ -178,19 +244,75 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
         session = data.get("session_context")
         session = session if isinstance(session, dict) else {}
         result["session_status"] = session.get("session_status") if session.get("session_status") in SESSIONS else "unknown"
-    missing = [key for key in REQUIRED[tool] if not data.get(key)]
+    missing = [
+        key for key in REQUIRED[tool]
+        if not data.get(key) or (key == "summary" and not data[key].strip())
+    ]
     if tool == "stock_snapshot" and not missing:
         for item in data["items"]:
-            if not isinstance(item, dict) or not item.get("quote") or not isinstance(item.get("history"), dict) or not item["history"].get("items"):
+            if not item.get("quote") or not (item.get("history") or {}).get("items"):
                 missing.append("requested_snapshot_sections")
                 break
     if {"anomalous_values", "semantic_anomalies"} & set(flags) or freshness.get("warnings"):
         result.update(status="FAIL", reason="DATA_ANOMALY")
     elif missing or partial_failure or {"partial_failure", "stale_cache", "empty_result", "empty_records", "missing_fields", "aged_data"} & set(flags):
         result.update(status="PARTIAL", reason="INCOMPLETE_OR_AGED_DATA")
-    elif not result["observed_at"] or not sources or (tool != "stock_search" and not result["as_of"]):
+    elif not result["observed_at"] or not sources or (
+        tool != "stock_search" and (not result["as_of"] or status == "unknown" or "freshness_unknown" in flags)
+    ):
         result.update(status="PARTIAL", reason="UNVERIFIED_SOURCE_OR_TIME")
+    elif not _matches_sample_identity(tool, data):
+        result.update(status="FAIL", reason="SAMPLE_IDENTITY_MISMATCH")
     return result
+
+
+def _completed_session(data: dict[str, Any], entry: dict[str, Any], requested_date: str) -> str | None:
+    """Bind completed-date evidence to the current point calendar, not the last list entry."""
+    session = data.get("session_context")
+    if not isinstance(session, dict):
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    current = _date_text(session.get("current_date"))
+    query = _date_text(session.get("query_date"))
+    point_date = _date_text(data.get("date"))
+    status = session.get("session_status")
+    if (
+        session.get("schema") != "market_session_context_v1"
+        or session.get("timezone") != "Asia/Shanghai"
+        or not current or not query or not point_date
+        or session.get("is_current_date") is not True
+        or not isinstance(status, str)
+        or status not in SESSIONS - {"historical"}
+    ):
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    if current != requested_date or query != requested_date or point_date != requested_date or requested_date != _current_market_date():
+        entry.update(status="PARTIAL", reason="CALENDAR_NOT_CURRENT")
+        return None
+    recent = [_date_text(value) for value in data["recent_trading_days"]]
+    if not recent or None in recent or recent != sorted(set(recent)) or recent[-1] > requested_date:
+        entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
+        return None
+    is_trading = data.get("is_trading_day")
+    if (
+        not isinstance(is_trading, bool)
+        or session.get("is_trading_day") is not is_trading
+        or session.get("target_is_trading_day") is not is_trading
+        or is_trading != (status != "non_trading_day")
+        or is_trading != (requested_date in recent)
+    ):
+        entry.update(status="FAIL", reason="INCONSISTENT_COMPLETED_SESSION")
+        return None
+    raw_completed = session.get("last_completed_trading_date")
+    if raw_completed is None:
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    completed = _date_text(raw_completed)
+    candidates = [day for day in recent if day < requested_date or status == "post_close"]
+    if not completed or not candidates or completed != candidates[-1]:
+        entry.update(status="FAIL", reason="INCONSISTENT_COMPLETED_SESSION")
+        return None
+    return completed
 
 
 def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
@@ -204,6 +326,46 @@ def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
     }
 
 
+class _ResponseChannelMismatch(ValueError):
+    pass
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate JSON member")
+        value[key] = item
+    return value
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError("Invalid JSON number")
+
+
+def _canonical_json(value: Any) -> str:
+    # Also rejects numeric overflow such as 1e999 after text decoding, and
+    # non-finite values from the SDK's structured channel.
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def _response_payload(response: Any) -> Any:
+    structured = getattr(response, "structured_content", None)
+    text_parts = [item.text for item in response.content if getattr(item, "type", None) == "text"]
+    if structured is not None:
+        structured_json = _canonical_json(structured)
+        if not text_parts:
+            return structured
+    decoded = json.loads("\n".join(text_parts), object_pairs_hook=_unique_json_object,
+                         parse_constant=_reject_json_constant)
+    decoded_json = _canonical_json(decoded)
+    if structured is None:
+        return decoded
+    if decoded_json != structured_json:
+        raise _ResponseChannelMismatch
+    return structured
+
+
 async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> None:
     import anyio
 
@@ -211,25 +373,20 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
     for tool in TOOLS:
         started = time.monotonic()
         try:
+            arguments = request_for(tool, context)
             with anyio.fail_after(report["limits"]["call_timeout_seconds"]):
-                response = await session.call_tool(tool, request_for(tool, context))
-            payload = getattr(response, "structured_content", None)
-            if payload is None:
-                content = "\n".join(getattr(item, "text", "") for item in response.content)
-                payload = json.loads(content)
+                response = await session.call_tool(tool, arguments)
+            payload = _response_payload(response)
             entry = assess(tool, payload, elapsed_ms=round((time.monotonic() - started) * 1000), mcp_error=bool(response.is_error))
             if entry["status"] == "PASS" and context.get("trade_date") and tool != "stock_search":
                 as_of_date = _date_text((entry.get("as_of") or "")[:10])
                 if as_of_date and as_of_date < context["trade_date"]:
                     entry.update(status="PARTIAL", reason="SOURCE_PRECEDES_SELECTED_TRADE_DATE")
             if entry["status"] == "PASS" and tool == "trading_calendar":
-                recent = payload["data"]["recent_trading_days"]
-                dates = [_date_text(value) for value in recent]
-                if not dates or any(value is None for value in dates) or dates != sorted(set(dates)) or dates[-1] > date.today().isoformat():
-                    entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
-                else:
-                    context["trade_date"] = dates[-1]
-                    report["trade_date"] = dates[-1]
+                completed = _completed_session(payload["data"], entry, arguments["date"])
+                if completed is not None:
+                    context["trade_date"] = completed
+                    report["trade_date"] = completed
             if entry["status"] == "PASS" and tool == "hot_theme_tracker":
                 names = [item.get("sector_name") for item in payload["data"]["themes"] if isinstance(item, dict)]
                 names = [name for name in names if isinstance(name, str) and re.fullmatch(r"[\w\u3400-\u9fff ()（）-]{1,64}", name)]
@@ -239,6 +396,9 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
                     context["sector_name"] = names[0]
         except TimeoutError:
             entry = {"tool": tool, "status": "BLOCKED", "reason": "MCP_CALL_TIMEOUT", "latency_ms": round((time.monotonic() - started) * 1000)}
+        except _ResponseChannelMismatch:
+            entry = {"tool": tool, "status": "FAIL", "reason": "MCP_RESPONSE_CHANNEL_MISMATCH",
+                     "latency_ms": round((time.monotonic() - started) * 1000)}
         except Exception:
             # Provider / SDK exceptions may include credential-bearing URLs.
             entry = {"tool": tool, "status": "FAIL", "reason": "INVALID_MCP_RESPONSE", "latency_ms": round((time.monotonic() - started) * 1000)}
@@ -291,8 +451,52 @@ async def run_live(command: str, config: Path, report: dict[str, Any], save, scr
         save()
 
 
+def replay_synthetic_cases() -> dict[str, Any]:
+    """Exercise the live verifier's classifier without starting a server."""
+    def quote(*, status="dated", as_of="2026-09-04", flags=(), symbol=SAMPLE_SYMBOL):
+        return {
+            "success": True,
+            "data": {"items": [{"source": "akshare", "symbol": symbol, "sec_type": "stock"}]},
+            "meta": {
+                "disclaimer": "Synthetic fixture; not market data",
+                "freshness": {
+                    "status": status, "as_of": as_of,
+                    "observed_at": "2026-09-04T07:00:00+00:00", "warnings": [],
+                },
+                "data_quality": {"schema": "data_quality_v1", "flags": list(flags)},
+            },
+        }
+
+    cases = (
+        ("complete", quote(), "PASS"),
+        ("aged", quote(as_of="2026-09-01", flags=("aged_data",)), "PARTIAL"),
+        ("unknown_freshness", quote(status="unknown", as_of=None, flags=("freshness_unknown",)), "PARTIAL"),
+        ("dated_but_unknown_status", quote(status="unknown"), "PARTIAL"),
+        ("dated_but_unknown_flag", quote(flags=("freshness_unknown",)), "PARTIAL"),
+        ("wrong_sample", quote(symbol="000001.SH"), "FAIL"),
+        ("provider_timeout", {"success": False, "error": {"error_code": "PROVIDER_TIMEOUT"}}, "BLOCKED"),
+    )
+    checks = []
+    for name, payload, expected in cases:
+        result = assess("stock_quote", payload, elapsed_ms=0)
+        checks.append({"case": name, "expected": expected, "observed": result["status"], "reason": result["reason"]})
+    return {
+        "schema": "retail_acceptance_offline_replay_v1",
+        "mode": "offline_synthetic_replay",
+        "status": "PASS" if all(check["observed"] == check["expected"] for check in checks) else "FAIL",
+        "host_acceptance": "NOT_RUN", "provider_acceptance": "NOT_RUN",
+        "checks": checks,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--offline-replay"]:
+        replay = replay_synthetic_cases()
+        print(json.dumps(replay, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if replay["status"] == "PASS" else 1
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--offline-replay", action="store_true", help="Run built-in synthetic cases, with no other options or server")
     parser.add_argument("--command", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path, help="Path only; only the server reads it after --run-live")
     parser.add_argument("--expected-version", required=True)
@@ -300,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=60, choices=range(10, 121), metavar="10..120")
     parser.add_argument("--zhitu-budget", type=int, default=60, choices=range(1, 101), metavar="1..100")
     parser.add_argument("--run-live", action="store_true", help="Start the server and consume provider requests after user authorization")
+    if "--offline-replay" in argv:
+        parser.error("--offline-replay must be used alone")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.expected_version):
         parser.error("--expected-version must be a stable version number")
