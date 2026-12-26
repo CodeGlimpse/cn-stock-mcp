@@ -20,6 +20,7 @@ import re
 import tempfile
 import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 
 TOOLS = (
@@ -96,12 +97,16 @@ def _error_code(value: Any) -> str:
     return value if isinstance(value, str) and value in ERRORS else "UNKNOWN_ERROR"
 
 
+def _current_market_date() -> str:
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
+
 def request_for(tool: str, context: dict[str, str]) -> dict[str, Any]:
     """Small fixed samples; theme discovery uses only the retail tool surface."""
     symbol = "000001.SZ"
     trade_date = context.get("trade_date")
     requests = {
-        "trading_calendar": {"market": "CN", "recent_limit": 5},
+        "trading_calendar": {"market": "CN", "date": _current_market_date(), "recent_limit": 5},
         "stock_search": {"query": "平安银行", "limit": 5},
         "stock_quote": {"symbols": [symbol], "sec_type": "stock"},
         "stock_history": {"symbol": symbol, "sec_type": "stock", "interval": "1d", "limit": 5, "provider": "akshare"},
@@ -193,6 +198,55 @@ def assess(tool: str, payload: Any, *, elapsed_ms: int, mcp_error: bool = False)
     return result
 
 
+def _completed_session(data: dict[str, Any], entry: dict[str, Any], requested_date: str) -> str | None:
+    """Bind completed-date evidence to the current point calendar, not the last list entry."""
+    session = data.get("session_context")
+    if not isinstance(session, dict):
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    current = _date_text(session.get("current_date"))
+    query = _date_text(session.get("query_date"))
+    point_date = _date_text(data.get("date"))
+    status = session.get("session_status")
+    if (
+        session.get("schema") != "market_session_context_v1"
+        or session.get("timezone") != "Asia/Shanghai"
+        or not current or not query or not point_date
+        or session.get("is_current_date") is not True
+        or not isinstance(status, str)
+        or status not in SESSIONS - {"historical"}
+    ):
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    if current != requested_date or query != requested_date or point_date != requested_date or requested_date != _current_market_date():
+        entry.update(status="PARTIAL", reason="CALENDAR_NOT_CURRENT")
+        return None
+    recent = [_date_text(value) for value in data["recent_trading_days"]]
+    if not recent or None in recent or recent != sorted(set(recent)) or recent[-1] > requested_date:
+        entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
+        return None
+    is_trading = data.get("is_trading_day")
+    if (
+        not isinstance(is_trading, bool)
+        or session.get("is_trading_day") is not is_trading
+        or session.get("target_is_trading_day") is not is_trading
+        or is_trading != (status != "non_trading_day")
+        or is_trading != (requested_date in recent)
+    ):
+        entry.update(status="FAIL", reason="INCONSISTENT_COMPLETED_SESSION")
+        return None
+    raw_completed = session.get("last_completed_trading_date")
+    if raw_completed is None:
+        entry.update(status="PARTIAL", reason="UNVERIFIED_COMPLETED_SESSION")
+        return None
+    completed = _date_text(raw_completed)
+    candidates = [day for day in recent if day < requested_date or status == "post_close"]
+    if not completed or not candidates or completed != candidates[-1]:
+        entry.update(status="FAIL", reason="INCONSISTENT_COMPLETED_SESSION")
+        return None
+    return completed
+
+
 def new_report(version: str, timeout: int, quota: int) -> dict[str, Any]:
     return {
         "schema": "retail_acceptance_v1", "status": "BLOCKED", "mode": "plan_only",
@@ -211,8 +265,9 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
     for tool in TOOLS:
         started = time.monotonic()
         try:
+            arguments = request_for(tool, context)
             with anyio.fail_after(report["limits"]["call_timeout_seconds"]):
-                response = await session.call_tool(tool, request_for(tool, context))
+                response = await session.call_tool(tool, arguments)
             payload = getattr(response, "structured_content", None)
             if payload is None:
                 content = "\n".join(getattr(item, "text", "") for item in response.content)
@@ -223,13 +278,10 @@ async def run_cases(session: Any, report: dict[str, Any], save=lambda: None) -> 
                 if as_of_date and as_of_date < context["trade_date"]:
                     entry.update(status="PARTIAL", reason="SOURCE_PRECEDES_SELECTED_TRADE_DATE")
             if entry["status"] == "PASS" and tool == "trading_calendar":
-                recent = payload["data"]["recent_trading_days"]
-                dates = [_date_text(value) for value in recent]
-                if not dates or any(value is None for value in dates) or dates != sorted(set(dates)) or dates[-1] > date.today().isoformat():
-                    entry.update(status="FAIL", reason="INVALID_CALENDAR_DATES")
-                else:
-                    context["trade_date"] = dates[-1]
-                    report["trade_date"] = dates[-1]
+                completed = _completed_session(payload["data"], entry, arguments["date"])
+                if completed is not None:
+                    context["trade_date"] = completed
+                    report["trade_date"] = completed
             if entry["status"] == "PASS" and tool == "hot_theme_tracker":
                 names = [item.get("sector_name") for item in payload["data"]["themes"] if isinstance(item, dict)]
                 names = [name for name in names if isinstance(name, str) and re.fullmatch(r"[\w\u3400-\u9fff ()（）-]{1,64}", name)]

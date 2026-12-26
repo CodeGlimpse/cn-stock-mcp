@@ -30,12 +30,12 @@ $acceptance = Join-Path $tools "verify_retail_acceptance.py"
 
 | 顺序 | 工具 | 样本与限制 |
 | --- | --- | --- |
-| 1 | trading_calendar | 最近 5 个交易日，取得真实查询日期与交易时段 |
+| 1 | trading_calendar | 按上海时区当前日期查询最近 5 个交易日，核对交易时段与已完成交易日 |
 | 2 | stock_search | 平安银行，最多 5 项 |
 | 3 | stock_quote | 000001.SZ，一只股票 |
 | 4 | stock_history | 000001.SZ，日线 5 条，AKShare |
 | 5 | stock_snapshot | 一只股票，仅行情和 5 条日线，30 秒等待预算 |
-| 6 | stock_review | 一只股票，使用步骤 1 的最近交易日 |
+| 6 | stock_review | 一只股票，使用步骤 1 核验的最近已完成交易日 |
 | 7 | watchlist_review | 一只股票，top_n=1 |
 | 8 | market_brief | close 简报，top_n=3，不包含股池 |
 | 9 | hot_theme_tracker | 自动取 2 个一级行业，每行业最多 2 个成员，不包含股池 |
@@ -65,6 +65,8 @@ $report = Join-Path $reports "retail-0.2.3-$stamp.json"
 | PARTIAL | 2 | 部分缺失、空数据、旧数据、来源或时间无法核验；保留报告，人工复核后决定补测 |
 | FAIL | 1 | 协议、版本、工具集或数据契约不符；停止并定位 |
 | BLOCKED | 3 | 配置/程序缺失、连接、Token、额度、上游或超时阻塞；记录未执行项，处理后另开一份报告 |
+
+首个日历调用必须明确查询上海时区的当前日期，并核对返回的当前日期、查询日期、交易时段及最近已完成交易日。开盘前、盘中和午休不将当日视为已完成；日期不一致、跨日或缺少可信时段证据时停止验收，不继续调用其他工具。
 
 计划模式本身退出 0 只表示计划生成成功，其报告状态仍是 BLOCKED。周末、节假日的 `aged_data` 也会保守标成 PARTIAL；结合最近交易日、数据时间和交易时段人工核验，不把服务端观察时间当作行情时间。部分成功不是自动通过，不循环重试以凑够成功次数。
 
