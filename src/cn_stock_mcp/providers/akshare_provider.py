@@ -287,6 +287,13 @@ class AKShareProvider:
         )
 
     def search_instruments(self, query: str, sec_types=None, market: str | None = None, limit: int = 10):
+        items, _ = self.search_instruments_with_catalog_status(query, sec_types, market, limit)
+        return items
+
+    def search_instruments_with_catalog_status(
+        self, query: str, sec_types=None, market: str | None = None, limit: int = 10,
+    ) -> tuple[list[Instrument], list[str]]:
+        """Return matches and any requested catalogs that could not be read."""
         lib = self._require_ak()
         sec_types = sec_types or ["stock", "index", "fund"]
         items: list[Instrument] = []
@@ -301,33 +308,32 @@ class AKShareProvider:
             seen.add(key)
             items.append(item)
 
-        if "stock" in sec_types:
+        catalogs = (
+            ("stock", "stock_info_a_code_name", adapt_akshare_stock_list_row),
+            ("index", "index_stock_info", adapt_akshare_index_list_row),
+            ("fund", "fund_name_em", adapt_akshare_fund_list_row),
+        )
+        failed_catalogs = []
+        for sec_type, endpoint, adapt in catalogs:
+            if sec_type not in sec_types:
+                continue
             try:
-                df = self._call_ak_quietly(lib.stock_info_a_code_name)
+                df = self._call_ak_quietly(getattr(lib, endpoint))
                 for row in df.to_dict(orient="records"):
-                    add_item(adapt_akshare_stock_list_row(row))
+                    add_item(adapt(row))
             except Exception:
-                pass
+                failed_catalogs.append(sec_type)
 
-        if "index" in sec_types:
-            try:
-                if hasattr(lib, "index_stock_info"):
-                    df = self._call_ak_quietly(lib.index_stock_info)
-                    for row in df.to_dict(orient="records"):
-                        add_item(adapt_akshare_index_list_row(row))
-            except Exception:
-                pass
-
-        if "fund" in sec_types:
-            try:
-                df = self._call_ak_quietly(lib.fund_name_em)
-                for row in df.to_dict(orient="records"):
-                    add_item(adapt_akshare_fund_list_row(row))
-            except Exception:
-                pass
+        # Empty is conclusive only when the requested catalogs were searched.
+        if not items and failed_catalogs:
+            raise ProviderError(
+                "PROVIDER_UNAVAILABLE",
+                f"AKShare search could not read requested catalogs: {', '.join(failed_catalogs)}",
+                retryable=True,
+            )
 
         items.sort(key=lambda item: self._search_rank(item, query))
-        return items[:limit]
+        return items[:limit], failed_catalogs
 
     def _get_bj_spot_map(self) -> dict[str, dict]:
         """Fetch full BJ spot table and return {code: row_dict}. Cached for _bj_spot_cache_ttl seconds."""

@@ -183,7 +183,7 @@ Last Updated: 2026-09-05
 ## 4. Provider 路由（当前策略）
 
 - trading_calendar / stock_review：`akshare`
-- stock_search：`akshare` 主，`zhitu` 备
+- stock_search：`akshare` 主，`zhitu` 备。AKShare 返回匹配、但另一个已请求的目录读取失败时，保留匹配，通过 `partial_failure` 和 `errors[].sec_type` 标明未能完整读取的类别。若未找到匹配且目录或路由读取失败，则尝试已启用的备用源；若最终仍无匹配，返回结构化数据源错误，不把故障当作成功的零结果。正常读取的目录可以返回空结果。
 - market_overview：`mixed`
 - sector_lookup：`zhitu`
 - stock_history：
