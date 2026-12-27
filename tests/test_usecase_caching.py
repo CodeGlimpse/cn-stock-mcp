@@ -132,14 +132,29 @@ def test_market_overview_uses_cache_on_second_call():
 
 # --- technical_indicator cache ---
 
-def test_technical_indicator_uses_cache_on_second_call():
+def test_technical_indicator_uses_cache_on_second_call(monkeypatch):
+    from cn_stock_mcp.app.services.cache_service import CacheService
+    from cn_stock_mcp.app.services.provider_types import ProviderSelection
+
+    monkeypatch.setattr(TechnicalIndicatorUseCase, "_shared_indicator_cache", CacheService())
     uc = TechnicalIndicatorUseCase()
-    fake_payload = {"symbol": "000001.SH", "interval": "1d", "indicator": "macd", "meta": {}}
-    uc.indicator_cache.set("indicator:000001.SH:index:1d:macd:200", fake_payload)
+    provider = MagicMock()
+    provider.get_indicator.return_value = {
+        "symbol": "000001.SH", "interval": "1d", "indicator": "macd",
+        "items": [{"time": "2026-05-01", "values": {"macd": 1}}],
+    }
+    uc.router = MagicMock()
+    uc.router.choose_provider.return_value = ProviderSelection(primary="zhitu", fallback=["akshare"])
+    uc.router.get_provider.return_value = provider
 
     req = _make_indicator_request()
-    result = uc.execute(req)
-    assert result == fake_payload
+    first = uc.execute(req)
+    second = uc.execute(req)
+    assert first == second
+    assert first["items"] == [{"time": "2026-05-01", "values": {"macd": 1}}]
+    # Provider policy is still resolved on a cache hit; no receipt is refetched.
+    assert uc.router.choose_provider.call_count == 2
+    provider.get_indicator.assert_called_once()
 
 
 # --- orderbook cache ---
