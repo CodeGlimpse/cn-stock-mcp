@@ -1,9 +1,10 @@
 import hashlib
+import sys
 from urllib.error import HTTPError, URLError
 
 import pytest
 
-from scripts.verify_release_artifacts import _read_metadata, compare_releases, local_manifest
+from scripts.verify_release_artifacts import _read_metadata, compare_releases, local_manifest, main
 
 
 VERSION = "0.2.3"
@@ -31,7 +32,7 @@ def _remote(manifest):
     }
     github = {
         "tag_name": f"v{VERSION}", "draft": False,
-        "assets": [{"name": name, "digest": f"sha256:{digest}"} for name, digest in manifest.items()],
+        "assets": [{"name": name, "digest": f"sha256:{digest}", "state": "uploaded"} for name, digest in manifest.items()],
     }
     return pypi, github
 
@@ -122,3 +123,90 @@ def test_network_failure_is_not_an_absent_release(monkeypatch):
     monkeypatch.setattr("scripts.verify_release_artifacts.urlopen", fail)
     with pytest.raises(ValueError, match="could not be verified"):
         _read_metadata("https://example.test", "GitHub")
+
+
+@pytest.mark.parametrize("source,field,value", [
+    ("PyPI", "urls", None),
+    ("PyPI", "urls", {}),
+    ("PyPI", "urls", "unexpected"),
+    ("PyPI", "info", None),
+    ("GitHub", "assets", None),
+    ("GitHub", "assets", {}),
+    ("GitHub", "assets", "unexpected"),
+    ("GitHub", "draft", None),
+    ("GitHub", "draft", 0),
+])
+def test_invalid_metadata_shape_stops_preflight(release_files, source, field, value):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    (pypi if source == "PyPI" else github)[field] = value
+    with pytest.raises(ValueError, match=source):
+        compare_releases(manifest, VERSION, pypi, github)
+
+
+@pytest.mark.parametrize("source,field", [("PyPI", "urls"), ("GitHub", "assets"), ("GitHub", "draft")])
+def test_missing_metadata_field_is_not_evidence_of_missing_assets(release_files, source, field):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    del (pypi if source == "PyPI" else github)[field]
+    with pytest.raises(ValueError, match=source):
+        compare_releases(manifest, VERSION, pypi, github)
+
+
+@pytest.mark.parametrize("source", ["PyPI", "GitHub"])
+def test_nonobject_release_item_is_rejected(release_files, source):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    if source == "PyPI":
+        pypi["urls"][0] = "unexpected"
+    else:
+        github["assets"][0] = "unexpected"
+    with pytest.raises(ValueError, match=source):
+        compare_releases(manifest, VERSION, pypi, github)
+
+
+@pytest.mark.parametrize("digests", [None, [], "unexpected"])
+def test_invalid_pypi_digest_object_is_rejected(release_files, digests):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    pypi["urls"][0]["digests"] = digests
+    with pytest.raises(ValueError, match="PyPI"):
+        compare_releases(manifest, VERSION, pypi, github)
+
+
+@pytest.mark.parametrize("state", [None, "starter", "error"])
+@pytest.mark.parametrize("require_complete", [False, True])
+def test_unfinished_github_asset_cannot_be_verified(release_files, state, require_complete):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    github["assets"][0]["state"] = state
+    with pytest.raises(ValueError, match="GitHub"):
+        compare_releases(manifest, VERSION, pypi, github, require_complete=require_complete)
+
+
+def test_explicit_empty_asset_lists_still_permit_preflight(release_files):
+    _root, manifest = release_files
+    pypi, github = _remote(manifest)
+    pypi["urls"] = []
+    github["assets"] = []
+    result = compare_releases(manifest, VERSION, pypi, github)
+    assert result["github_release_exists"] is True
+    assert set(result["pypi_missing_files"]) == {WHEEL, SDIST}
+    assert set(result["github_missing_files"]) == set(manifest)
+
+
+@pytest.mark.parametrize("source", ["PyPI", "GitHub"])
+def test_cli_refuses_incomplete_metadata_without_emitting_upload_plan(release_files, monkeypatch, capsys, source):
+    root, manifest = release_files
+    pypi, github = _remote(manifest)
+    if source == "PyPI":
+        del pypi["urls"]
+    else:
+        del github["assets"]
+    monkeypatch.setattr("scripts.verify_release_artifacts._read_metadata", lambda _url, name, *_args: pypi if name == "PyPI" else github)
+    monkeypatch.setattr(sys, "argv", ["verify_release_artifacts", "--version", VERSION, "--root", str(root), "--repository", "owner/repo"])
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    assert main() == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert f"Release verification failed: {source}" in result.err

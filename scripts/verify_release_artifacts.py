@@ -58,6 +58,13 @@ def _check_files(expected: dict[str, str], actual: dict[str, str], source: str, 
     return missing
 
 
+def _metadata_items(payload: dict, key: str, source: str) -> list[dict]:
+    items = payload.get(key)
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise ValueError(f"{source} metadata contains an invalid or missing {key} list")
+    return items
+
+
 def compare_releases(
     manifest: dict[str, str],
     version: str,
@@ -69,21 +76,28 @@ def compare_releases(
     packages = {name: digest for name, digest in manifest.items() if name.endswith((".whl", ".tar.gz"))}
     pypi_files = {}
     if pypi is not None:
-        if pypi.get("info", {}).get("version") != version:
+        if not isinstance(pypi, dict) or not isinstance(pypi.get("info"), dict):
+            raise ValueError("PyPI metadata contains invalid or missing version information")
+        if pypi["info"].get("version") != version:
             raise ValueError("PyPI metadata returned a different version")
-        for item in pypi.get("urls", []):
+        for item in _metadata_items(pypi, "urls", "PyPI"):
             name = item.get("filename")
             if not isinstance(name, str) or name in pypi_files:
                 raise ValueError("PyPI metadata contains an invalid or duplicate filename")
-            pypi_files[name] = item.get("digests", {}).get("sha256")
+            digests = item.get("digests")
+            if not isinstance(digests, dict):
+                raise ValueError("PyPI metadata contains invalid or missing file digests")
+            pypi_files[name] = digests.get("sha256")
     github_files = {}
     if github is not None:
-        if github.get("tag_name") != f"v{version}" or github.get("draft"):
+        if not isinstance(github, dict) or github.get("tag_name") != f"v{version}" or github.get("draft") is not False:
             raise ValueError("GitHub release tag or publication state does not match")
-        for item in github.get("assets", []):
+        for item in _metadata_items(github, "assets", "GitHub"):
             name = item.get("name")
             if not isinstance(name, str) or name in github_files:
                 raise ValueError("GitHub metadata contains an invalid or duplicate filename")
+            if item.get("state") != "uploaded":
+                raise ValueError("GitHub metadata contains an asset without a completed upload")
             digest = item.get("digest")
             github_files[name] = digest.removeprefix("sha256:") if isinstance(digest, str) and digest.startswith("sha256:") else None
     return {
