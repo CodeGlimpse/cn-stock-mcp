@@ -27,8 +27,8 @@ def to_json_safe(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, Enum):
         return to_json_safe(value.value)
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     if value is None or isinstance(value, (str, int, bool)):

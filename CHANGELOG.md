@@ -18,6 +18,11 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - Removed unused filelock and msgpack Windows constraint entries without altering the supported runtime dependency graph; release dependency auditing remains enabled.
 
+### Fixed
+- Finite float values stay JSON numbers in MCP stdio and direct CLI output. Non-finite values still become `null`; existing strings and precision-preserving decimal text stay strings. Consumers that relied on the released 0.2.3 numeric strings should review their decoding before upgrading.
+- Capital-flow circuit recovery allows a single probe per endpoint after cooldown and ignores late outcomes from retired circuit state.
+- Concurrent capital-flow responses and cached payloads retain their own endpoint provenance.
+
 ## [0.2.3] - 2026-09-08
 
 ### Changed
