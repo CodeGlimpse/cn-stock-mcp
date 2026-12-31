@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from functools import partial
 from pathlib import Path
 
 import anyio
+import pytest
 
 import cn_stock_mcp
-from scripts.verify_mcp_stdio import verify_stdio
+from scripts.verify_mcp_stdio import main, verify_stdio
 
 
 def test_real_stdio_subprocess_initializes_lists_and_returns_error(tmp_path: Path):
@@ -220,3 +222,81 @@ def test_real_mcp_concurrent_capital_flow_keeps_numeric_data_and_source(tmp_path
         assert industry["meta"]["used_fallback_endpoint"] is False
 
     anyio.run(verify)
+
+
+@pytest.mark.parametrize("phase", ["initialize", "tools/list"])
+def test_stdio_verifier_reports_the_stalled_phase_instead_of_waiting_forever(tmp_path, phase):
+    root = Path(__file__).resolve().parents[1]
+    fixture = tmp_path / "stalled.py"
+    fixture.write_text(
+        "import json, sys, time\n"
+        "for line in sys.stdin:\n"
+        "    request = json.loads(line)\n"
+        f"    if request.get('method') == {phase!r}:\n"
+        "        time.sleep(20)\n"
+        "    if request.get('method') == 'initialize':\n"
+        "        result = {'protocolVersion': request['params']['protocolVersion'], "
+        "'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '0.2.3'}}\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    args = [
+        sys.executable, str(root / "scripts" / "verify_mcp_stdio.py"),
+        "--command", sys.executable, "--server-arg", str(fixture),
+        "--expected-tools", "1", "--expected-version", "0.2.3", "--timeout-seconds", "1.5",
+        "--cwd", str(tmp_path),
+    ]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=15, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.strip() == f"stdio check timed out during {phase}"
+
+
+@pytest.mark.parametrize("bad_timeout", ["0", "-1", "nan", "inf", "301"])
+def test_stdio_verifier_rejects_invalid_timeout_before_starting_child(capsys, bad_timeout):
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "--command", "should-not-run", "--expected-tools", "1", "--expected-version", "0.2.3",
+            f"--timeout-seconds={bad_timeout}",
+        ])
+    assert exc.value.code == 2
+    assert "--timeout-seconds must be greater than 0 and at most 300" in capsys.readouterr().err
+
+
+def test_stdio_verifier_passes_config_locations_without_forwarding_tokens(monkeypatch):
+    from scripts.verify_mcp_stdio import _server_environment
+
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", "/synthetic/config.json")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/synthetic/xdg")
+    monkeypatch.setenv("LOCALAPPDATA", "/synthetic/local")
+    monkeypatch.setenv("ZHITU_TOKEN", "synthetic-not-a-real-token")
+    env = _server_environment()
+    assert env["CN_STOCK_MCP_CONFIG"] == "/synthetic/config.json"
+    assert env["XDG_CONFIG_HOME"] == "/synthetic/xdg"
+    assert env["LOCALAPPDATA"] == "/synthetic/local"
+    assert "ZHITU_TOKEN" not in env
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="XDG is a POSIX config location")
+def test_stdio_cli_reads_retail_config_under_xdg_instead_of_home(tmp_path, monkeypatch, capsys):
+    repo = Path(__file__).resolve().parents[1]
+    home = tmp_path / "home"
+    home.mkdir()
+    xdg = tmp_path / "custom config"
+    config = xdg / "cn-stock-mcp" / "config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.delenv("CN_STOCK_MCP_CONFIG", raising=False)
+    monkeypatch.delenv("CN_STOCK_MCP_TOOL_PROFILE", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src") if not os.environ.get("STOCK_TEST_USE_INSTALLED") else "")
+    rc = main([
+        "--command", sys.executable, "--cwd", str(tmp_path),
+        "--server-arg=-m", "--server-arg=cn_stock_mcp.main", "--server-arg=--stdio",
+        "--expected-tools", "10", "--expected-version", __import__("cn_stock_mcp").__version__,
+        "--timeout-seconds", "30",
+    ])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["tool_count"] == 10

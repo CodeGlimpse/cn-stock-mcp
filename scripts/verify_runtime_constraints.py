@@ -11,12 +11,16 @@ import argparse
 from collections import deque
 from importlib import metadata
 import re
+import sys
 import tomllib
 from pathlib import Path
 from typing import Callable
 
 
-_PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s#]+)$")
+# The lock file uses a single normalized PEP 440 version per line, not
+# a PEP 508 requirement (which can contain multiple specifiers or markers).
+_VERSION = r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?"
+_PINNED = re.compile(rf"([A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)==({_VERSION})")
 _PROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
@@ -24,9 +28,12 @@ def _canonical_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _requirements(project_path: Path) -> list[str]:
-    project = tomllib.loads(project_path.read_text(encoding="utf-8"))
-    return project["project"].get("dependencies", [])
+def _project_table(project_path: Path) -> dict:
+    manifest = tomllib.loads(project_path.read_text(encoding="utf-8"))
+    project = manifest.get("project")
+    if not isinstance(project, dict):
+        raise ValueError("missing project manifest table")
+    return project
 
 
 def _read_pins(path: Path) -> dict[str, str]:
@@ -40,8 +47,8 @@ def _read_pins(path: Path) -> dict[str, str]:
         if not line or line.startswith("#"):
             continue
         match = _PINNED.fullmatch(line)
-        if not match or "*" in match.group(2):
-            errors.append(f"line {number}: expected an exact name==version pin")
+        if not match:
+            errors.append(f"line {number}: expected an unconditional exact name==version pin")
             continue
         name, version = match.groups()
         key = _canonical_name(name)
@@ -57,7 +64,7 @@ def _read_pins(path: Path) -> dict[str, str]:
 def validate(path: Path, project_path: Path = _PROJECT) -> list[str]:
     versions = _read_pins(path)
     required = set()
-    for requirement in _requirements(project_path):
+    for requirement in _project_table(project_path).get("dependencies", []):
         match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)", requirement.strip())
         if not match:
             raise ValueError("invalid project dependency declaration")
@@ -79,17 +86,38 @@ def verify_installed_runtime(
     # pre-install syntax check still requires only the standard library.
     from packaging.markers import default_environment
     from packaging.requirements import Requirement
-    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
 
     validate(path, project_path)
     pins = _read_pins(path)
+    project = _project_table(project_path)
+    declared_name, declared_version = project.get("name"), project.get("version")
+    if not isinstance(declared_name, str) or not declared_name or not isinstance(declared_version, str):
+        raise ValueError("installed verification requires a project name and version in the manifest")
+    project_name = _canonical_name(declared_name)
+    expected_version = Version(declared_version)
+    try:
+        installed_project = distribution(project_name)
+    except metadata.PackageNotFoundError:
+        raise ValueError(f"runtime project is not installed: {project_name}") from None
+    installed_version = Version(installed_project.version)
+    if installed_version != expected_version:
+        raise ValueError(
+            f"installed runtime project {project_name}=={installed_version} does not match expected {expected_version}"
+        )
+
     marker_environment = default_environment()
     marker_environment.update(environment or {})
     queue = deque()
-    for raw in _requirements(project_path):
-        requirement = Requirement(raw)
-        if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
-            queue.append((requirement, "project"))
+    sources = (
+        ("project manifest", project.get("dependencies", [])),
+        (f"installed {project_name}", installed_project.requires or []),
+    )
+    for source, rules in sources:
+        for raw in rules:
+            requirement = Requirement(raw)
+            if not requirement.marker or requirement.marker.evaluate(dict(marker_environment, extra="")):
+                queue.append((requirement, source))
 
     installed = {}
     expanded_extras: dict[str, set[str]] = {}
@@ -106,7 +134,9 @@ def verify_installed_runtime(
         current = installed[name]
         if name not in pins:
             errors.add(f"unconstrained runtime dependency: {name} (required by {parent})")
-        elif not SpecifierSet(f"=={pins[name]}").contains(current.version, prereleases=True):
+        # Requirement matching ignores a candidate's local build label for a public pin.
+        # Installed evidence instead compares normalized version identities.
+        elif Version(current.version) != Version(pins[name]):
             errors.add(f"installed {name}=={current.version} differs from pinned {pins[name]}")
         if requirement.url or not requirement.specifier.contains(current.version, prereleases=True):
             errors.add(f"installed {name}=={current.version} does not satisfy dependency from {parent}")
@@ -137,10 +167,14 @@ def main() -> int:
     parser.add_argument("--project", type=Path, default=_PROJECT)
     parser.add_argument("--installed", action="store_true", help="Inspect this interpreter's runtime dependency graph")
     args = parser.parse_args()
-    names = validate(Path(args.path), args.project)
+    try:
+        names = validate(Path(args.path), args.project)
+        installed = verify_installed_runtime(Path(args.path), args.project) if args.installed else None
+    except (OSError, ValueError) as error:
+        print(f"runtime constraints check failed: {error}", file=sys.stderr)
+        return 1
     print(f"valid runtime constraints: {len(names)} pinned packages")
-    if args.installed:
-        installed = verify_installed_runtime(Path(args.path), args.project)
+    if installed is not None:
         print(f"verified installed runtime: {len(installed)} dependencies, no missing pins or version conflicts")
     return 0
 

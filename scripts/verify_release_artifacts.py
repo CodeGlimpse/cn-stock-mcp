@@ -75,6 +75,8 @@ def compare_releases(
             name = item.get("filename")
             if not isinstance(name, str) or name in pypi_files:
                 raise ValueError("PyPI metadata contains an invalid or duplicate filename")
+            if item.get("yanked") is True:
+                raise ValueError(f"PyPI contains a yanked file: {name}; verify its status before continuing")
             pypi_files[name] = item.get("digests", {}).get("sha256")
     github_files = {}
     if github is not None:
