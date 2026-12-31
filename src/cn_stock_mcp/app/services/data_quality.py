@@ -161,11 +161,19 @@ def _collect_semantic_anomalies(value: Any, path: tuple[str, ...] = (), found: l
         return found
     mapping = _as_mapping(value)
     if mapping is not None:
-        numeric_values: dict[str, float] = {}
+        numeric_values: dict[str, int | float] = {}
         for key, child in mapping.items():
+            if len(found) >= 20:
+                break
             key_text = str(key).lower()
-            if isinstance(child, (int, float)) and not isinstance(child, bool) and math.isfinite(float(child)):
-                numeric_values[key_text] = float(child)
+            # Integers are already finite, and conversion to float can either
+            # overflow or erase a one-unit high/low difference.
+            if (
+                isinstance(child, int) and not isinstance(child, bool)
+            ) or (
+                isinstance(child, float) and math.isfinite(child)
+            ):
+                numeric_values[key_text] = child
                 if key_text in _POSITIVE_VALUE_KEYS and child <= 0:
                     found.append(".".join((*path, str(key))))
                 elif key_text in _NON_NEGATIVE_VALUE_KEYS and child < 0:
@@ -178,6 +186,8 @@ def _collect_semantic_anomalies(value: Any, path: tuple[str, ...] = (), found: l
         return found
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         for index, child in enumerate(value):
+            if len(found) >= 20:
+                break
             _collect_semantic_anomalies(child, (*path, str(index)), found)
     return found
 
