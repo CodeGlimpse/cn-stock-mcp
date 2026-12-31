@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.infra.security import redact_sensitive_text, redact_sensitive_value
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 
@@ -50,3 +52,102 @@ def test_exception_mapper_removes_known_token_even_without_label(monkeypatch, tm
     result = serialize_exception(RuntimeError("failed UNLABELED_SECRET_VALUE upstream"))
 
     assert "UNLABELED_SECRET_VALUE" not in result["message"]
+
+
+def test_cli_log_handler_never_emits_raw_transport_or_credential_urls(monkeypatch, capsys):
+    import logging
+
+    from cn_stock_mcp.infra.logging import log_event, setup_logging
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    setup_logging("DEBUG")
+
+    markers = ["synthetic-query-secret", "synthetic-proxy-secret", "synthetic-header-secret", "synthetic-fragment-secret"]
+    for name in ("httpx", "httpcore.http11", "httpx2", "httpcore2", "urllib3.connectionpool"):
+        logger = logging.getLogger(name)
+        logger.info("HTTP Request: GET https://fixture.invalid/quote?token=%s", markers[0])
+        logger.debug("headers=%r", [(b"x-fixture", markers[2])])
+    app = logging.getLogger("cn_stock_mcp.fixture")
+    try:
+        raise RuntimeError(
+            f"https://fixture-user:{markers[1]}@fixture.invalid/connect?signature={markers[0]}#{markers[3]}"
+        )
+    except RuntimeError:
+        app.exception("synthetic operation failed")
+    log_event(app, "tool_call_success", request_id="req_fixture", tool="stock_orderbook")
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert all(marker not in captured.err for marker in markers)
+    assert "HTTP Request" not in captured.err and "headers=" not in captured.err
+    assert "synthetic operation failed" in captured.err and "<redacted-url>" in captured.err
+    assert "tool_call_success" in captured.err and "req_fixture" in captured.err
+
+@pytest.mark.parametrize("log_level", ["INFO", "DEBUG"])
+def test_real_cli_quote_does_not_log_mock_transport_token(tmp_path, log_level):
+    """Exercise the normal CLI, router, real provider and HTTPX logger without network."""
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    import cn_stock_mcp
+
+    token = "synthetic-cli-transport-token"
+    # A fresh process avoids pytest's handlers and previous settings. It uses
+    # the exact imported runtime, never the caller's real provider credentials.
+    env = {
+        key: value for key, value in os.environ.items()
+        if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "LANG", "LC_ALL"}
+    }
+    env.update({
+        "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path), "LOCALAPPDATA": str(tmp_path),
+        "CN_STOCK_MCP_CONFIG": str(tmp_path / "missing.json"),
+        "PYTHONPATH": str(Path(cn_stock_mcp.__file__).resolve().parents[1]),
+        "PYTHONUTF8": "1", "ZHITU_TOKEN": token, "ZHITU_ENABLED": "true",
+        "ZHITU_BASE_URL": "https://fixture.invalid", "AKSHARE_ENABLED": "false",
+        "ENABLE_PROVIDER_FALLBACK": "false", "PROVIDER_TRUST_ENV": "false",
+        "LOG_LEVEL": log_level, "TOOL_PROFILE": "retail_v1_preview",
+    })
+    program = """
+import json
+import os
+import socket
+import httpx
+from cn_stock_mcp.providers import zhitu_provider
+from cn_stock_mcp.main import main
+
+def no_network(*args, **kwargs):
+    raise AssertionError("network is forbidden in this synthetic CLI test")
+socket.socket.connect = socket.socket.connect_ex = socket.getaddrinfo = no_network
+
+paths = []
+def mock(request):
+    assert request.url.host == "fixture.invalid"
+    assert request.url.params["token"] == os.environ["ZHITU_TOKEN"]
+    paths.append(request.url.path)
+    if request.url.path == "/hs/real/ssjy/600519":
+        return httpx.Response(200, json={"p": 10.5, "t": "2026-01-05 15:00:00", "yc": 10.0})
+    if request.url.path == "/hs/list/all":
+        return httpx.Response(200, json=[{"dm": "600519", "mc": "synthetic-only", "jys": "sh"}])
+    raise AssertionError("unexpected fixture request")
+zhitu_provider.build_http_client = lambda *args, **kwargs: httpx.Client(transport=httpx.MockTransport(mock), trust_env=False)
+main(["--tool", "stock_quote", "--payload", json.dumps({"symbols": ["600519.SH"], "sec_type": "stock", "provider": "zhitu"})])
+assert "/hs/real/ssjy/600519" in paths
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, env=env,
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+    response = json.loads(completed.stdout)
+    assert response["success"] is True
+    assert response["data"]["items"][0]["price"] == 10.5
+    assert response["data"]["items"][0]["source"] == "zhitu"
+    assert token not in completed.stdout
+    assert token not in completed.stderr
+    assert "HTTP Request:" not in completed.stderr
+    assert "tool_call_success" in completed.stderr
