@@ -1,5 +1,6 @@
 # 首发 retail 与 Codex 验收
 
+> **未发行候选文档（仅内部验收）**：本分支尚未发布新的安全修复版本。以下 v0.2.3 版本、链接及 SHA256 为历史发行依据，不是候选 wheel 的身份；旧发行锁定依赖已有安全公告，暂不据此新装旧版或使用实际行情凭据。新客户部署须等独立安全候选完成原生 Windows 验收、正式发行并更新对应版本与哈希后再执行。
 版本 `0.2.3` 已正式发布，本页用于客户逐单验收。首发验收 Windows 11 x64、普通 CPython 3.13、Codex、retail 10 工具。研发本轮未执行真实行情查询或实际 Host 测试；客户验收结果另行记录。离线测试、MCP 客户端脚本与真实 Codex 客户端分别记录，不能互相代替。
 
 ## 1. 安装与协议检查
@@ -45,7 +46,9 @@ $acceptance = Join-Path $tools "verify_retail_acceptance.py"
 
 必须单独使用 `--offline-replay`。它不启动 MCP 服务、不读取配置、不访问提供方，也不写报告文件；只在终端显示七个合成案例的判定，包括完整、过期、新鲜度未知（无日期或仍带日期）、错误证券和提供方超时。退出 0 表示七个判定符合预期，包括错误样本被标记为 FAIL、超时被标记为 BLOCKED；退出 1 表示分类不符合预期。报告中的 `mode: offline_synthetic_replay` 区别于真实查询；`host_acceptance` 与 `provider_acceptance` 均为 `NOT_RUN`。它不能代替上面的版本与协议检查，也不证明真实行情、故障回退或 Codex 已通过。
 
-## 2. 先展示真实查询计划
+## 2. 先展示真实查询计划（候选不执行）
+
+本候选内部验收只使用第一节本地检查与合成案例；下列真实查询流程仅供正式安全发行后，另行取得客户授权和数据权限时使用。
 
 ```powershell
 $configPath = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\config.json"

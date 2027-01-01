@@ -1,5 +1,6 @@
 # cn-stock-mcp 客户部署与排障说明
 
+> **未发行候选文档（仅内部验收）**：本分支尚未发布新的安全修复版本。以下 v0.2.3 版本、链接及 SHA256 为历史发行依据，不是候选 wheel 的身份；旧发行锁定依赖已有安全公告，暂不据此新装旧版或使用实际行情凭据。新客户部署须等独立安全候选完成原生 Windows 验收、正式发行并更新对应版本与哈希后再执行。
 > 适用版本：cn-stock-mcp 0.2.3。安装前核对同版本 PyPI、GitHub Release 与校验文件；缺失时停止，不改装 main。实际公开状态以发布平台为准。
 
 适用版本：`cn-stock-mcp==0.2.3`
@@ -61,9 +62,9 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 
 程序会创建空 token 模板并尝试收紧 ACL，保留执行账号、可识别的交互用户账号和 `SYSTEM`。部署 Agent、MCP Host 和用户编辑配置文件时，最好使用同一个 Windows 账号；如果 Agent 在沙箱或服务账号中运行，仍应由最终用户确认自己可打开文件，见“权限问题”。
 
-## 3. 如何获取智兔（Zhitu）token
+## 3. 按需配置智兔（Zhitu）token
 
-智兔 token 不是本项目免费附带的凭据，需要客户自行向智兔官方申请或购买。
+**先确认软件安装和客户端接入，不需要先申请、付费或填写智兔 token。** 只做接入验收时，保留空模板，直接按第 4、5 节操作；初始化输出提示填写 Token 仅适用于以后获准的真实查询。仅正式安全版本发布后，若订单另行约定使用智兔并且已经确认对应数据权限，再由客户本人向智兔申请或购买凭据。
 
 官方入口：
 
@@ -116,33 +117,27 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 
 `--doctor` 在没有 token 或跳过网络检查时显示 `WARN` 可能是正常现象，但退出码应为 `0`。默认 `retail_v1_preview` 应返回 10 个工具。
 
-### 客户按需进行的网络检查
-
-本轮文档整理不执行此检查。客户自行需要确认上游时再运行；它不是复制配置片段的必要步骤。
-
-```powershell
-& $mcpExe --doctor-network --json
-```
-
-该命令会访问 Provider 和上游接口，可能消耗额度。如果 token 无效、过期、额度耗尽或网络受限，会报告相应错误。 只有所有已启用 Provider 的必需检查均有明确成功证据、未启用 Provider 明确跳过且总体状态一致时，网络检查才通过；缺失、重复或矛盾的检查证据不会被当成成功。
-
-### 首次问答
-
-在 MCP Host 中重载 server 后，使用：
-
-> 查询 `000001.SZ` 最新行情，给出数据来源、数据时间、交易时段和数据质量；不要提供投资建议。
-
-验收应能看到代码、来源、`freshness/as_of`、交易时段或 `session_context`、`data_quality`，且没有 token、下单指令、收益承诺或荐股结论。
-
 ## 5. 接入 Windows Agent
 
 先按 [Windows 共同准备](WINDOWS_AGENT_SETUP.md) 取得本机路径并备份配置，再从 [13 款软件配置总表](HOST_CONFIG_TEMPLATES.md) 选择客户端。每页给出本软件的配置结构、作用范围、重载、自查和恢复步骤。
 
 指南覆盖 Codex、Claude Code、Claude Desktop、Cursor、VS Code/GitHub Copilot、Cline、Windsurf、Continue、OpenClaw、Hermes、OpenCode、Gemini CLI、Cherry Studio。首发合同的 Host 范围仍以 [交付约定](COMMERCIAL_DELIVERY_TEMPLATE.md) 为准。
 
-本轮只进行官方资料和离线核对，没有实际连接 Host 或调用行情。客户需要进一步验证时，按 [RETAIL_ACCEPTANCE.md](RETAIL_ACCEPTANCE.md) 先查看计划再决定执行，并如实保留未执行或部分失败状态。
+### 先在实际客户端验收工具目录
 
-默认使用 `retail_v1_preview`。它包含 10 个高层工具；只有在用户明确需要时才切换 `full` 工具档。
+重载后，在实际客户端查看本服务器的连接状态和工具目录。默认 `retail_v1_preview` 应当看到以下十个工具；不要只数 10 个，也不要把其他服务器的工具计入：
+
+`stock_search`、`market_brief`、`stock_snapshot`、`stock_quote`、`stock_history`、`stock_review`、`watchlist_review`、`trading_calendar`、`sector_review`、`hot_theme_tracker`。
+
+本地命令通过或配置文件保存成功，只能证明对应步骤，不能当成实际客户端已连接。看不到实际客户端时，记录“客户端未验证”。接入验收不发出有效行情请求；空 token 也不等于隔离外部网络。只有在用户明确需要时才切换 `full` 工具档。
+
+### 真实行情另行验收，默认不执行
+
+本候选内部验收不访问真实上游。正式安全版本发布后，若订单另行约定核验上游，先按 [RETAIL_ACCEPTANCE.md](RETAIL_ACCEPTANCE.md) 查看请求计划和可能消耗的额度。仅在客户明确同意、确认数据权限及使用范围后，按批准范围执行。该步骤可能访问第三方接口，不应作为首次接入的示例操作。
+
+仅在真实查询另行获准后才选择必要的网络检查，例如 `--doctor-network --json`；该命令可能消耗额度，不应和样本验收默认一起运行。仅所有已启用 Provider 的必需检查均有明确成功证据、未启用 Provider 明确跳过且总体状态一致时才通过；缺失、重复或矛盾的证据不会被记为成功。
+
+交付记录分开填写：本地安装检查、实际客户端连接与工具目录、真实行情检查。未运行的一项写“未执行”，不以其他检查代替；出现部分失败时如实记录，不自动重试。
 
 ## 6. 常见问题排查
 
@@ -233,7 +228,7 @@ icacls $config /grant:r "$($me):(F)" "SYSTEM:(F)"
 
 ## 7. 升级、回滚和卸载
 
-升级前备份 Host 配置，并保留 token 文件。安装新版本后重新运行 `--version`、`--doctor` 和 `--list-tools`。如果 Host 连接异常，先恢复 Host 配置备份。
+升级前备份 Host 配置，并保留 token 文件。安装新版本后重新运行 `--version`、`--doctor` 和 `--list-tools`。如果 Host 连接异常，依据本机备份仅撤销此次服务器条目修改；不覆盖后来修改的其他配置。
 
 卸载时只删除本项目虚拟环境：
 

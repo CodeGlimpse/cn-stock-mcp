@@ -1,12 +1,13 @@
 # Windows Agent 接入：共同准备
 
+> **未发行候选文档（仅内部验收）**：本分支尚未发布新的安全修复版本。以下 v0.2.3 版本、链接及 SHA256 为历史发行依据，不是候选 wheel 的身份；旧发行锁定依赖已有安全公告，暂不据此新装旧版或使用实际行情凭据。新客户部署须等独立安全候选完成原生 Windows 验收、正式发行并更新对应版本与哈希后再执行。
 适用范围：Windows 11 x64、普通 CPython 3.13、本机 stdio、retail 10 工具。固定版本为 `0.2.3`；安装前确认同版本 Release 和校验文件已存在。
 
 本轮交付为 13 款软件的配置指南及离线检查，按用户决定不执行真实 Host 连接或行情测试。下文的客户端操作和自查步骤供客户在自己的环境中使用。各客户端官方来源见 [来源记录](HOST_CONFIGURATION_SOURCES.md)，软件入口见 [配置总表](HOST_CONFIG_TEMPLATES.md)。
 
 ## 1. 安装一次，记录两个路径
 
-先按 [Windows 部署说明](AI_DEPLOY_WINDOWS.md) 完成固定 wheel 与约束文件的 SHA256 核验、独立 venv 安装和客户本人填写 Token。已经完成安装时复用经过确认的运行目录。
+先按 [Windows 部署说明](AI_DEPLOY_WINDOWS.md) 完成固定 wheel 与约束文件的 SHA256 核验、独立 venv 安装与空配置准备。首次接入无需填写 Token。已经完成安装时复用经过确认的运行目录。
 
 安装后在 Windows PowerShell 中取得路径：
 
@@ -58,7 +59,7 @@ if (Test-Path -LiteralPath $hostConfigPath) {
 
 ## 4. 查看工具与客户自查
 
-本地检查命令如下；仅在客户自己已准备好配置时执行：
+本地检查命令如下；仅在客户自己已准备好独立配置，且获准使用已审核制品时执行：
 
 ```powershell
 $mcpExe = Join-Path $env:LOCALAPPDATA 'cn-stock-mcp\runtime\venv\Scripts\cn-stock-mcp.exe'
@@ -88,9 +89,7 @@ hot_theme_tracker
 
 客户端可能给工具名添加服务器前缀。只检查本服务器的目录，不把 Host 的全部工具总数当成 10。Host 保存配置、成功启动服务、发现工具和完成行情查询是不同阶段。
 
-客户需要实际查询时，再依 [retail 验收说明](RETAIL_ACCEPTANCE.md) 查看计划并决定是否执行；本轮没有执行。可使用以下首次查询提示词：
-
-> 先查询最近交易日与交易时段，再查询 000001.SZ 最新行情。说明数据来源、数据时间、fallback、partial failure 和 data_quality；无法核实时明确说明，不提供投资建议。
+真实行情默认未执行。仅在客户另行确认数据权限、请求范围和成本后，再依 [retail 验收说明](RETAIL_ACCEPTANCE.md) 查看计划并决定是否执行。首次连接不需要有效行情请求。
 
 ## 5. 常见问题
 

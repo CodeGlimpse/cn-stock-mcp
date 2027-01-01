@@ -1,8 +1,11 @@
 # Start Here (`cn-stock-mcp`)
 
+> **未发行候选文档（仅内部验收）**：本分支尚未发布新的安全修复版本。以下 v0.2.3 版本、链接及 SHA256 为历史发行依据，不是候选 wheel 的身份；旧发行锁定依赖已有安全公告，暂不据此新装旧版或使用实际行情凭据。新客户部署须等独立安全候选完成原生 Windows 验收、正式发行并更新对应版本与哈希后再执行。
 > 适用版本：cn-stock-mcp 0.2.3。安装前核对同版本 PyPI、GitHub Release 与校验文件；缺失时停止，不改装 main。实际公开状态以发布平台为准。
 
 如果你是第一次打开这个仓库，先看这页。
+
+**[Windows + Codex：先验收接入（无需行情 Token）](HANDOFF_MINIMAL.md)**。待安全版正式发行后，先安装固定版本，在实际 Codex 客户端逐项核对 10 个工具；不执行行情查询。当前仅允许审核后的候选制品隔离验收。也可以直接 [复制给本地 Agent](AI_DEPLOY_PROMPT.md)。
 
 这不是一个“只有开发者能看懂”的代码仓库；它现在更接近一个 **可安装、可自检、可接入多种 AI agent / MCP host 的工具项目**。
 
@@ -41,7 +44,7 @@
 ### 1) 你是普通用户，只想先装起来
 按这个顺序看：
 
-1. `HANDOFF_MINIMAL.md`
+1. [先验收接入（无需行情 Token）](HANDOFF_MINIMAL.md)
 2. `HOST_CONFIG_TEMPLATES.md`
 3. `FAQ.md`
 
@@ -96,25 +99,15 @@
 
 ### 第 1 步：安装
 
-```bash
-python -m pip install cn-stock-mcp==0.2.3
-```
+当前候选尚未发行，不能通过版本号从 PyPI 安装并假定已经取得安全候选。仅内部验收人员可按 [候选制品验收提示词](AI_DEPLOY_PROMPT.md) 使用经审核的独立 wheel 及固定哈希依赖包；客户部署待新的正式安全版和原生验收完成。
 
-Windows 客户应优先把 `docs/AI_DEPLOY_PROMPT.md` 交给具备本机权限的 AI Agent；该流程会使用固定 wheel 与 Windows CPython 3.13 依赖约束文件。
-
-随后运行 `cn-stock-mcp --init-config`，由用户在 `%LOCALAPPDATA%\cn-stock-mcp\config.json` 手动填写 token。不要把 token 放进 Host 配置。
+缺少配置文件时运行 `cn-stock-mcp --init-config` 创建空模板；保留已有配置。首次接入无需申请、填写或提交 Token。
 
 ### 第 2 步：自检
 
 ```bash
 cn-stock-mcp --version
 cn-stock-mcp --doctor
-```
-
-如果你已经有 token，再继续：
-
-```bash
-cn-stock-mcp --doctor-network
 ```
 
 ### 第 3 步：挂到你的 MCP host
