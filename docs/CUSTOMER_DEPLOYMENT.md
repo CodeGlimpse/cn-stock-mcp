@@ -57,6 +57,8 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 %LOCALAPPDATA%\cn-stock-mcp\config.json
 ```
 
+请以命令输出的实际配置路径为准。初始化与运行时使用同一个配置路径：优先读取环境变量或当前目录 `.env` 中的 `ZHITU_TOKEN_CONFIG_PATH`（环境变量优先），未设置则使用 `CN_STOCK_MCP_CONFIG` 或系统默认位置。配置目标必须是普通文件；目录和符号链接会被拒绝，已有普通文件内容不会被覆盖。
+
 程序会创建空 token 模板并尝试收紧 ACL，保留执行账号、可识别的交互用户账号和 `SYSTEM`。部署 Agent、MCP Host 和用户编辑配置文件时，最好使用同一个 Windows 账号；如果 Agent 在沙箱或服务账号中运行，仍应由最终用户确认自己可打开文件，见“权限问题”。
 
 ## 3. 如何获取智兔（Zhitu）token
@@ -81,7 +83,7 @@ $mcpExe = Join-Path $venv "Scripts\cn-stock-mcp.exe"
 
 ### 手动写入 token
 
-用记事本打开配置文件：
+用记事本打开初始化命令输出的配置文件；仅在使用默认路径时执行下面的示例：
 
 ```powershell
 notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"

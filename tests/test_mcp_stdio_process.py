@@ -267,11 +267,13 @@ def test_stdio_verifier_passes_config_locations_without_forwarding_tokens(monkey
     from scripts.verify_mcp_stdio import _server_environment
 
     monkeypatch.setenv("CN_STOCK_MCP_CONFIG", "/synthetic/config.json")
+    monkeypatch.setenv("ZHITU_TOKEN_CONFIG_PATH", "/synthetic/runtime/config.json")
     monkeypatch.setenv("XDG_CONFIG_HOME", "/synthetic/xdg")
     monkeypatch.setenv("LOCALAPPDATA", "/synthetic/local")
     monkeypatch.setenv("ZHITU_TOKEN", "synthetic-not-a-real-token")
     env = _server_environment()
     assert env["CN_STOCK_MCP_CONFIG"] == "/synthetic/config.json"
+    assert env["ZHITU_TOKEN_CONFIG_PATH"] == "/synthetic/runtime/config.json"
     assert env["XDG_CONFIG_HOME"] == "/synthetic/xdg"
     assert env["LOCALAPPDATA"] == "/synthetic/local"
     assert "ZHITU_TOKEN" not in env
@@ -291,6 +293,26 @@ def test_stdio_cli_reads_retail_config_under_xdg_instead_of_home(tmp_path, monke
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.delenv("CN_STOCK_MCP_CONFIG", raising=False)
     monkeypatch.delenv("CN_STOCK_MCP_TOOL_PROFILE", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src") if not os.environ.get("STOCK_TEST_USE_INSTALLED") else "")
+    rc = main([
+        "--command", sys.executable, "--cwd", str(tmp_path),
+        "--server-arg=-m", "--server-arg=cn_stock_mcp.main", "--server-arg=--stdio",
+        "--expected-tools", "10", "--expected-version", __import__("cn_stock_mcp").__version__,
+        "--timeout-seconds", "30",
+    ])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["tool_count"] == 10
+
+
+def test_stdio_cli_reads_explicit_runtime_path_instead_of_default_override(tmp_path, monkeypatch, capsys):
+    repo = Path(__file__).resolve().parents[1]
+    config = tmp_path / "selected runtime" / "config.json"
+    config.parent.mkdir()
+    config.write_text('{"tool_profile":"retail_v1_preview"}', encoding="utf-8")
+    fallback = tmp_path / "fallback.json"
+    fallback.write_text('{"tool_profile":"full"}', encoding="utf-8")
+    monkeypatch.setenv("ZHITU_TOKEN_CONFIG_PATH", str(config.relative_to(tmp_path)))
+    monkeypatch.setenv("CN_STOCK_MCP_CONFIG", str(fallback))
     monkeypatch.setenv("PYTHONPATH", str(repo / "src") if not os.environ.get("STOCK_TEST_USE_INSTALLED") else "")
     rc = main([
         "--command", sys.executable, "--cwd", str(tmp_path),

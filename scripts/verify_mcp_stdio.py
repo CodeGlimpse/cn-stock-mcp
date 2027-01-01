@@ -24,6 +24,7 @@ class StdioVerificationTimeout(TimeoutError):
 def _server_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     allowed = (
         "CN_STOCK_MCP_CONFIG",
+        "ZHITU_TOKEN_CONFIG_PATH",
         "XDG_CONFIG_HOME",
         "LOCALAPPDATA",
         "PYTHONPATH",
