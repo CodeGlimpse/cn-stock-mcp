@@ -89,7 +89,7 @@ MCP stdio 的结构化结果与 JSON 文本，以及 `--tool` 单次命令输出
 
 ### data_quality 字段
 
-统一成功响应的 `meta.data_quality` 使用 `data_quality_v1`，综合 provider fallback、部分失败、stale、数据年龄、显式缺失字段、异常数值和空结果。`label` 只有 `high`、`medium`、`low` 三档；它是数据可用性提示，不是交易信号、投资建议或模型置信度。
+统一成功响应的 `meta.data_quality` 使用 `data_quality_v1`，综合 provider fallback、部分失败、stale、数据年龄、显式缺失字段、异常数值和空结果。`label` 只有 `high`、`medium`、`low` 三档；它是数据可用性提示，不是交易信号、投资建议或模型置信度。只要检测到一个明确的语义异常（例如非正价格、负成交量或最高价低于最低价），本次响应的数据质量标签就不会是 `high`；原始数据和异常字段证据仍保留，调用方应核验，而非把它视为实时可靠数据。
 
 ### error 字段
 - `error_code`: 稳定错误码，供调用方做程序分支

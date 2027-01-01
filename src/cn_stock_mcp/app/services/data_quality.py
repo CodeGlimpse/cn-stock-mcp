@@ -248,7 +248,9 @@ def build_data_quality(data: Any, freshness: Mapping[str, Any] | None = None) ->
         "empty_records": min(40, empty_record_count * 25),
         "missing_fields": min(25, len(missing_fields) * 5),
         "anomalies": min(20, len(anomalies) * 10),
-        "semantic_anomalies": min(30, len(semantic_anomalies) * 15),
+        # Even one known impossible value must fall below the high-quality
+        # band (80–100), independently of freshness or other penalties.
+        "semantic_anomalies": min(30, max(25, len(semantic_anomalies) * 15)) if semantic_anomalies else 0,
         "age": age_penalty,
         "freshness_unknown": 25 if quote_unknown else 5 if freshness_unknown else 0,
     }

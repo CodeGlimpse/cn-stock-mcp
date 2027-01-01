@@ -70,3 +70,5 @@ def test_quality_exact_integer_order_is_preserved_by_mcp_transport(monkeypatch):
     assert payload["data"] == fixture
     assert result.structured_content == payload
     assert "items.0.high_low_order" in payload["meta"]["data_quality"]["factors"]["semantic_anomaly_fields"]
+    assert payload["meta"]["data_quality"]["score"] < 80
+    assert payload["meta"]["data_quality"]["label"] != "high"

@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.app.services.data_quality import build_data_quality
 
 
@@ -93,3 +95,31 @@ def test_data_quality_flags_impossible_market_values():
     assert "semantic_anomalies" in quality["flags"]
     assert quality["factors"]["semantic_anomaly_count"] >= 2
     assert quality["label"] != "high"
+
+
+@pytest.mark.parametrize(("row", "field"), [
+    ({"price": -1, "volume": 100}, "items.0.price"),
+    ({"price": 10, "volume": -1}, "items.0.volume"),
+    ({"low": 12, "high": 10}, "items.0.high_low_order"),
+])
+def test_single_semantic_anomaly_cannot_be_labeled_high(row, field):
+    # A fresh, otherwise complete response can still contain impossible values.
+    quality = build_data_quality(
+        {"items": [row], "count": 1},
+        {"status": "realtime", "age_seconds": 1},
+    )
+
+    assert quality["factors"]["semantic_anomaly_fields"] == [field]
+    assert "semantic_anomalies" in quality["flags"]
+    assert quality["score"] < 80
+    assert quality["label"] == "medium"
+
+
+def test_valid_single_record_keeps_high_quality():
+    quality = build_data_quality(
+        {"items": [{"price": 10, "volume": 0, "low": 9, "high": 11}], "count": 1},
+        {"status": "realtime", "age_seconds": 1},
+    )
+    assert quality["score"] == 100
+    assert quality["label"] == "high"
+    assert quality["factors"]["semantic_anomaly_count"] == 0
