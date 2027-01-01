@@ -97,7 +97,7 @@ class WatchlistReviewRequest(BaseModel):
     min_volume_ratio: float | None = None
     return_mode: Literal["full", "ranked_only"] = Field(
         default="full",
-        description="full returns all filtered items; ranked_only returns only the top_n ranked items",
+        description="full displays all filtered items; ranked_only displays top_n items; summaries and independently capped rankings cover the full filtered sample",
     )
 
     @model_validator(mode="after")

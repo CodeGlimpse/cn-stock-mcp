@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from statistics import median, pstdev
+from math import isfinite
+from statistics import mean, median, pstdev
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.metric_schema import (
@@ -46,20 +47,25 @@ class WatchlistReviewUseCase:
         return_mode = getattr(request, "return_mode", "full")
         output_items = sorted_items[: request.top_n] if return_mode == "ranked_only" else sorted_items
 
-        breadth = self._build_breadth(output_items)
-        stats = self._build_stats(output_items)
+        # Statistics describe the filtered review sample, never the display slice.
+        # Use the unsliced sample for every grouping and independently cap each ranking.
+        breadth = self._build_breadth(filtered_items)
+        stats = self._build_stats(filtered_items)
         sentiment = self._build_sentiment(stats, breadth)
-        benchmark_summary = self._build_benchmark_summary(output_items)
-        continuity = self._build_continuity(output_items)
-        structure = self._build_structure(output_items, member_count, breadth, stats, sentiment)
-        rankings = self._build_rankings(output_items, request.top_n)
-        buckets = self._build_buckets(output_items, request.top_n)
+        benchmark_summary = self._build_benchmark_summary(filtered_items)
+        continuity = self._build_continuity(filtered_items)
+        structure = self._build_structure(filtered_items, member_count, breadth, stats, sentiment)
+        rankings = self._build_rankings(sorted_items, request.top_n)
+        buckets = self._build_buckets(sorted_items, request.top_n)
+        sources = sorted({source for item in filtered_items
+                          if isinstance(source := item.get("source"), str) and source})
         summary = self._build_summary(
             watchlist_name=request.watchlist_name or "custom_watchlist",
             mode=batch_resp.get("mode"),
             member_count=member_count,
             reviewed_count=len(scored_items),
-            selected_count=len(output_items),
+            selected_count=len(filtered_items),
+            displayed_count=len(output_items),
             stats=stats,
             breadth=breadth,
             sentiment=sentiment,
@@ -86,6 +92,7 @@ class WatchlistReviewUseCase:
             "end_date": batch_resp.get("requested_end_date") if effective_mode == "range_review" else None,
             "member_count": member_count,
             "reviewed_count": len(scored_items),
+            "displayed_count": len(output_items),
             "breadth": breadth,
             "stats": stats,
             "sentiment": sentiment,
@@ -141,6 +148,9 @@ class WatchlistReviewUseCase:
                     "descending": batch_resp.get("descending"),
                     "filtered_from": batch_resp.get("filtered_from"),
                     "total_symbols": batch_resp.get("total_symbols"),
+                    "completed_count": len(scored_items),
+                    "aggregate_scope": "filtered_review_sample",
+                    "sources": sources,
                 },
             },
         }
@@ -382,7 +392,7 @@ class WatchlistReviewUseCase:
             benchmark = item.get("benchmark") or {}
             symbol = benchmark.get("symbol")
             name = benchmark.get("name")
-            ret = benchmark.get("return") or benchmark.get("return_pct")
+            ret = benchmark.get("return_pct", benchmark.get("return"))
             if symbol:
                 benchmark_items.append({"symbol": symbol, "name": name, "return": ret})
 
@@ -392,6 +402,7 @@ class WatchlistReviewUseCase:
                 "dominant_benchmark_name": None,
                 "dominant_member_count": 0,
                 "avg_benchmark_return": None,
+                "observed_benchmark_return_count": 0,
                 "benchmark_mix": [],
             }
 
@@ -400,8 +411,15 @@ class WatchlistReviewUseCase:
         for item in benchmark_items:
             key = (item["symbol"], item["name"])
             counts[key] = counts.get(key, 0) + 1
-            if item.get("return") is not None:
-                returns.append(float(item["return"]))
+            value = item.get("return")
+            if type(value) not in (int, float):
+                continue
+            try:
+                number = float(value)
+            except (OverflowError, ValueError):
+                continue
+            if isfinite(number):
+                returns.append(number)
 
         dominant_key = max(counts.items(), key=lambda kv: kv[1])[0]
         mix = [
@@ -412,7 +430,8 @@ class WatchlistReviewUseCase:
             "dominant_benchmark_symbol": dominant_key[0],
             "dominant_benchmark_name": dominant_key[1],
             "dominant_member_count": counts[dominant_key],
-            "avg_benchmark_return": self._avg_or_none(returns),
+            "avg_benchmark_return": mean(returns) if returns else None,
+            "observed_benchmark_return_count": len(returns),
             "benchmark_mix": mix,
         }
 
@@ -489,11 +508,11 @@ class WatchlistReviewUseCase:
     def _fmt_num(self, value):
         return "未知" if value is None else f"{value:.2f}"
 
-    def _build_summary(self, watchlist_name: str, mode: str | None, member_count: int, reviewed_count: int, selected_count: int, stats: dict, breadth: dict, sentiment: dict, rankings: dict) -> str:
+    def _build_summary(self, watchlist_name: str, mode: str | None, member_count: int, reviewed_count: int, selected_count: int, displayed_count: int, stats: dict, breadth: dict, sentiment: dict, rankings: dict) -> str:
         mode_label = "区间复盘" if mode == "range_review" else "单日复盘"
         leader = rankings.get("leaders_by_watchlist_score", [{}])[0].get("symbol") if rankings.get("leaders_by_watchlist_score") else "未知"
         return (
-            f"观察池复盘完成：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只；"
+            f"观察池复盘完成：{watchlist_name}，{mode_label}；池内 {member_count} 只，成功复盘 {reviewed_count} 只，筛选后保留 {selected_count} 只，展示 {displayed_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，可比样本平均相对强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}（{breadth['benchmark_comparison_count']}/{selected_count} 只），平均观察分 {self._fmt_num(stats.get('avg_watchlist_score'))}，情绪 {sentiment.get('label_zh')}；"
             f"重点 {breadth.get('focus_count', 0)} 只，跟踪 {breadth.get('monitor_count', 0)} 只，观察 {breadth.get('observe_count', 0)} 只，风险提示 {breadth.get('risk_alert_count', 0)} 只；"
             f"当前最高优先 {leader}。"

@@ -60,5 +60,7 @@ def test_watchlist_aliases_are_not_independent_members_over_stdio(tmp_path):
                             assert data["meta"]["watchlist"]["requested_symbols"] == aliases
                             assert data["meta"]["watchlist"]["resolved_symbols"] == unique
                             assert [card["symbol"] for card in data["items"]] == unique[:size]
-                            assert Decimal(data["stats"]["avg_return"]) == Decimal("4.5" if size == 2 else "9.0")
+                            assert data["displayed_count"] == size
+                            assert data["meta"]["filtered_count"] == 2
+                            assert Decimal(data["stats"]["avg_return"]) == Decimal("4.5")
     anyio.run(run)
