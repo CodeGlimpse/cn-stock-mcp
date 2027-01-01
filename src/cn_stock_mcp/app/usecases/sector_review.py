@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from statistics import median, pstdev
+from math import isfinite
+from statistics import mean, median, pstdev
 from types import SimpleNamespace
 
 from cn_stock_mcp.app.services.metric_schema import (
@@ -93,6 +94,7 @@ class SectorReviewUseCase:
             mode=batch_resp.get("mode"),
             rotation=rotation,
         )
+        summary += "成员名单查询未带复盘日期，不能据此确定当时的板块成分。"
 
         return {
             "subject_type": "sector",
@@ -136,6 +138,10 @@ class SectorReviewUseCase:
                 "sector_lookup": {
                     "source": members_resp.get("source"),
                     "total": members_resp.get("total"),
+                    "membership_basis": "undated_provider_membership_lookup",
+                    "membership_as_of": None,
+                    "requested_member_limit": request.limit,
+                    "returned_sample_count": len(symbols),
                     "meta": members_resp.get("meta", {}),
                 },
                 "batch_review": {
@@ -242,7 +248,7 @@ class SectorReviewUseCase:
             benchmark = item.get("benchmark") or {}
             symbol = benchmark.get("symbol")
             name = benchmark.get("name")
-            ret = benchmark.get("return")
+            ret = benchmark.get("return_pct", benchmark.get("return"))
             if symbol:
                 benchmark_items.append({"symbol": symbol, "name": name, "return": ret})
 
@@ -252,6 +258,7 @@ class SectorReviewUseCase:
                 "dominant_benchmark_name": None,
                 "dominant_member_count": 0,
                 "avg_benchmark_return": None,
+                "observed_benchmark_return_count": 0,
                 "benchmark_mix": [],
             }
 
@@ -260,8 +267,15 @@ class SectorReviewUseCase:
         for item in benchmark_items:
             key = (item["symbol"], item["name"])
             counts[key] = counts.get(key, 0) + 1
-            if item.get("return") is not None:
-                returns.append(float(item["return"]))
+            value = item.get("return")
+            if type(value) not in (int, float):
+                continue
+            try:
+                number = float(value)
+            except (OverflowError, ValueError):
+                continue
+            if isfinite(number):
+                returns.append(number)
 
         dominant_key = max(counts.items(), key=lambda kv: kv[1])[0]
         mix = [
@@ -272,7 +286,8 @@ class SectorReviewUseCase:
             "dominant_benchmark_symbol": dominant_key[0],
             "dominant_benchmark_name": dominant_key[1],
             "dominant_member_count": counts[dominant_key],
-            "avg_benchmark_return": self._avg_or_none(returns),
+            "avg_benchmark_return": mean(returns) if returns else None,
+            "observed_benchmark_return_count": len(returns),
             "benchmark_mix": mix,
         }
 
@@ -456,7 +471,7 @@ class SectorReviewUseCase:
         if mode == "range_review" and rotation:
             rotation_part = f"轮动 {rotation.get('label_zh')}；"
         return (
-            f"板块复盘完成：{sector_name}，{mode_label}；成员 {member_count} 只，成功复盘 {reviewed_count} 只；"
+            f"板块复盘完成：{sector_name}，{mode_label}；成员样本 {member_count} 只，成功复盘 {reviewed_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对{benchmark_name}强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，情绪 {sentiment.get('label_zh')}；"
             f"{rotation_part}上涨 {breadth.get('positive_count', 0)} 只，下跌 {breadth.get('negative_count', 0)} 只，持续强势 {continuity.get('sustained_strength_count', 0)} 只；"
             f"收益领涨 {leader}，相对强势 {strong}，落后 {laggard}；结构标签 {', '.join(structure.get('tags', []))}。"
