@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from datetime import datetime, timezone
 from functools import partial
 import json
 from pathlib import Path
@@ -39,8 +40,17 @@ def envelope(tool="stock_quote"):
         "themes": [{"sector_name": "银行"}, {"sector_name": "保险"}],
     }
     if tool == "stock_snapshot":
+        from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+
+        quote = {**item, "timestamp": "2026-09-04T07:00:00Z"}
+        history = {"items": [{"close": 10.5, "trade_date": "2026-09-04"}]}
         data["items"] = [{"symbol": "000001.SZ", "resolved_symbol": "000001.SZ",
-                          "quote": item, "history": {"items": [{"close": 10.5}]}}]
+                          "quote": quote, "history": history}]
+        clock = datetime(2026, 9, 4, 7, tzinfo=timezone.utc)
+        data["meta"] = {"section_freshness": {item["symbol"]: {
+            section: build_data_freshness(value, clock)
+            for section, value in (("quote", quote), ("history", history))
+        }}}
     return {
         "success": True, "data": data, "error": None,
         "meta": {
@@ -481,6 +491,7 @@ def test_ambiguous_or_nonfinite_json_stops_before_later_calls(wire, reason):
     ("duplicate", "FAIL", "INVALID_MCP_RESPONSE", 1),
     ("wrong_sample", "FAIL", "SAMPLE_IDENTITY_MISMATCH", 3),
     ("unknown_date", "PARTIAL", "UNVERIFIED_SOURCE_OR_TIME", 4),
+    ("snapshot_missing_time", "PARTIAL", "UNVERIFIED_SNAPSHOT_SECTION_TIME", 5),
 ])
 def test_real_sdk_stdio_acceptance_on_synthetic_jsonrpc(tmp_path, wire, expected, reason, count):
     """Use the actual SDK transport, not a mocked call_tool method."""
@@ -513,6 +524,8 @@ def test_real_sdk_stdio_acceptance_on_synthetic_jsonrpc(tmp_path, wire, expected
         "            value['data']['items'][0]['symbol'] = '000001.SH'\n"
         "        if name == 'stock_history' and wire == 'unknown_date':\n"
         "            value['meta']['freshness']['status'] = 'unknown'\n"
+        "        if name == 'stock_snapshot' and wire == 'snapshot_missing_time':\n"
+        "            del value['data']['meta']['section_freshness']['000001.SZ']['history']\n"
         "        text = json.dumps(value, ensure_ascii=False)\n"
         "        if name == 'trading_calendar' and wire == 'mismatch':\n"
         "            text = '{\"success\":false}'\n"
@@ -828,3 +841,99 @@ def test_real_sdk_registry_requires_complete_single_page(tmp_path, cursor):
                                  "reason": "VERSION_AND_RETAIL_TOOLS_MATCH" if cursor is None else "VERSION_OR_TOOL_SET_MISMATCH"}]
     assert report["remaining_tools"] == list(TOOLS)
     assert "unseen-page" not in json.dumps(report)
+
+@pytest.mark.parametrize("section", ["quote", "history"])
+def test_snapshot_section_without_own_time_is_partial(section):
+    from cn_stock_mcp.app.services.data_freshness import build_data_freshness
+
+    payload = envelope("stock_snapshot")
+    item = payload["data"]["items"][0]
+    if section == "quote":
+        del item["quote"]["timestamp"]
+    else:
+        del item["history"]["items"][0]["trade_date"]
+    clock = datetime(2026, 9, 4, 7, tzinfo=timezone.utc)
+    payload["data"]["meta"]["section_freshness"][item["symbol"]][section] = build_data_freshness(item[section], clock)
+    payload["meta"]["freshness"] = build_data_freshness(item, clock)
+    assert payload["meta"]["freshness"]["as_of"]
+    result = assess("stock_snapshot", payload, elapsed_ms=1)
+    assert (result["status"], result["reason"]) == ("PARTIAL", "UNVERIFIED_SNAPSHOT_SECTION_TIME")
+
+
+@pytest.mark.parametrize("sections", [None, {}, [], {"000001.SZ": []}])
+def test_snapshot_without_usable_section_metadata_is_partial(sections):
+    payload = envelope("stock_snapshot")
+    payload["data"]["meta"]["section_freshness"] = sections
+    assert assess("stock_snapshot", payload, elapsed_ms=1)["reason"] == "UNVERIFIED_SNAPSHOT_SECTION_TIME"
+
+
+def test_snapshot_missing_section_evidence_stops_remaining_tools():
+    class MissingEvidenceSession(Session):
+        async def call_tool(self, tool, arguments):
+            response = await super().call_tool(tool, arguments)
+            if tool == "stock_snapshot":
+                del response.structured_content["data"]["meta"]["section_freshness"]["000001.SZ"]["quote"]
+            return response
+
+    session = MissingEvidenceSession()
+    report = new_report("0.2.3", 60, 60)
+    anyio.run(partial(run_cases, session, report))
+    assert report["status"] == "PARTIAL"
+    assert report["checks"][-1]["reason"] == "UNVERIFIED_SNAPSHOT_SECTION_TIME"
+    assert [tool for tool, _ in session.calls] == list(TOOLS[:5])
+    assert report["remaining_tools"] == list(TOOLS[5:])
+
+
+def test_snapshot_wrong_identity_still_fails_with_missing_section_evidence():
+    payload = envelope("stock_snapshot")
+    payload["data"]["items"][0]["quote"]["symbol"] = "000001.SH"
+    del payload["data"]["meta"]["section_freshness"]
+    verdict = assess("stock_snapshot", payload, elapsed_ms=1)
+    assert (verdict["status"], verdict["reason"]) == ("FAIL", "SAMPLE_IDENTITY_MISMATCH")
+
+
+@pytest.mark.parametrize("missing_time", [None, "quote", "history"])
+def test_snapshot_actual_usecase_and_mcp_handler_section_time_contract(monkeypatch, missing_time):
+    from zoneinfo import ZoneInfo
+    from mcp import types
+    from cn_stock_mcp.app.usecases.stock_snapshot import StockSnapshotUseCase
+    from cn_stock_mcp.server import stdio_server
+    from cn_stock_mcp.server.mcp_server import MCPServerStub, MCPTool
+    from cn_stock_mcp.server.schemas import StockSnapshotRequest
+
+    # Synthetic observations and an in-process real tool handler; no providers,
+    # configuration, external requests, or real-market acceptance.
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    quote = {"symbol": "000001.SZ", "sec_type": "stock", "price": 10.5,
+             "source": "akshare", "timestamp": now.isoformat()}
+    bar = {"close": 10.5, "trade_date": now.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()}
+    if missing_time == "quote":
+        del quote["timestamp"]
+    elif missing_time == "history":
+        del bar["trade_date"]
+    uc = object.__new__(StockSnapshotUseCase)
+    uc.resolver = SimpleNamespace(resolve=lambda symbol, sec_type: SimpleNamespace(symbol=symbol, sec_type=sec_type))
+    uc.quote = SimpleNamespace(execute=lambda request: {"items": [quote], "errors": []})
+    uc.history = SimpleNamespace(execute=lambda request: {"interval": "1d", "items": [bar], "count": 1, "source": "akshare"})
+
+    server = MCPServerStub(name="fixture", version="0.2.3")
+    server.register_tool(MCPTool(name="stock_snapshot", description="Synthetic only",
+                                 input_model=StockSnapshotRequest, handler=uc.execute))
+    monkeypatch.setattr(stdio_server, "create_server", lambda: server)
+    handler = stdio_server.build_fastmcp_server().get_request_handler("tools/call")
+
+    async def run():
+        return await handler.handler(None, types.CallToolRequestParams(
+            name="stock_snapshot", arguments=request_for("stock_snapshot", {})))
+
+    wire = anyio.run(run)
+    payload = json.loads(wire.content[0].text)
+    assert wire.structured_content == payload and not wire.is_error
+    assert payload["success"] and payload["meta"]["freshness"]["as_of"]
+    sections = payload["data"]["meta"]["section_freshness"]["000001.SZ"]
+    assert set(sections) == {"quote", "history"}
+    assert payload["data"]["items"][0]["quote"] == quote
+    assert payload["data"]["items"][0]["history"]["items"] == [bar]
+    expected = ("PARTIAL", "UNVERIFIED_SNAPSHOT_SECTION_TIME") if missing_time else ("PASS", "COMPLETE_SAMPLE")
+    result = assess("stock_snapshot", payload, elapsed_ms=1)
+    assert (result["status"], result["reason"]) == expected
