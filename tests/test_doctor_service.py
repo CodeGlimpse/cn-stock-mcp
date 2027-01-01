@@ -8,7 +8,12 @@ class _AppOK:
         return [{"name": "provider_health"}]
 
     def call_tool(self, name, payload):
-        return {"success": True, "error": None}
+        return {"success": True, "error": None, "data": {"overall": "ok", "checks": [
+            {"name": name, "status": "ok"} for name in (
+                "zhitu_token", "zhitu_quote_index", "zhitu_history_index", "zhitu_orderbook_star",
+                "akshare_search_stock", "akshare_history_stock",
+            )
+        ]}}
 
 
 class _AppFail:

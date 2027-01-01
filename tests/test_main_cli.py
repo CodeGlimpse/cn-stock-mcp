@@ -74,7 +74,12 @@ def test_doctor_network_keeps_hidden_provider_health_available(monkeypatch, caps
 
         def call_tool(self, name, payload):
             assert name == "provider_health"
-            return {"success": True, "error": None}
+            return {"success": True, "error": None, "data": {"overall": "ok", "checks": [
+                {"name": name, "status": "ok"} for name in (
+                    "zhitu_token", "zhitu_quote_index", "zhitu_history_index", "zhitu_orderbook_star",
+                    "akshare_search_stock", "akshare_history_stock",
+                )
+            ]}}
 
     class _Settings:
         mcp_server_name = "cn-stock-mcp"

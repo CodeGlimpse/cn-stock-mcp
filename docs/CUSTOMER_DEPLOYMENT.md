@@ -124,7 +124,7 @@ notepad "$env:LOCALAPPDATA\cn-stock-mcp\config.json"
 & $mcpExe --doctor-network --json
 ```
 
-该命令会访问 Provider 和上游接口，可能消耗额度。如果 token 无效、过期、额度耗尽或网络受限，会报告相应错误。
+该命令会访问 Provider 和上游接口，可能消耗额度。如果 token 无效、过期、额度耗尽或网络受限，会报告相应错误。 只有所有已启用 Provider 的必需检查均有明确成功证据、未启用 Provider 明确跳过且总体状态一致时，网络检查才通过；缺失、重复或矛盾的检查证据不会被当成成功。
 
 ### 首次问答
 
