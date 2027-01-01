@@ -48,7 +48,9 @@ class SectorReviewUseCase:
                 provider="akshare",
                 sort_by=request.sort_by,
                 descending=request.descending,
-                top_n=request.top_n,
+                # Batch review already examines every requested member. The display cap
+                # must not change the filtered sample used for aggregates or date evidence.
+                top_n=len(symbols),
                 min_relative_strength=request.min_relative_strength,
                 min_return=request.min_return,
                 max_drawdown_limit=request.max_drawdown_limit,
@@ -57,11 +59,13 @@ class SectorReviewUseCase:
         )
 
         items = batch_resp.get("items", [])
+        displayed_items = items[:request.top_n]
+        sources = sorted({item["source"] for item in items if item.get("source")})
         mode = batch_resp.get("mode")
         trade_date = trade_date_evidence = None
         if mode == "trade_date_review":
             trade_date, trade_date_evidence = summarize_reviewed_sessions(items)
-            trade_date_evidence["basis"] = "returned_review_sample"
+            trade_date_evidence["basis"] = "filtered_review_sample"
         stats = self._build_sector_stats(items)
         breadth = self._build_breadth(items)
         sentiment = self._build_sentiment(stats, breadth)
@@ -119,6 +123,7 @@ class SectorReviewUseCase:
             "end_date": batch_resp.get("requested_end_date"),
             "member_count": len(symbols),
             "reviewed_count": len(items),
+            "displayed_count": len(displayed_items),
             "breadth": breadth,
             "stats": stats,
             "sentiment": sentiment,
@@ -130,7 +135,7 @@ class SectorReviewUseCase:
             "laggards": rankings["laggards_by_return"],
             "rankings": rankings,
             "buckets": buckets,
-            "items": items,
+            "items": displayed_items,
             "summary": summary,
             "partial_failure": batch_resp.get("partial_failure", False),
             "errors": batch_resp.get("errors", []),
@@ -161,6 +166,9 @@ class SectorReviewUseCase:
                     "descending": batch_resp.get("descending"),
                     "filters": batch_resp.get("filters", {}),
                     "filtered_from": batch_resp.get("filtered_from"),
+                    "completed_count": batch_resp.get("meta", {}).get("completed_count"),
+                    "aggregate_scope": "filtered_review_sample",
+                    "sources": sources,
                     "groups": batch_resp.get("groups", {}),
                 },
             },
@@ -352,7 +360,7 @@ class SectorReviewUseCase:
         avg_rs = stats.get("avg_relative_strength")
         return_spread = stats.get("return_spread")
         return_stddev = stats.get("return_stddev")
-        leader = rankings.get("leaders_by_return", [{}])[0]
+        leader = next(iter(rankings.get("leaders_by_return", [])), {})
         leader_return = leader.get("return")
 
         if positive_ratio >= 0.6 and avg_rs is not None and avg_rs > 0:
@@ -483,7 +491,7 @@ class SectorReviewUseCase:
         if mode == "range_review" and rotation:
             rotation_part = f"轮动 {rotation.get('label_zh')}；"
         return (
-            f"板块复盘完成：{sector_name}，{mode_label}；成员样本 {member_count} 只，成功复盘 {reviewed_count} 只；"
+            f"板块复盘完成：{sector_name}，{mode_label}；成员样本 {member_count} 只，筛选后统计样本 {reviewed_count} 只；"
             f"平均收益 {self._fmt_pct(stats.get('avg_return'))}，平均相对{benchmark_name}强弱 {self._fmt_pct(stats.get('avg_relative_strength'))}，情绪 {sentiment.get('label_zh')}；"
             f"{rotation_part}上涨 {breadth.get('positive_count', 0)} 只，下跌 {breadth.get('negative_count', 0)} 只，持续强势 {continuity.get('sustained_strength_count', 0)} 只；"
             f"收益领涨 {leader}，相对强势 {strong}，落后 {laggard}；结构标签 {', '.join(structure.get('tags', []))}。"
