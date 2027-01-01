@@ -206,7 +206,16 @@ class MCPServerStub(BaseModel):
             log_event(logger, "tool_call_start", request_id=request_id, tool=name)
             data = tool.handler(request)
             log_event(logger, "tool_call_success", request_id=request_id, tool=name)
-            freshness = build_quote_freshness(data) if name == "stock_quote" else build_data_freshness(data)
+            if name == "stock_quote":
+                freshness = build_quote_freshness(data)
+            elif name in {"sector_review", "watchlist_review", "sector_rotation_review"} and isinstance(data, Mapping):
+                # A single nested member/benchmark date cannot establish a common source date.
+                evidence = data.get("meta")
+                evidence = evidence.get("trade_date_evidence") if isinstance(evidence, Mapping) else None
+                source_date = data.get("trade_date") if isinstance(evidence, Mapping) and evidence.get("status") == "agreed" else None
+                freshness = build_data_freshness({"meta": {"source_date": source_date}})
+            else:
+                freshness = build_data_freshness(data)
             return ok_response(
                 data,
                 meta={"tool": name, "freshness": freshness, "data_quality": build_data_quality(data, freshness)},

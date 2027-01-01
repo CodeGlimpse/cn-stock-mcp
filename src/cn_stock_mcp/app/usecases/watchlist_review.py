@@ -9,6 +9,7 @@ from cn_stock_mcp.app.services.metric_schema import (
     SENTIMENT_SCORE_SCHEMA,
     build_sentiment_payload,
 )
+from cn_stock_mcp.app.services.review_sessions import summarize_reviewed_sessions
 from cn_stock_mcp.app.usecases.stock_review_batch import StockReviewBatchUseCase
 from cn_stock_mcp.infra.time_utils import normalize_symbol
 
@@ -66,11 +67,20 @@ class WatchlistReviewUseCase:
         )
 
         effective_mode = batch_resp.get("mode") or ("range_review" if request.start_date and request.end_date else "trade_date_review")
+        trade_date = trade_date_evidence = None
+        if effective_mode == "trade_date_review":
+            # The reported reviewed_count covers these cards, including those filtered or not displayed.
+            trade_date, trade_date_evidence = summarize_reviewed_sessions(scored_items)
+            trade_date_evidence["basis"] = "all_reviewed_cards"
+            if trade_date is None:
+                summary += "无法确认统一的实际复盘交易日，统计不能视为同日比较。"
+            else:
+                summary += f"实际复盘交易日 {trade_date}。"
         return {
             "subject_type": "watchlist",
             "subject_name": request.watchlist_name or "custom_watchlist",
             "mode": effective_mode,
-            "trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
+            "trade_date": trade_date,
             "requested_trade_date": batch_resp.get("requested_trade_date") if effective_mode != "range_review" else None,
             "start_date": batch_resp.get("requested_start_date") if effective_mode == "range_review" else None,
             "end_date": batch_resp.get("requested_end_date") if effective_mode == "range_review" else None,
@@ -93,6 +103,7 @@ class WatchlistReviewUseCase:
             "errors": batch_resp.get("errors", []),
             "meta": {
                 "review_envelope_schema": REVIEW_ENVELOPE_SCHEMA,
+                **({"trade_date_evidence": trade_date_evidence} if trade_date_evidence is not None else {}),
                 "metric_schema": REVIEW_METRIC_SCHEMA,
                 "sentiment_score_schema": SENTIMENT_SCORE_SCHEMA,
                 "watchlist_score_schema": {
