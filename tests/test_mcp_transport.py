@@ -146,3 +146,44 @@ def test_mcp_server_validation_error_does_not_echo_submitted_input():
     payload = json.loads(result.content[0].text)
     assert payload["error"]["error_code"] == "INVALID_ARGUMENT"
     assert "SECRET_TOKEN" not in result.content[0].text
+
+
+def test_mcp_error_envelope_and_log_redact_raw_credential_headers(monkeypatch, caplog):
+    from cn_stock_mcp.app.services import error_mapper
+
+    class FixtureRequest(BaseModel):
+        value: int
+
+    def failure(_request):
+        raise RuntimeError(
+            "synthetic fixture failure\n"
+            "Authorization: Bearer SYNTHETIC_TRANSPORT_AUTH\n"
+            "Proxy-Authorization: Basic SYNTHETIC_TRANSPORT_BASIC\n"
+            "Cookie: session=SYNTHETIC_TRANSPORT_COOKIE; refresh=SYNTHETIC_TRANSPORT_REFRESH\n"
+            "status=401"
+        )
+
+    registry = MCPServerStub(name="test-server", version="0.0.0")
+    registry.register_tool(
+        MCPTool(name="failure", description="Local fixture error.", input_model=FixtureRequest, handler=failure)
+    )
+    monkeypatch.setattr(stdio_server, "create_server", lambda: registry)
+    monkeypatch.setattr(error_mapper, "_known_secrets", lambda: [])
+    caplog.set_level("INFO")
+    handler = build_fastmcp_server().get_request_handler("tools/call")
+    assert handler is not None
+
+    result = _run(handler.handler(
+        None, types.CallToolRequestParams(name="failure", arguments={"value": 1})
+    ))
+
+    assert result.is_error is True
+    payload = json.loads(result.content[0].text)
+    assert payload["error"]["error_code"] == "INTERNAL_ERROR"
+    assert "status=401" in payload["error"]["message"]
+    assert result.structured_content == payload
+    assert "tool_call_error" in caplog.text
+    for marker in ("SYNTHETIC_TRANSPORT_AUTH", "SYNTHETIC_TRANSPORT_BASIC",
+                   "SYNTHETIC_TRANSPORT_COOKIE", "SYNTHETIC_TRANSPORT_REFRESH"):
+        assert marker not in result.content[0].text
+        assert marker not in caplog.text

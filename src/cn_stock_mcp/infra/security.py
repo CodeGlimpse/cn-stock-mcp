@@ -24,6 +24,20 @@ _URL_SECRET = re.compile(
 )
 
 
+# Unquoted HTTP-style header values can contain multiple credential segments
+# (e.g. a scheme plus an opaque value, or a semicolon-separated cookie list).
+# Keep the label and separate diagnostic lines, never just the first word.
+_RAW_CREDENTIAL_HEADER = re.compile(
+    r"(?i)(\b(?:proxy[-_ ]?authorization|authorization|set[-_ ]?cookie|cookie)\b[ \t]*:[ \t]*)([^\"' \t\r\n][^\r\n]*)"
+)
+_AUTHORIZATION_SCHEME_ASSIGNMENT = re.compile(
+    r"(?i)(\b(?:proxy[-_ ]?authorization|authorization)\b[ \t]*=[ \t]*)(?:Basic|Bearer|Digest|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256)[ \t]+[^\r\n]+"
+)
+_COOKIE_ASSIGNMENT = re.compile(
+    r"(?i)(\b(?:set[-_ ]?cookie|cookie)\b[ \t]*=[ \t]*)([^\"' \t\r\n][^\r\n]*)"
+)
+
+
 def _is_sensitive_key(value: object) -> bool:
     key = str(value or "").strip().strip("\"'").lower()
     compact = re.sub(r"[^a-z0-9]", "", key)
@@ -54,10 +68,14 @@ def redact_sensitive_text(value: object, secrets: Iterable[str] | None = None) -
             encoded = quote(candidate, safe="")
             if encoded != candidate:
                 text = text.replace(encoded, "<redacted>")
-    text = _URL_SECRET.sub(r"\1<redacted>", text)
     text = _SECRET_ASSIGNMENT_QUOTED.sub(r"\1\2<redacted>\4", text)
-    text = _SECRET_ASSIGNMENT.sub(r"\1<redacted>", text)
+    text = _RAW_CREDENTIAL_HEADER.sub(r"\1<redacted>", text)
+    text = _AUTHORIZATION_SCHEME_ASSIGNMENT.sub(r"\1<redacted>", text)
+    text = _COOKIE_ASSIGNMENT.sub(r"\1<redacted>", text)
+    # Mask the bearer value before a generic assignment consumes its label.
     text = _BEARER_VALUE.sub(r"\1<redacted>", text)
+    text = _URL_SECRET.sub(r"\1<redacted>", text)
+    text = _SECRET_ASSIGNMENT.sub(r"\1<redacted>", text)
     return _SECRET_BARE_VALUE.sub(r"\1<redacted>", text)
 
 
