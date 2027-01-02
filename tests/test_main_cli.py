@@ -142,3 +142,71 @@ def test_main_rejects_invalid_tool_payload_without_echoing_input(capsys):
 
     assert exc.value.code == 2
     assert "SECRET_TOKEN" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("payload", [
+    '{"watchlist_name":"synthetic-private-input","min_return":NaN}',
+    '{"watchlist_name":"synthetic-private-input","min_return":Infinity}',
+    '{"watchlist_name":"synthetic-private-input","min_return":-Infinity}',
+    '{"watchlist_name":"synthetic-private-input","min_return":1e999}',
+    '{"watchlist_name":"synthetic-private-input","nested":[{"value":-1e999}]}',
+    "",
+    '{"nested":' + "[" * 128 + "0" + "]" * 128 + "}",
+    '{"watchlist_name":"synthetic-private-input","nested":' + "[" * 2000 + "0" + "]" * 2000 + "}",
+], ids=["nan", "infinity", "negative-infinity", "overflow", "nested-overflow", "empty", "depth-limit", "excessive-depth"])
+def test_one_shot_rejects_invalid_json_before_dispatch(monkeypatch, capsys, payload):
+    constructions = []
+
+    class NoDispatch:
+        def __init__(self):
+            constructions.append(True)
+
+        def run_stdio_once(self, *_args, **_kwargs):
+            pytest.fail("invalid JSON must not dispatch a tool")
+
+    monkeypatch.setattr(cli, "TransportApp", NoDispatch)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--tool", "watchlist_review", "--payload", payload])
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Invalid --payload JSON" in output.err
+    assert "synthetic-private-input" not in output.err
+    assert "Traceback" not in output.err
+    assert constructions == []
+
+
+@pytest.mark.parametrize(("arguments", "expected"), [
+    ([], {}),
+    (["--payload", "{}"], {}),
+    (["--payload", '{"min_return":0,"max_return":1.25e1,"exact":9007199254740993}'],
+     {"min_return": 0, "max_return": 12.5, "exact": 9007199254740993}),
+])
+def test_one_shot_accepts_finite_json_without_replacing_values(monkeypatch, arguments, expected):
+    calls = []
+
+    class SyntheticApp:
+        def run_stdio_once(self, name, payload):
+            calls.append((name, payload))
+
+    monkeypatch.setattr(cli, "TransportApp", SyntheticApp)
+    cli.main(["--tool", "watchlist_review", *arguments])
+    assert calls == [("watchlist_review", expected)]
+
+
+def test_one_shot_accepts_document_at_container_limit(monkeypatch):
+    calls = []
+
+    class SyntheticApp:
+        def run_stdio_once(self, name, payload):
+            calls.append((name, payload))
+
+    monkeypatch.setattr(cli, "TransportApp", SyntheticApp)
+    cli.main(["--tool", "watchlist_review", "--payload",
+              '{"nested":' + "[" * 127 + "0" + "]" * 127 + "}"])
+    assert len(calls) == 1
+    node = calls[0][1]["nested"]
+    for _ in range(127):
+        assert isinstance(node, list) and len(node) == 1
+        node = node[0]
+    assert node == 0

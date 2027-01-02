@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from math import isfinite
 from pathlib import Path
 
 from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_json, render_doctor_report
@@ -10,6 +11,35 @@ from cn_stock_mcp.infra.config import ConfigDestinationError, get_settings, init
 from cn_stock_mcp.infra.logging import setup_logging
 from cn_stock_mcp.server.transport import TransportApp
 from cn_stock_mcp.infra.json_utils import dumps_json
+
+
+def _reject_json_constant(_value: str) -> None:
+    raise ValueError("Non-finite numbers are not JSON")
+
+
+def _parse_json_float(value: str) -> float:
+    parsed = float(value)
+    if not isfinite(parsed):
+        raise ValueError("JSON number is outside the finite floating-point range")
+    return parsed
+
+
+_MAX_CLI_JSON_CONTAINERS = 128
+
+
+def _load_cli_json(text: str):
+    payload = json.loads(text, parse_constant=_reject_json_constant, parse_float=_parse_json_float)
+    # CPython versions and decoders have different recursion limits. Bound
+    # nested containers explicitly before sending the value to validation.
+    pending = [(payload, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, (dict, list)):
+            if depth >= _MAX_CLI_JSON_CONTAINERS:
+                raise ValueError("JSON container nesting limit exceeded")
+            children = value.values() if isinstance(value, dict) else value
+            pending.extend((child, depth + 1) for child in children)
+    return payload
 
 
 def _installed_docs_path() -> Path | None:
@@ -94,6 +124,20 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(_doctor(include_network=False, json_output=True))
         raise SystemExit(_doctor(include_network=False))
 
+    # Preserve the precedence of the existing CLI modes. For a one-shot request,
+    # reject malformed numbers before constructing a transport or dispatching.
+    if args.tool and not (args.stdio or args.list_tools or args.describe_tool):
+        try:
+            payload = _load_cli_json(args.payload if args.payload is not None else "{}")
+        except (ValueError, RecursionError):
+            print("Invalid --payload JSON; provide a JSON object", file=sys.stderr)
+            raise SystemExit(2) from None
+        if not isinstance(payload, dict):
+            print("Invalid --payload JSON; the top-level value must be an object", file=sys.stderr)
+            raise SystemExit(2)
+        TransportApp().run_stdio_once(args.tool, payload)
+        return
+
     app = TransportApp()
 
     if args.stdio:
@@ -118,18 +162,6 @@ def main(argv: list[str] | None = None) -> None:
             )
             raise SystemExit(2)
         print(dumps_json(description, indent=2))
-        return
-
-    if args.tool:
-        try:
-            payload = json.loads(args.payload or "{}")
-        except json.JSONDecodeError:
-            print("Invalid --payload JSON; provide a JSON object", file=sys.stderr)
-            raise SystemExit(2)
-        if not isinstance(payload, dict):
-            print("Invalid --payload JSON; the top-level value must be an object", file=sys.stderr)
-            raise SystemExit(2)
-        app.run_stdio_once(args.tool, payload)
         return
 
     print("cn-stock-mcp ready")
