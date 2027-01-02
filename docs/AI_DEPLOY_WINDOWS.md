@@ -89,7 +89,7 @@ $mcpExe = Join-Path $env:LOCALAPPDATA "cn-stock-mcp\runtime\venv\Scripts\cn-stoc
 
 不要假设该用户专用虚拟环境已加入 `PATH`。
 
-安装后的客户文档可通过以下命令定位；wheel 已携带部署文档和 Skill：
+安装后的客户文档可通过以下命令定位；wheel 已携带部署文档和 Skill。即使环境变量或工作目录的 `.env` 无效，`--help`、`--version` 和 `--docs-path` 仍可独立使用；`--doctor --json` 会返回设置检查失败及可识别的字段名，不输出设置值。修正设置后再进行本地验收：
 
 ```powershell
 & $mcpExe --docs-path

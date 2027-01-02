@@ -6,8 +6,14 @@ import sys
 from math import isfinite
 from pathlib import Path
 
-from cn_stock_mcp.app.services.doctor import collect_doctor_report, render_doctor_json, render_doctor_report
-from cn_stock_mcp.infra.config import ConfigDestinationError, get_settings, initialize_user_config
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
+
+from cn_stock_mcp import __version__
+from cn_stock_mcp.app.services.doctor import (
+    DoctorCheck, DoctorReport, collect_doctor_report, render_doctor_json, render_doctor_report,
+)
+from cn_stock_mcp.infra.config import ConfigDestinationError, Settings, get_settings, initialize_user_config
 from cn_stock_mcp.infra.logging import setup_logging
 from cn_stock_mcp.server.transport import TransportApp
 from cn_stock_mcp.infra.json_utils import dumps_json
@@ -70,10 +76,32 @@ def _doctor(include_network: bool = False, json_output: bool = False) -> int:
     return report.exit_code
 
 
-def main(argv: list[str] | None = None) -> None:
-    settings = get_settings()
-    setup_logging(settings.log_level)
+def _report_invalid_settings(args: argparse.Namespace, exc: Exception) -> None:
+    # Never stringify the exception: Pydantic errors may contain the input
+    # value and dotenv I/O errors can contain private paths or raw bytes.
+    message = "INVALID_SETTINGS: Check runtime environment variables and local .env"
+    if isinstance(exc, ValidationError):
+        fields = sorted({
+            loc[0] for detail in exc.errors(include_input=False, include_context=False, include_url=False)
+            if (loc := detail["loc"]) and loc[0] in Settings.model_fields
+        })
+        if fields:
+            message += ": " + ", ".join(fields)
+    if not args.init_config and not args.docs_path and (args.doctor or args.doctor_network):
+        report = DoctorReport(
+            title="cn-stock-mcp doctor", version=__version__,
+            checks=[DoctorCheck("FAIL", "settings", message)],
+        )
+        if args.json:
+            print(render_doctor_json(report))
+        else:
+            print(f"{report.title}\nversion: {report.version}\n\n[FAIL] settings: {message}\n"
+                  "\nDoctor result: FAIL\n\nNext steps:\n- Correct the invalid settings, then rerun --doctor.")
+    else:
+        print(message, file=sys.stderr)
 
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="cn-stock-mcp")
     parser.add_argument("--version", action="store_true", help="Print version and exit")
     parser.add_argument("--doctor", action="store_true", help="Run local self-check and exit")
@@ -89,8 +117,25 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.version:
-        print(settings.mcp_server_version)
+        print(__version__)
         return
+
+    # Help, version and documentation are recovery commands. They neither
+    # load settings nor construct the transport, even if .env is broken.
+    if args.docs_path and not args.init_config:
+        docs_path = _installed_docs_path()
+        if docs_path is None:
+            print("Customer documentation directory was not found", file=sys.stderr)
+            raise SystemExit(2)
+        print(docs_path)
+        return
+
+    try:
+        settings = get_settings()
+    except (ValidationError, SettingsError, UnicodeError, OSError) as exc:
+        _report_invalid_settings(args, exc)
+        raise SystemExit(1) from None
+    setup_logging(settings.log_level)
 
     if args.init_config:
         try:
@@ -106,14 +151,6 @@ def main(argv: list[str] | None = None) -> None:
         print("Add your Zhitu token to this file manually; it will not be echoed by cn-stock-mcp.")
         return
 
-    if args.docs_path:
-        docs_path = _installed_docs_path()
-        if docs_path is None:
-            print("Customer documentation directory was not found", file=sys.stderr)
-            raise SystemExit(2)
-        print(docs_path)
-        return
-
     if args.doctor_network:
         if args.json:
             raise SystemExit(_doctor(include_network=True, json_output=True))
@@ -126,7 +163,13 @@ def main(argv: list[str] | None = None) -> None:
 
     # Preserve the precedence of the existing CLI modes. For a one-shot request,
     # reject malformed numbers before constructing a transport or dispatching.
-    if args.tool and not (args.stdio or args.list_tools or args.describe_tool):
+    if not (args.stdio or args.list_tools) and args.describe_tool is not None and not args.describe_tool.strip():
+        print(dumps_json({"error_code": "TOOL_NOT_FOUND", "message": "Provide a nonempty tool name"}, indent=2))
+        raise SystemExit(2)
+    if args.tool is not None and not (args.stdio or args.list_tools or args.describe_tool is not None):
+        if not args.tool.strip():
+            print("INVALID_ARGUMENT: --tool requires a nonempty tool name", file=sys.stderr)
+            raise SystemExit(2)
         try:
             payload = _load_cli_json(args.payload if args.payload is not None else "{}")
         except (ValueError, RecursionError):
@@ -148,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
         print(dumps_json(app.list_tools(detailed=args.json), indent=2))
         return
 
-    if args.describe_tool:
+    if args.describe_tool is not None:
         description = app.describe_tool(args.describe_tool)
         if description is None:
             print(

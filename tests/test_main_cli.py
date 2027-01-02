@@ -210,3 +210,79 @@ def test_one_shot_accepts_document_at_container_limit(monkeypatch):
         assert isinstance(node, list) and len(node) == 1
         node = node[0]
     assert node == 0
+
+
+@pytest.mark.parametrize("arguments", [["--help"], ["--version"], ["--docs-path"]])
+def test_recovery_commands_do_not_read_invalid_runtime_settings(monkeypatch, tmp_path, capsys, arguments):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CACHE_TTL_QUOTE_SECONDS", "synthetic-private-invalid-setting")
+    monkeypatch.setattr(cli, "_installed_docs_path", lambda: tmp_path)
+    def forbidden():
+        pytest.fail("recovery command must not load runtime settings")
+    monkeypatch.setattr(cli, "get_settings", forbidden)
+    if arguments == ["--help"]:
+        with pytest.raises(SystemExit) as exc:
+            cli.main(arguments)
+        assert exc.value.code == 0
+        assert "usage:" in capsys.readouterr().out
+    else:
+        cli.main(arguments)
+        expected = __import__("cn_stock_mcp").__version__ if arguments == ["--version"] else str(tmp_path)
+        assert capsys.readouterr().out.strip() == expected
+
+
+@pytest.mark.parametrize("arguments", [["--doctor", "--json"], ["--doctor-network", "--json"],
+                                         ["--doctor"], ["--stdio"], ["--list-tools"],
+                                         ["--tool", "no_such_fixture", "--payload", "{}"], ["--init-config"]])
+@pytest.mark.parametrize("source", ["environment", "dotenv-validation", "dotenv-unreadable"])
+def test_invalid_settings_fail_with_bounded_diagnostics(monkeypatch, tmp_path, capsys, arguments, source):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CACHE_TTL_QUOTE_SECONDS", raising=False)
+    if source == "environment":
+        monkeypatch.setenv("CACHE_TTL_QUOTE_SECONDS", "synthetic-private-invalid-setting")
+    elif source == "dotenv-validation":
+        (tmp_path / ".env").write_text("CACHE_TTL_QUOTE_SECONDS=synthetic-private-invalid-setting\n", encoding="utf-8")
+    else:
+        (tmp_path / ".env").write_bytes(b"CACHE_TTL_QUOTE_SECONDS=synthetic-private-invalid-setting\xff")
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("invalid settings must not construct a transport")
+    monkeypatch.setattr(cli, "TransportApp", forbidden)
+    monkeypatch.setattr(cli, "initialize_user_config", forbidden)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(arguments)
+    assert exc.value.code == 1
+    out, err = capsys.readouterr()
+    assert "synthetic-private-invalid-setting" not in out + err
+    assert "Traceback" not in out + err
+    if "--json" in arguments:
+        assert not err
+        report = json.loads(out)
+        assert report["result"] == "FAIL" and report["exit_code"] == 1
+        assert report["checks"][0]["name"] == "settings"
+        assert "INVALID_SETTINGS" in report["checks"][0]["detail"]
+        diagnostic = report["checks"][0]["detail"]
+    elif "--doctor" in arguments:
+        assert not err and "Doctor result: FAIL" in out
+        diagnostic = out
+    else:
+        assert not out and "INVALID_SETTINGS" in err
+        diagnostic = err
+    if source != "dotenv-unreadable":
+        assert "cache_ttl_quote_seconds" in diagnostic
+
+
+@pytest.mark.parametrize("flag", ["--tool", "--describe-tool"])
+@pytest.mark.parametrize("name", ["", "   "])
+def test_explicit_empty_tool_never_reports_ready(monkeypatch, capsys, flag, name):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("an empty tool name must not construct a transport")
+    monkeypatch.setattr(cli, "TransportApp", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        cli.main([flag, name])
+    assert exc.value.code == 2
+    out, err = capsys.readouterr()
+    assert "ready" not in out + err
+    assert "tool" in (out + err).lower()
