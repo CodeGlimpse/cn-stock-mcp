@@ -3,6 +3,7 @@
 The local check and comparison functions never access the network. The CLI
 only reads public release metadata unless --local-only is selected. In CI,
 GH_TOKEN is used solely as a GitHub API request header and is never logged.
+Metadata requests and redirects are restricted to each service's HTTPS origin.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from pathlib import Path
 import re
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 def local_manifest(version: str, root: Path) -> dict[str, str]:
@@ -96,10 +98,53 @@ def compare_releases(
     }
 
 
+_METADATA_HOSTS = {"PyPI": "pypi.org", "GitHub": "api.github.com"}
+
+
+def _validate_metadata_origin(url: str, source: str) -> None:
+    expected = _METADATA_HOSTS.get(source)
+    try:
+        parts = urlsplit(url)
+        approved = (
+            expected is not None
+            and parts.scheme == "https"
+            and parts.hostname == expected
+            and parts.port in (None, 443)
+            and parts.username is None
+            and parts.password is None
+            and not parts.fragment
+            and not any(ord(character) < 32 or ord(character) == 127 for character in url)
+        )
+    except ValueError:
+        approved = False
+    if not approved:
+        # Do not echo a server-controlled Location or a supplied URL.
+        raise ValueError(f"{source} metadata request is outside the approved HTTPS origin")
+
+
+class _MetadataRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, source: str) -> None:
+        super().__init__()
+        self.source = source
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib normally forwards ordinary headers (including Authorization)
+        # to redirects. Validate the destination before constructing the request.
+        _validate_metadata_origin(newurl, self.source)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_metadata(request: Request, source: str):
+    return build_opener(_MetadataRedirectHandler(source)).open(request, timeout=30)
+
+
 def _read_metadata(url: str, source: str, headers: dict[str, str] | None = None) -> dict | None:
+    _validate_metadata_origin(url, source)
+    if source != "GitHub" and any(name.lower() == "authorization" for name in (headers or {})):
+        raise ValueError("Metadata Authorization is allowed only for GitHub")
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "cn-stock-mcp-release-check", **(headers or {})})
     try:
-        with urlopen(request, timeout=30) as response:
+        with _open_metadata(request, source) as response:
             payload = json.load(response)
     except HTTPError as error:
         if error.code == 404:
