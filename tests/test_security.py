@@ -151,3 +151,49 @@ assert "/hs/real/ssjy/600519" in paths
     assert token not in completed.stderr
     assert "HTTP Request:" not in completed.stderr
     assert "tool_call_success" in completed.stderr
+
+
+def test_redacts_unquoted_authorization_header_and_preserves_other_lines():
+    result = redact_sensitive_text(
+        "HTTP 401\nAuthorization: Bearer SYNTHETIC_BEARER_01\nstatus=401"
+    )
+
+    assert "SYNTHETIC_BEARER_01" not in result
+    assert "HTTP 401" in result
+    assert "status=401" in result
+
+
+def test_redacts_basic_proxy_authorization_header():
+    result = redact_sensitive_text(
+        "proxy failure\r\nProxy-Authorization: Basic SYNTHETIC_BASIC_02\r\nstatus=407"
+    )
+
+    assert "SYNTHETIC_BASIC_02" not in result
+    assert "status=407" in result
+
+
+def test_redacts_authorization_scheme_in_assignment_diagnostics():
+    for scheme in ("Bearer", "Basic", "Digest", "Negotiate"):
+        result = redact_sensitive_text(f"Authorization={scheme} SYNTHETIC_AUTH_03")
+        assert "SYNTHETIC_AUTH_03" not in result
+
+
+def test_redacts_all_cookie_values_not_just_the_first():
+    for header in ("Cookie:", "Set-Cookie:", "Cookie="):
+        result = redact_sensitive_text(
+            f"{header} session=SYNTHETIC_FIRST_04; refresh=SYNTHETIC_SECOND_04\nstatus=403"
+        )
+        assert "SYNTHETIC_FIRST_04" not in result
+        assert "SYNTHETIC_SECOND_04" not in result
+        assert "status=403" in result
+
+
+def test_redaction_preserves_unrelated_query_parameter():
+    result = redact_sensitive_text("https://example.test/?authorization=SYNTHETIC_QUERY_05&symbol=TEST")
+    assert "SYNTHETIC_QUERY_05" not in result
+    assert "symbol=TEST" in result
+
+
+def test_redacts_bearer_before_generic_assignment_can_consume_scheme():
+    result = redact_sensitive_text("token=Bearer SYNTHETIC_GENERIC_06")
+    assert "SYNTHETIC_GENERIC_06" not in result
