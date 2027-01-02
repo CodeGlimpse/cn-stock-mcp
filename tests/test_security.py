@@ -1,3 +1,5 @@
+import pytest
+
 from cn_stock_mcp.infra.security import redact_sensitive_text, redact_sensitive_value
 from cn_stock_mcp.app.services.error_mapper import serialize_exception
 
@@ -96,3 +98,55 @@ def test_redaction_preserves_unrelated_query_parameter():
 def test_redacts_bearer_before_generic_assignment_can_consume_scheme():
     result = redact_sensitive_text("token=Bearer SYNTHETIC_GENERIC_06")
     assert "SYNTHETIC_GENERIC_06" not in result
+
+
+@pytest.mark.parametrize("scheme", ["http", "https", "socks5", "socks5h"])
+def test_exception_mapper_redacts_url_userinfo_but_retains_host_and_query(monkeypatch, scheme):
+    from cn_stock_mcp.app.services import error_mapper
+    monkeypatch.setattr(error_mapper, "_known_secrets", lambda: [])
+    value = f"connect {scheme}://FIXTURE_PROXY_USER:FIXTURE_PROXY_PASSWORD%40X@fixture.invalid:1234/path?q=normal failed"
+    result = serialize_exception(RuntimeError(value))
+    assert "FIXTURE_PROXY_USER" not in result["message"]
+    assert "FIXTURE_PROXY_PASSWORD" not in result["message"]
+    assert "fixture.invalid:1234/path?q=normal failed" in result["message"]
+
+
+def test_quoted_credential_with_escaped_quote_does_not_leak_tail():
+    import json
+    value = json.dumps({"password": 'SYNTHETIC_QUOTED_PREFIX"SYNTHETIC_QUOTED_TAIL', "status": 401})
+    redacted = redact_sensitive_text(value)
+    assert "SYNTHETIC_QUOTED_PREFIX" not in redacted
+    assert "SYNTHETIC_QUOTED_TAIL" not in redacted
+    assert json.loads(redacted) == {"password": "<redacted>", "status": 401}
+
+
+def test_single_quoted_credential_with_escaped_quote_preserves_next_field():
+    value = r"{'api_key': 'SYNTHETIC_QUOTED_PREFIX\'SYNTHETIC_QUOTED_TAIL', 'status': 401}"
+    result = redact_sensitive_text(value)
+    assert "SYNTHETIC_QUOTED_PREFIX" not in result
+    assert "SYNTHETIC_QUOTED_TAIL" not in result
+    assert result == "{'api_key': '<redacted>', 'status': 401}"
+
+
+def test_url_without_userinfo_and_quoted_safe_fields_unchanged():
+    value = 'https://fixture.invalid/path?q=plain {"status": "ok"}'
+    assert redact_sensitive_text(value) == value
+
+
+def test_percent_encoded_userinfo_and_ipv6_host_are_separated():
+    value = "http://SYNTHETIC_USER%40EXAMPLE:SYNTHETIC_PASS%2F%40@[::1]:8080/path"
+    result = redact_sensitive_text(value, ["SYNTHETIC_PASS/@"])
+    assert result == "http://<redacted>@[::1]:8080/path"
+
+
+def test_at_sign_in_url_path_or_query_is_not_userinfo():
+    value = "https://fixture.invalid/path@marker?q=mail@example.test"
+    assert redact_sensitive_text(value) == value
+
+
+def test_quoted_secret_with_escaped_backslashes_and_multiple_keys():
+    import json
+    value = json.dumps({"api_key": "SYNTHETIC\\", "password": 'SYNTHETIC"TAIL', "message": "ok"})
+    assert json.loads(redact_sensitive_text(value)) == {
+        "api_key": "<redacted>", "password": "<redacted>", "message": "ok",
+    }

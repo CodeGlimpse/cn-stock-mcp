@@ -10,7 +10,8 @@ _SECRET_KEY = re.compile(
     r"(?i)^(?:token|access[_-]?token|api[-_ ]?key|secret|password|authorization|bearer|credential|cookie)$"
 )
 _SECRET_ASSIGNMENT_QUOTED = re.compile(
-    r"(?i)([\"']?(?:token|access[_-]?token|api[-_ ]?key|secret|password|authorization|bearer|credential|cookie)[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+    r"(?i)([\"']?(?:token|access[_-]?token|api[-_ ]?key|secret|password|authorization|bearer|credential|cookie)[\"']?\s*[:=]\s*)"
+    r"([\"'])((?:\\[^\r\n]|(?!\2)[^\\\r\n])*)(\2)"
 )
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)(\b(?:token|access[_-]?token|api[-_ ]?key|secret|password|authorization|bearer|credential|cookie)\b\s*[:=]\s*)([^\s,;&}\"']+)"
@@ -22,6 +23,10 @@ _SECRET_BARE_VALUE = re.compile(
 _URL_SECRET = re.compile(
     r"(?i)([?&](?:token|access[_-]?token|api[-_ ]?key|secret|password|authorization)=)([^&#\s]+)"
 )
+# Proxy diagnostics can include URI userinfo even when no configured market
+# token is available. Mask the entire authority prefix before the final @
+# rather than trying to identify a username or password separately.
+_URL_USERINFO = re.compile(r"(?i)(\b(?:https?|socks[45]h?)://)[^\s/?#<>\"'\\]+@")
 
 
 # Unquoted HTTP-style header values can contain multiple credential segments
@@ -58,7 +63,10 @@ def _is_sensitive_key(value: object) -> bool:
 
 def redact_sensitive_text(value: object, secrets: Iterable[str] | None = None) -> str:
     """Return diagnostic-safe text without credential-like values."""
-    text = str(value)
+    # Complete quoted values include escaped delimiters. Handle them before
+    # substituting known secrets, which might themselves contain quotes.
+    text = _SECRET_ASSIGNMENT_QUOTED.sub(r"\1\2<redacted>\4", str(value))
+    text = _URL_USERINFO.sub(r"\1<redacted>@", text)
     for secret in secrets or ():
         candidate = str(secret or "").strip()
         if candidate:
@@ -68,7 +76,6 @@ def redact_sensitive_text(value: object, secrets: Iterable[str] | None = None) -
             encoded = quote(candidate, safe="")
             if encoded != candidate:
                 text = text.replace(encoded, "<redacted>")
-    text = _SECRET_ASSIGNMENT_QUOTED.sub(r"\1\2<redacted>\4", text)
     text = _RAW_CREDENTIAL_HEADER.sub(r"\1<redacted>", text)
     text = _AUTHORIZATION_SCHEME_ASSIGNMENT.sub(r"\1<redacted>", text)
     text = _COOKIE_ASSIGNMENT.sub(r"\1<redacted>", text)
