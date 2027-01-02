@@ -333,6 +333,14 @@ def test_real_stdio_error_redacts_unknown_credential_headers(tmp_path: Path):
 
     root = Path(__file__).resolve().parents[1]
     fixture = tmp_path / "fixture_failure.py"
+    failure = (
+        "Authorization: Bearer SYNTHETIC_WIRE_AUTH\n"
+        "Proxy-Authorization: Basic SYNTHETIC_WIRE_BASIC\n"
+        "Cookie: session=SYNTHETIC_WIRE_COOKIE; refresh=SYNTHETIC_WIRE_REFRESH\n"
+        "connect socks5h://SYNTHETIC_WIRE_PROXY_USER:SYNTHETIC_WIRE_PROXY_PASS@fixture.invalid:1234/path?q=normal\n"
+        + json.dumps({"password": 'SYNTHETIC_WIRE_QUOTED_PREFIX"SYNTHETIC_WIRE_QUOTED_TAIL', "status": "fixture"})
+        + "\nstatus=401"
+    )
     fixture.write_text(
         "import anyio\n"
         "from cn_stock_mcp import __version__\n"
@@ -345,7 +353,7 @@ def test_real_stdio_error_redacts_unknown_credential_headers(tmp_path: Path):
         "error_mapper._known_secrets = lambda: []\n"
         "registry = MCPServerStub(name='cn-stock-mcp', version=__version__)\n"
         "def quote(request):\n"
-        "    raise RuntimeError('Authorization: Bearer SYNTHETIC_WIRE_AUTH\\nProxy-Authorization: Basic SYNTHETIC_WIRE_BASIC\\nCookie: session=SYNTHETIC_WIRE_COOKIE; refresh=SYNTHETIC_WIRE_REFRESH\\nstatus=401')\n"
+        f"    raise RuntimeError({failure!r})\n"
         "registry.register_tool(MCPTool(name='stock_quote', description='Offline failure fixture', input_model=StockQuoteRequest, handler=quote))\n"
         "stdio_server.create_server = lambda: registry\n"
         "anyio.run(stdio_server.run_stdio_server, stdio_server.build_fastmcp_server())\n",
@@ -372,7 +380,9 @@ def test_real_stdio_error_redacts_unknown_credential_headers(tmp_path: Path):
         logs = (tmp_path / "stderr.log").read_text(encoding="utf-8")
         assert "tool_call_error" in logs
         for marker in ("SYNTHETIC_WIRE_AUTH", "SYNTHETIC_WIRE_BASIC",
-                       "SYNTHETIC_WIRE_COOKIE", "SYNTHETIC_WIRE_REFRESH"):
+                       "SYNTHETIC_WIRE_COOKIE", "SYNTHETIC_WIRE_REFRESH",
+                       "SYNTHETIC_WIRE_PROXY_USER", "SYNTHETIC_WIRE_PROXY_PASS",
+                       "SYNTHETIC_WIRE_QUOTED_PREFIX", "SYNTHETIC_WIRE_QUOTED_TAIL"):
             assert marker not in result.content[0].text
             assert marker not in logs
 
